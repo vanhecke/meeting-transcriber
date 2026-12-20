@@ -1,7 +1,7 @@
 import Foundation
 import os.log
 
-private let logger = Logger(subsystem: AppPaths.logSubsystem, category: "RecordingRetentionRegistry")
+private let logger = AppLogger(subsystem: AppPaths.logSubsystem, category: "RecordingRetentionRegistry")
 
 /// File-backed list of the recordings the pipeline relocated into the output
 /// folder, the only thing the retention cleaner ever deletes from.
@@ -195,7 +195,7 @@ final class RecordingRetentionRegistry {
             isPersisted = true
         } catch {
             isPersisted = false
-            logger.error("Failed to write retained recordings: \(error.localizedDescription, privacy: .public)")
+            logger.error("Failed to write retained recordings: \(error.localizedDescription)")
         }
     }
 
@@ -210,7 +210,7 @@ final class RecordingRetentionRegistry {
         do {
             return try JSONDecoder().decode([RetainedRecording].self, from: Data(contentsOf: path))
         } catch {
-            logger.error("Failed to read retained recordings: \(error.localizedDescription, privacy: .public)")
+            logger.error("Failed to read retained recordings: \(error.localizedDescription)")
             let aside = path.appendingPathExtension("unreadable")
             try? FileManager.default.removeItem(at: aside)
             try? FileManager.default.moveItem(at: path, to: aside)

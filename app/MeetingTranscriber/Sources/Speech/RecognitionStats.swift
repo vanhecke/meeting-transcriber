@@ -1,7 +1,7 @@
 import Foundation
 import os.log
 
-private let logger = Logger(subsystem: AppPaths.logSubsystem, category: "RecognitionStats")
+private let logger = AppLogger(subsystem: AppPaths.logSubsystem, category: "RecognitionStats")
 
 /// What the user did with the matcher's auto-name suggestion for one speaker label.
 enum RecognitionAction: String, Codable, CaseIterable {
@@ -219,7 +219,7 @@ actor RecognitionStatsLog {
             }
             try handle.synchronize()
         } catch {
-            logger.error("Failed to append recognition events: \(error.localizedDescription, privacy: .public)")
+            logger.error("Failed to append recognition events: \(error.localizedDescription)")
         }
     }
 

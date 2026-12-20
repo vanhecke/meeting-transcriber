@@ -1,7 +1,7 @@
 import Foundation
 import os.log
 
-private let logger = Logger(subsystem: AppPaths.logSubsystem, category: "RecordingCompaction")
+private let logger = AppLogger(subsystem: AppPaths.logSubsystem, category: "RecordingCompaction")
 
 /// The mix-drop part of a compaction run ("Keep combined recording" off):
 /// a two-track recording's combined file is removed only after
@@ -119,9 +119,9 @@ extension RecordingCompaction {
     private static func logUnlinkDuration(_ duration: Duration) {
         let milliseconds = duration / .milliseconds(1)
         if milliseconds > 50 {
-            logger.warning("Compaction mix unlink took \(milliseconds, format: .fixed(precision: 1), privacy: .public) ms on the main actor")
+            logger.warning("Compaction mix unlink took \(String(format: "%.1f", milliseconds)) ms on the main actor")
         } else {
-            logger.debug("Compaction mix unlink took \(milliseconds, format: .fixed(precision: 1), privacy: .public) ms")
+            logger.debug("Compaction mix unlink took \(String(format: "%.1f", milliseconds)) ms")
         }
     }
 
@@ -146,7 +146,7 @@ extension RecordingCompaction {
             // Domain and code only: the description of a file error names
             // the file, and its name is the meeting title.
             let error = error as NSError
-            logger.warning("Compaction could not rebuild a mix: \(error.domain, privacy: .public) \(error.code, privacy: .public)")
+            logger.warning("Compaction could not rebuild a mix: \(error.domain) \(error.code)")
             return .rebuildFailed
         }
     }
@@ -183,7 +183,7 @@ extension RecordingCompaction {
         } catch CocoaError.fileNoSuchFile {
             // Gone already: the listing follows.
         } catch {
-            logger.warning("Compaction could not remove a mix: \(error.localizedDescription, privacy: .private)")
+            logger.warning("Compaction could not remove a mix: <private>")
             return .kept(.unlinkFailed)
         }
         registry.forget([files.mix], of: jobID)

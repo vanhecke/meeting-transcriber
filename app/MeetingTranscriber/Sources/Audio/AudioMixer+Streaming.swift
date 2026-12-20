@@ -3,7 +3,7 @@ import CoreMedia
 import Foundation
 import os.log
 
-private let streamingLogger = Logger(subsystem: AppPaths.logSubsystem, category: "AudioMixer")
+private let streamingLogger = AppLogger(subsystem: AppPaths.logSubsystem, category: "AudioMixer")
 
 extension AudioMixer {
     /// Decode and resample incrementally so long imports never need one buffer for
@@ -96,7 +96,7 @@ extension AudioMixer {
         guard let expectedFrameCount else { return }
 
         streamingLogger.info(
-            "Streaming resample wrote \(writtenFrameCount, privacy: .public) of \(expectedFrameCount, privacy: .public) expected frames",
+            "Streaming resample wrote \(writtenFrameCount) of \(expectedFrameCount) expected frames",
         )
         let shortfall = expectedFrameCount - writtenFrameCount
         // Allow 10 ms for duration rounding and normal decoder drift.

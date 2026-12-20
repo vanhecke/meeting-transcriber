@@ -1,7 +1,7 @@
 import Foundation
 import os.log
 
-private let logger = Logger(subsystem: AppPaths.logSubsystem, category: "VocabularyFileAccess")
+private let logger = AppLogger(subsystem: AppPaths.logSubsystem, category: "VocabularyFileAccess")
 
 /// Resolves persisted sandbox access for terminology files and brackets each
 /// read with the matching security scope. Plain paths remain supported for
@@ -56,7 +56,7 @@ enum VocabularyFileAccess {
             // and os_log output can leave the machine.
             let nsError = error as NSError
             logger.error(
-                "Could not create a security-scoped bookmark: \(nsError.domain, privacy: .public) \(nsError.code, privacy: .public)",
+                "Could not create a security-scoped bookmark: \(nsError.domain) \(nsError.code)",
             )
             return nil
         }

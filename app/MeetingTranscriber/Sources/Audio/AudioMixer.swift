@@ -5,7 +5,7 @@
 import Foundation
 import os.log
 
-private let logger = Logger(subsystem: AppPaths.logSubsystem, category: "AudioMixer")
+private let logger = AppLogger(subsystem: AppPaths.logSubsystem, category: "AudioMixer")
 
 /// Audio mixing, echo suppression, mute masking, and resampling utilities.
 enum AudioMixer {
@@ -24,7 +24,7 @@ enum AudioMixer {
             let delayStr = String(format: "%.2f", delay)
             let clampedStr = String(format: "%.2f", clamped)
             logger.warning(
-                "mic_delay_clamped original=\(delayStr, privacy: .public)s clamped=\(clampedStr, privacy: .public)s — possible output-device switch during recording",
+                "mic_delay_clamped original=\(delayStr)s clamped=\(clampedStr)s — possible output-device switch during recording",
             )
         }
         return clamped
@@ -220,7 +220,7 @@ enum AudioMixer {
         }
 
         if let error {
-            logger.warning("AVAudioConverter failed: \(error.localizedDescription, privacy: .public), falling back")
+            logger.warning("AVAudioConverter failed: \(error.localizedDescription), falling back")
             return resampleLinear(samples, from: sourceRate, to: targetRate)
         }
 
@@ -273,7 +273,7 @@ enum AudioMixer {
             // different stack (AVFoundation's asset reader rather than
             // AudioToolbox's ExtAudioFile). See `loadAudioFromAVAsset` for why
             // its reader options are what they are.
-            logger.info("AVAudioFile failed for \(url.lastPathComponent, privacy: .private): \(audioFileError.localizedDescription), trying AVAsset fallback")
+            logger.info("AVAudioFile failed for <private>: \(audioFileError.localizedDescription), trying AVAsset fallback")
             do {
                 return try await loadAudioFromAVAsset(url: url)
             } catch let assetError {
@@ -283,7 +283,7 @@ enum AudioMixer {
                 // MKV, a path given over the API), or a broken file.
                 logger
                     .info(
-                        "AVAsset failed for \(url.lastPathComponent, privacy: .private): \(assetError.localizedDescription, privacy: .public), trying ffmpeg fallback",
+                        "AVAsset failed for <private>: \(assetError.localizedDescription), trying ffmpeg fallback",
                     )
                 do {
                     return try await FFmpegHelper.loadAudioWithFFmpeg(url: url, binary: ffmpegBinary)
@@ -324,7 +324,7 @@ enum AudioMixer {
                     return
                 } catch {
                     logger.info(
-                        "Streaming resample failed for \(source.lastPathComponent, privacy: .private): \(error.localizedDescription, privacy: .public), trying buffered fallbacks",
+                        "Streaming resample failed for <private>: \(error.localizedDescription), trying buffered fallbacks",
                     )
                 }
             }
@@ -453,7 +453,7 @@ enum AudioMixer {
             }
         }
         if read < total {
-            logger.warning("audio_read_short read=\(read, privacy: .public) length=\(total, privacy: .public)")
+            logger.warning("audio_read_short read=\(read) length=\(total)")
         }
         return mono
     }

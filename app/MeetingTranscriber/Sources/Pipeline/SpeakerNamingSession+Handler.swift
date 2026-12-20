@@ -1,7 +1,7 @@
 import Foundation
 import os.log
 
-private let logger = Logger(subsystem: AppPaths.logSubsystem, category: "SpeakerNamingSession")
+private let logger = AppLogger(subsystem: AppPaths.logSubsystem, category: "SpeakerNamingSession")
 
 /// The injected naming handler that stands in for the dialog in tests and
 /// headless runs. Split out of `SpeakerNamingSession+Late.swift` to keep both
@@ -28,7 +28,7 @@ extension SpeakerNamingSession {
             guard let refusal = self.completeSpeakerNaming(jobID: jobID, result: result, source: .dialog) else {
                 return
             }
-            logger.warning("Naming handler answer refused: \(String(describing: refusal), privacy: .public)")
+            logger.warning("Naming handler answer refused: \(String(describing: refusal))")
             guard refusal != .notAwaitingNaming else { return }
             self.delegate?.addWarning(id: jobID, refusal.message)
             self.completeSpeakerNaming(jobID: jobID, result: .skipped, source: .headless)

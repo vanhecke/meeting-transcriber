@@ -6,7 +6,7 @@ import CoreGraphics
 import Foundation
 import os
 
-private let logger = Logger(subsystem: AppPaths.logSubsystem, category: "Permissions")
+private let logger = AppLogger(subsystem: AppPaths.logSubsystem, category: "Permissions")
 
 enum Permissions {
     /// Bridge the C global `kAXTrustedCheckOptionPrompt` once at type init.
@@ -72,7 +72,7 @@ enum Permissions {
             return granted
         }
         logger.warning(
-            "permission_denied resource=microphone status=\(status.rawValue, privacy: .public)",
+            "permission_denied resource=microphone status=\(status.rawValue)",
         )
         return false
     }

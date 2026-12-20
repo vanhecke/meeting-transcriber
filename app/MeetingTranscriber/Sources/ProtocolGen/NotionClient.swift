@@ -1,7 +1,7 @@
 import Foundation
 import os.log
 
-private let logger = Logger(subsystem: "com.meetingtranscriber", category: "NotionClient")
+private let logger = AppLogger(subsystem: "com.meetingtranscriber", category: "NotionClient")
 
 /// Native async Notion API client for creating databases and exporting meeting notes.
 actor NotionClient: NotionExporting {
@@ -457,7 +457,7 @@ actor NotionClient: NotionExporting {
             }
 
             let delay = Self.retryDelay(response: http, attempt: attempt)
-            logger.info("Notion rate limited; retrying in \(delay, privacy: .public)s")
+            logger.info("Notion rate limited; retrying in \(delay)s")
             try await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
             attempt += 1
         }
@@ -541,7 +541,7 @@ extension NotionClient {
     /// Lists the page once and throws the answer of the first block it still shows.
     private func confirmDeleted(_ blocks: [(blockID: String, error: NotionClientError)], on pageID: String) async throws {
         guard !blocks.isEmpty else { return }
-        logger.info("Notion delete of \(blocks.count, privacy: .public) block(s) found nothing to delete; confirming")
+        logger.info("Notion delete of \(blocks.count) block(s) found nothing to delete; confirming")
         let remaining = try await Set(childBlocks(pageID).map(\.id))
         if let stillListed = blocks.first(where: { remaining.contains($0.blockID) }) { throw stillListed.error }
     }

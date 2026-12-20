@@ -2,7 +2,7 @@ import Foundation
 import os.log
 import WhisperKit
 
-private let logger = Logger(subsystem: AppPaths.logSubsystem, category: "WhisperKitLocalSnapshot")
+private let logger = AppLogger(subsystem: AppPaths.logSubsystem, category: "WhisperKitLocalSnapshot")
 
 /// Where WhisperKit keeps its downloaded models, and whether a complete copy of
 /// a variant is already sitting there.
@@ -81,7 +81,7 @@ enum WhisperKitLocalSnapshot {
             values.isExcludedFromBackup = true
             try base.setResourceValues(values)
         } catch {
-            logger.warning("Could not prepare the WhisperKit download folder: \(String(describing: type(of: error)), privacy: .public)")
+            logger.warning("Could not prepare the WhisperKit download folder: \(String(describing: type(of: error)))")
         }
     }
 
@@ -130,7 +130,7 @@ enum WhisperKitLocalSnapshot {
         // Names only, no path, which would carry the account name.
         if FileManager.default.fileExists(atPath: folder.path) {
             logger.warning(
-                "Local model \(variant, privacy: .public) rejected: missing \(missing, privacy: .public)",
+                "Local model \(variant) rejected: missing \(missing)",
             )
         }
         return nil

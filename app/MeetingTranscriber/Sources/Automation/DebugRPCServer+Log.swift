@@ -98,7 +98,7 @@
     extension DebugRPCServer {
         /// Hands `visit` the entries from `since` on, oldest first, one at a
         /// time, so the caller decides what to keep. The production reader is
-        /// `osLogStoreReader`; tests inject their own.
+        /// `diagnosticLogReader`; tests inject their own.
         typealias LogReader = @Sendable (_ since: Date, _ visit: (RPCLogEntry) -> Void) throws -> Void
 
         /// `GET /log` handler. Debug only and deliberately not under `/v1`:
@@ -151,12 +151,21 @@
             }
         }
 
-        /// This process's entries in the unified log. Needs a user that can
-        /// read its own log store; where opening or reading the store throws,
-        /// the route answers 503. That was observed once on the self-hosted CI
-        /// runner (non-admin account, under AddressSanitizer, run
-        /// 44952578295); the cause is not isolated. The diagnostics export
-        /// walks the same store with its own reader (`DiagnosticExporter`).
+        /// This process's entries from the in-process diagnostic store.
+        /// Standard users cannot open `OSLogStore`, so `GET /log` reads the
+        /// lines `AppLogger` recorded. The diagnostics export reads the same
+        /// lines from the persistent file (`DiagnosticExporter`).
+        nonisolated static let diagnosticLogReader: LogReader = { since, visit in
+            for entry in DiagnosticLogStore.shared.snapshot(since: since) {
+                visit(RPCLogEntry(
+                    date: entry.date, level: entry.level,
+                    subsystem: entry.subsystem, category: entry.category, message: entry.message,
+                ))
+            }
+        }
+
+        /// Kept for tests that still inject a unified-log reader. Production
+        /// uses `diagnosticLogReader`.
         nonisolated static let osLogStoreReader: LogReader = { since, visit in
             let store = try OSLogStore(scope: .currentProcessIdentifier)
             let predicate = NSPredicate(

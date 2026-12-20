@@ -4,7 +4,7 @@ import Foundation
 import Observation
 import os
 
-private let logger = Logger(subsystem: AppPaths.logSubsystem, category: "StandaloneCaptions")
+private let logger = AppLogger(subsystem: AppPaths.logSubsystem, category: "StandaloneCaptions")
 
 /// Live captions without a recording: a capture that feeds the
 /// caption pipeline only, writing no audio and queueing no job.
@@ -405,7 +405,7 @@ final class StandaloneCaptionsController {
             isCapturing = true
             checkForSilence(capture: captureCount)
             startHealthMonitor(for: session, includeMic: includeMic)
-            logger.notice("Standalone live captions started (mic: \(includeMic, privacy: .public))")
+            logger.notice("Standalone live captions started (mic: \(includeMic))")
         } catch {
             failStart("Live captions could not start: \(error.localizedDescription)")
         }
@@ -481,7 +481,7 @@ final class StandaloneCaptionsController {
     }
 
     func fail(_ message: String) {
-        logger.error("Standalone live captions: \(message, privacy: .public)")
+        logger.error("Standalone live captions: \(message)")
         failure = message
         isEnabled = false
         coordinator.standaloneRequested = false

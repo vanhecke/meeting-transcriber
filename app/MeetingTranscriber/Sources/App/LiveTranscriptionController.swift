@@ -2,7 +2,7 @@ import FluidAudio
 import Foundation
 import os
 
-private let logger = Logger(subsystem: AppPaths.logSubsystem, category: "LiveTranscription")
+private let logger = AppLogger(subsystem: AppPaths.logSubsystem, category: "LiveTranscription")
 
 /// Wires the per-channel caption pipelines to both audio sinks of a
 /// `DualSourceRecorder`. Logs partial/final captions via os_log on subsystem
@@ -192,11 +192,11 @@ final class LiveTranscriptionController {
     func step<T>(_ name: String, _ body: () async throws -> T) async rethrows -> T {
         prepareStep = name
         let started = Date()
-        logger.notice("Live caption warm-up step started: \(name, privacy: .public)")
+        logger.notice("Live caption warm-up step started: \(name)")
         defer {
             prepareStep = nil
             logger.notice(
-                "Live caption warm-up step ended: \(name, privacy: .public) after \(Date().timeIntervalSince(started), format: .fixed(precision: 1), privacy: .public) s",
+                "Live caption warm-up step ended: \(name) after \(String(format: "%.1f", Date().timeIntervalSince(started))) s",
             )
         }
         return try await body()
@@ -328,7 +328,7 @@ final class LiveTranscriptionController {
         }
         if verboseDiagnostics() {
             logger.info(
-                "Live transcription ready (backend: \(backend ?? "none", privacy: .public))",
+                "Live transcription ready (backend: \(backend ?? "none"))",
             )
         }
     }
@@ -376,7 +376,7 @@ final class LiveTranscriptionController {
             return true
         } catch {
             logger.warning(
-                "Nemotron streaming model load failed, falling back: \(error.localizedDescription, privacy: .public)",
+                "Nemotron streaming model load failed, falling back: \(error.localizedDescription)",
             )
             streamingLoadFailure = error.localizedDescription
             micPipeline = nil
@@ -394,7 +394,7 @@ final class LiveTranscriptionController {
             // produces captions, just without per-utterance speaker names.
             // `LiveSpeakerMatcher.match(audio:)` returns `.unknown` on cold-load
             // errors → channel default fallback at the caption call site.
-            logger.warning("speaker matcher prewarm failed: \(error.localizedDescription, privacy: .public)")
+            logger.warning("speaker matcher prewarm failed: \(error.localizedDescription)")
         }
     }
 
@@ -483,7 +483,7 @@ final class LiveTranscriptionController {
         for (channel, drops) in [("mic", micDrops), ("app", appDrops)] {
             guard let drops else { continue }
             logger.info(
-                "[\(channel, privacy: .public)] caption queue dropped \(drops.seconds, format: .fixed(precision: 1), privacy: .public) s in \(drops.gaps, privacy: .public) gaps",
+                "[\(channel)] caption queue dropped \(String(format: "%.1f", drops.seconds)) s in \(drops.gaps) gaps",
             )
         }
     }

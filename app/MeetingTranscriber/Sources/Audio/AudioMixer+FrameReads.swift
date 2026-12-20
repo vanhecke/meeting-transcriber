@@ -1,7 +1,7 @@
 @preconcurrency import AVFoundation
 import os.log
 
-private let frameReadsLogger = Logger(subsystem: AppPaths.logSubsystem, category: "AudioMixer")
+private let frameReadsLogger = AppLogger(subsystem: AppPaths.logSubsystem, category: "AudioMixer")
 
 /// Reading a span of an `AVAudioFile` a chunk at a time, split out of
 /// `AudioMixer.swift` to keep that file under the `file_length` limit.
@@ -57,7 +57,7 @@ extension AudioMixer {
         }
         if read < wanted {
             frameReadsLogger.warning(
-                "audio_read_short read=\(read, privacy: .public) length=\(wanted, privacy: .public)",
+                "audio_read_short read=\(read) length=\(wanted)",
             )
         }
         return samples

@@ -1,7 +1,7 @@
 import Foundation
 import os
 
-private let logger = Logger(subsystem: "com.meetingtranscriber.audiotap", category: "ChromiumHelperFilter")
+private let logger = TapLogger(subsystem: "com.meetingtranscriber.audiotap", category: "ChromiumHelperFilter")
 
 /// Keeps a Chromium-based app's audio service in the tap set and drops its
 /// other helpers (issue #791), keeping renderers too when the caller asks.
@@ -162,7 +162,7 @@ public enum ChromiumHelperFilter {
     public static func tapSelection(_ pids: [pid_t], includeRenderers: Bool = false) -> Selection {
         let selection = select(pids, includeRenderers: includeRenderers, arguments: ProcessArguments.live)
         for line in logLines(for: selection) {
-            logger.info("App audio tap: \(line, privacy: .public)")
+            logger.info("App audio tap: \(line)")
         }
         return selection
     }

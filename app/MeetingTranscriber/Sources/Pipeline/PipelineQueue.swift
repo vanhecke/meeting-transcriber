@@ -2,7 +2,7 @@
 import Foundation
 import os.log
 
-private let logger = Logger(subsystem: AppPaths.logSubsystem, category: "PipelineQueue")
+private let logger = AppLogger(subsystem: AppPaths.logSubsystem, category: "PipelineQueue")
 
 /// Output policy captured when a job enters the queue. Capturing it per job
 /// means a Settings change applies to the next recording without changing the
@@ -741,7 +741,7 @@ class PipelineQueue {
         jobs.append(job)
         eventLog.append(jobID: job.id, event: "enqueued", from: nil, to: job.state)
         saveSnapshot()
-        logger.info("Enqueued job: \(job.meetingTitle, privacy: .private) (\(job.id))")
+        logger.info("Enqueued job: <private> (\(job.id))")
         triggerProcessing()
     }
 
@@ -1057,7 +1057,7 @@ class PipelineQueue {
                 jobs[index].transcriptPath = nil
             } catch {
                 logger.warning(
-                    "Failed to remove transcript according to output setting: \(error.localizedDescription, privacy: .public)",
+                    "Failed to remove transcript according to output setting: \(error.localizedDescription)",
                 )
                 jobs[index].warnings.append("Raw transcript could not be removed")
             }
@@ -1066,7 +1066,7 @@ class PipelineQueue {
             try naming.removeTranscriptSegments(slug: slug)
         } catch {
             logger.warning(
-                "Failed to remove transcript segments according to output setting: \(error.localizedDescription, privacy: .public)",
+                "Failed to remove transcript segments according to output setting: \(error.localizedDescription)",
             )
             let warning = "Raw transcript segments could not be removed"
             if !jobs[index].warnings.contains(warning) {

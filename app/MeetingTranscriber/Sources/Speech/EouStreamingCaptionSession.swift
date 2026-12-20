@@ -4,7 +4,7 @@ import FluidAudio
 import Foundation
 import os
 
-private let logger = Logger(subsystem: AppPaths.logSubsystem, category: "EouStreamingCaptionSession")
+private let logger = AppLogger(subsystem: AppPaths.logSubsystem, category: "EouStreamingCaptionSession")
 
 /// Narrow seam over FluidAudio's `StreamingEouAsrManager`: the library's
 /// generic `StreamingAsrManager` protocol lacks the EOU callback and
@@ -185,7 +185,7 @@ actor EouStreamingCaptionSession: LiveCaptionPipeline {
         } catch {
             // Never throw out of ingest — log and move on. Transcript text is
             // never logged; only the (public) channel label and the error.
-            logger.warning("[\(self.channelLabel, privacy: .public)] ingest error: \(error.localizedDescription, privacy: .public)")
+            logger.warning("[\(self.channelLabel)] ingest error: \(error.localizedDescription)")
             return
         }
 
@@ -243,7 +243,7 @@ actor EouStreamingCaptionSession: LiveCaptionPipeline {
         } catch {
             // Never throw out of flush — log and still reset below so the next
             // recording starts clean. Transcript text is never logged.
-            logger.warning("[\(self.channelLabel, privacy: .public)] flush finish error: \(error.localizedDescription, privacy: .public)")
+            logger.warning("[\(self.channelLabel)] flush finish error: \(error.localizedDescription)")
         }
 
         await asr.reset()

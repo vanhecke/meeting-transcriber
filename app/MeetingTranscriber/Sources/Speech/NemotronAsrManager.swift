@@ -2,7 +2,7 @@ import FluidAudio
 import Foundation
 import os
 
-private let logger = Logger(subsystem: AppPaths.logSubsystem, category: "NemotronCaptions")
+private let logger = AppLogger(subsystem: AppPaths.logSubsystem, category: "NemotronCaptions")
 
 // Production implementations of the `NemotronStreamingCaptionSession` seams,
 // split into their own file: they wrap FluidAudio's real Nemotron model + the
@@ -96,7 +96,7 @@ actor NemotronAsrManager: NemotronStreamingAsrManaging {
         _ languageCode: String,
         promptDictionary: [String: Int],
         warn: @Sendable (String) -> Void = { code in
-            logger.warning("No trained Nemotron prompt for language \(code, privacy: .public); refusing Nemotron live captions")
+            logger.warning("No trained Nemotron prompt for language \(code); refusing Nemotron live captions")
         },
         setLanguage: @Sendable (String?) async -> Void,
     ) async throws {

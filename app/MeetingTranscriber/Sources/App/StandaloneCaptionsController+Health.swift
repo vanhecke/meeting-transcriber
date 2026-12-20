@@ -4,7 +4,7 @@ import Foundation
 import Observation
 import os
 
-private let logger = Logger(subsystem: AppPaths.logSubsystem, category: "StandaloneCaptions")
+private let logger = AppLogger(subsystem: AppPaths.logSubsystem, category: "StandaloneCaptions")
 
 /// Reader observation, capture health monitoring, and process/app lookups for
 /// `StandaloneCaptionsController`, kept in a sibling file so the main class
@@ -88,7 +88,7 @@ extension StandaloneCaptionsController {
             nextMicHint = session.micCaptureStartTimedOut ? Self.micStartTimedOutMessage : Self.micGaveUpMessage
             if !micGaveUpNoticed {
                 micGaveUpNoticed = true
-                logger.warning("Standalone live captions microphone gave up (timedOut=\(session.micCaptureStartTimedOut, privacy: .public))")
+                logger.warning("Standalone live captions microphone gave up (timedOut=\(session.micCaptureStartTimedOut))")
             }
         } else if session.micOnRawArray {
             nextMicHint = Self.micRawArrayMessage

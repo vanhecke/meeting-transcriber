@@ -4,7 +4,7 @@
 import Foundation
 import os.log
 
-private let logger = Logger(subsystem: AppPaths.logSubsystem, category: "ProtocolTemplates")
+private let logger = AppLogger(subsystem: AppPaths.logSubsystem, category: "ProtocolTemplates")
 
 /// The rules for naming a new template. The name becomes the file name, so it
 /// must be one visible path component the store will list.
@@ -226,7 +226,7 @@ enum ProtocolTemplateMigration {
             } catch {
                 // No default is written here: an absent key reads as the
                 // built-in now and still lets the retry make the copy the default.
-                logger.error("protocol_template_migration_failed error=\(error.localizedDescription, privacy: .public)")
+                logger.error("protocol_template_migration_failed error=\(error.localizedDescription)")
                 return
             }
         }
@@ -327,7 +327,7 @@ enum ProtocolTemplateMigration {
                     name = try template(holding: prompt, in: store, preferred: name.isEmpty ? nil : name)
                 }
             } catch {
-                logger.error("protocol_template_recopy_failed error=\(error.localizedDescription, privacy: .public)")
+                logger.error("protocol_template_recopy_failed error=\(error.localizedDescription)")
                 return
             }
         }

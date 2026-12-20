@@ -2,7 +2,7 @@ import AudioTapLib
 import Foundation
 import os.log
 
-private let logger = Logger(subsystem: AppPaths.logSubsystem, category: "RecordingSidecar")
+private let logger = AppLogger(subsystem: AppPaths.logSubsystem, category: "RecordingSidecar")
 
 /// Metadata sidecar written next to dual-source recordings. In record-only
 /// mode it is `<basename>_meta.json`, consumed by an external
@@ -174,7 +174,7 @@ struct RecordingSidecar: Codable {
             try sidecar.write(to: url)
         } catch {
             // Redacted: the error names the file, whose name can carry the title.
-            logger.warning("Recording sidecar not written: \(error.localizedDescription, privacy: .private)")
+            logger.warning("Recording sidecar not written: <private>")
         }
     }
 

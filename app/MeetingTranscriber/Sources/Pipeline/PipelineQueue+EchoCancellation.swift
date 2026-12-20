@@ -5,7 +5,7 @@
 import Foundation
 import os.log
 
-private let logger = Logger(subsystem: AppPaths.logSubsystem, category: "PipelineQueue+EchoCancellation")
+private let logger = AppLogger(subsystem: AppPaths.logSubsystem, category: "PipelineQueue+EchoCancellation")
 
 extension PipelineQueue {
     /// Rewrites the 16 kHz microphone track with the far end removed, in place.
@@ -74,7 +74,7 @@ extension PipelineQueue {
         } catch {
             try? FileManager.default.removeItem(at: staged)
             logger.error(
-                "echo_cancel failed error=\(error.localizedDescription, privacy: .public)",
+                "echo_cancel failed error=\(error.localizedDescription)",
             )
             addWarning(
                 id: jobID,
@@ -94,7 +94,7 @@ extension PipelineQueue {
         // shown to have improved it.
         let effect = EchoCancellationSelfCheck.effect(of: report)
         logger.info(
-            "echo_cancel windows=\(report.windows.count, privacy: .public) effect=\(String(describing: effect), privacy: .public)",
+            "echo_cancel windows=\(report.windows.count) effect=\(String(describing: effect))",
         )
         guard effect == .removed else {
             try? FileManager.default.removeItem(at: staged)
@@ -143,7 +143,7 @@ extension PipelineQueue {
     /// outcome than an echo left in.
     private func reportAdoptFailure(_ error: any Error, jobID: UUID) -> Bool {
         logger.error(
-            "echo_cancel adopt failed error=\(error.localizedDescription, privacy: .public)",
+            "echo_cancel adopt failed error=\(error.localizedDescription)",
         )
         addWarning(
             id: jobID,

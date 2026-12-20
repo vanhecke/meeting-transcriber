@@ -1,7 +1,7 @@
 import Foundation
 import os.log
 
-private let logger = Logger(subsystem: AppPaths.logSubsystem, category: "RecordingCompaction")
+private let logger = AppLogger(subsystem: AppPaths.logSubsystem, category: "RecordingCompaction")
 
 /// The live file-system steps of a compaction run and the sweep of leftover
 /// partial copies.
@@ -52,11 +52,11 @@ extension RecordingCompaction {
         let locked = UInt32(UF_IMMUTABLE | SF_IMMUTABLE | UF_APPEND | SF_APPEND)
         // Distinct lines, no path: a volume that keeps every mix shows why.
         guard info.st_flags & locked == 0 else {
-            logger.info("Mix kept: the file is locked (flags \(info.st_flags & locked, privacy: .public))")
+            logger.info("Mix kept: the file is locked (flags \(info.st_flags & locked))")
             return false
         }
         guard Darwin.access(url.deletingLastPathComponent().path, W_OK) == 0 else {
-            logger.info("Mix kept: its folder is not writable (errno \(errno, privacy: .public))")
+            logger.info("Mix kept: its folder is not writable (errno \(errno))")
             return false
         }
         return true
@@ -217,7 +217,7 @@ extension RecordingCompaction {
             try rewritten.write(to: sidecarURL)
             return true
         } catch {
-            logger.warning("Compaction could not rewrite a recording sidecar: \(error.localizedDescription, privacy: .private)")
+            logger.warning("Compaction could not rewrite a recording sidecar: <private>")
             return false
         }
     }

@@ -1,7 +1,7 @@
 import Foundation
 import os.log
 
-private let logger = Logger(subsystem: AppPaths.logSubsystem, category: "TerminalJobStore")
+private let logger = AppLogger(subsystem: AppPaths.logSubsystem, category: "TerminalJobStore")
 
 /// File-backed store of recent finished-job statuses, keyed by jobID with a
 /// bounded FIFO so it can't grow without limit.
@@ -78,7 +78,7 @@ final class TerminalJobStore {
             // RecordingSidecar).
             try? FileManager.default.restrictToOwner(path)
         } catch {
-            logger.error("Failed to persist terminal job records: \(error.localizedDescription, privacy: .public)")
+            logger.error("Failed to persist terminal job records: \(error.localizedDescription)")
         }
     }
 
@@ -90,7 +90,7 @@ final class TerminalJobStore {
             let data = try Data(contentsOf: path)
             return try JSONDecoder().decode([JobStatusDTO].self, from: data)
         } catch {
-            logger.error("Failed to load terminal job records: \(error.localizedDescription, privacy: .public)")
+            logger.error("Failed to load terminal job records: \(error.localizedDescription)")
             return []
         }
     }

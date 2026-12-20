@@ -1,7 +1,7 @@
 import Foundation
 import os.log
 
-private let logger = Logger(subsystem: AppPaths.logSubsystem, category: "RecordingCompaction")
+private let logger = AppLogger(subsystem: AppPaths.logSubsystem, category: "RecordingCompaction")
 
 /// One track of an entry: its copy encoded, verified, committed under its
 /// final name and the WAV removed last (`RecordingCompaction`'s per-track
@@ -102,7 +102,7 @@ extension RecordingCompaction {
             return .cancelled
 
         default:
-            logger.warning("Compaction could not write or read a copy: \(error.localizedDescription, privacy: .private)")
+            logger.warning("Compaction could not write or read a copy: <private>")
             return .writeFailed
         }
     }
@@ -140,7 +140,7 @@ extension RecordingCompaction {
             try rename(partial, flac)
         } catch {
             registry.forget([flac], of: jobID)
-            logger.warning("Compaction could not rename a copy: \(error.localizedDescription, privacy: .private)")
+            logger.warning("Compaction could not rename a copy: <private>")
             return false
         }
         context.repointJobAudio(jobID, wav, flac)

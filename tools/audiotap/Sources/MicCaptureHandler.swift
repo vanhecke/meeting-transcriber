@@ -3,7 +3,7 @@ import CoreAudio
 import Foundation
 import os.log
 
-private let logger = Logger(subsystem: "com.meetingtranscriber.audiotap", category: "MicCapture")
+private let logger = TapLogger(subsystem: "com.meetingtranscriber.audiotap", category: "MicCapture")
 
 /// Records microphone audio to a WAV file via AVAudioEngine.
 /// Monitors for device changes via CoreAudio property listener (default input device)
@@ -328,7 +328,7 @@ public class MicCaptureHandler: @unchecked Sendable {
                 hardwareRate: hwFormat.sampleRate,
                 hardwareChannels: hwFormat.channelCount,
             )
-            logger.info("\(line, privacy: .public)")
+            logger.info("\(line)")
         }
 
         logger.info("Mic tap format: \(tapFormat.sampleRate) Hz, \(tapFormat.channelCount)ch")
@@ -435,7 +435,7 @@ public class MicCaptureHandler: @unchecked Sendable {
                         feed.next(outStatus)
                     }
                     if let error {
-                        logger.warning("Mic resample error: \(error.localizedDescription, privacy: .public)")
+                        logger.warning("Mic resample error: \(error.localizedDescription)")
                     } else {
                         // In float, before the 16-bit write and the mute: file, live sink and level get it.
                         if let rawArrayGain {
@@ -447,7 +447,7 @@ public class MicCaptureHandler: @unchecked Sendable {
                     try self.writeCaptured(buffer, before: when, isMuted: isMuted)
                 }
             } catch {
-                logger.warning("Mic write error: \(error.localizedDescription, privacy: .public)")
+                logger.warning("Mic write error: \(error.localizedDescription)")
             }
         }
 
@@ -577,7 +577,7 @@ extension MicCaptureHandler {
         guard debugLogging else { return }
         let dBStr = String(format: "%.1f", report.dBFS)
         logger.info(
-            "[debug] Mic RMS (5s): \(dBStr, privacy: .public) dBFS, samples=\(report.samples, privacy: .public)",
+            "[debug] Mic RMS (5s): \(dBStr) dBFS, samples=\(report.samples)",
         )
     }
 

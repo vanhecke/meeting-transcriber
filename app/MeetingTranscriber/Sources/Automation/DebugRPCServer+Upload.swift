@@ -2,7 +2,7 @@
     import Foundation
     import os.log
 
-    private let logger = Logger(subsystem: AppPaths.logSubsystem, category: "DebugRPCServer")
+    private let logger = AppLogger(subsystem: AppPaths.logSubsystem, category: "DebugRPCServer")
 
     /// What `POST /v1/upload` needs from the app, wired in
     /// `AppState.buildDebugRPCServer`. Without a `store`, the default, the
@@ -78,7 +78,7 @@
             do {
                 files = try uploadActions.filesInUse()
             } catch {
-                logger.error("Uploads not swept: the queue snapshot is unreadable (\(error.localizedDescription, privacy: .public))")
+                logger.error("Uploads not swept: the queue snapshot is unreadable (\(error.localizedDescription))")
                 return
             }
             let names = files

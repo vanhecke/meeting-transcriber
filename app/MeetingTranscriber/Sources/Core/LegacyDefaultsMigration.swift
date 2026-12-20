@@ -1,7 +1,7 @@
 import Foundation
 import os.log
 
-private let logger = Logger(subsystem: AppPaths.logSubsystem, category: "LegacyDefaultsMigration")
+private let logger = AppLogger(subsystem: AppPaths.logSubsystem, category: "LegacyDefaultsMigration")
 
 /// One-shot carry-over of the user's settings from the pre-rename bundle
 /// identifier. UserDefaults is scoped per identifier, so the move to
@@ -102,7 +102,7 @@ enum LegacyDefaultsMigration {
         }
         defaults.set(true, forKey: markerKey)
         if !pending.isEmpty {
-            logger.info("Carried \(pending.count, privacy: .public) settings over from the previous bundle identifier")
+            logger.info("Carried \(pending.count) settings over from the previous bundle identifier")
         }
     }
 }

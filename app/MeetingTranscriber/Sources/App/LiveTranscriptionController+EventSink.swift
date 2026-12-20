@@ -1,7 +1,7 @@
 import Foundation
 import os
 
-private let logger = Logger(subsystem: AppPaths.logSubsystem, category: "LiveTranscription")
+private let logger = AppLogger(subsystem: AppPaths.logSubsystem, category: "LiveTranscription")
 
 /// The event sink every caption pipeline delivers its partials and finals through.
 extension LiveTranscriptionController {
@@ -87,13 +87,13 @@ extension LiveTranscriptionController {
                         // `log show` / Console.app unless the system is in
                         // Private Data Capture mode. Defence in depth on top
                         // of the gate.
-                        logger.info("[\(logChannel, privacy: .public)] partial: \(text, privacy: .private)")
+                        logger.info("[\(logChannel)] partial: <private>")
                     }
                     self.captions.applyPartial(text, channel: channel)
 
                 case let .finalized(text, audio):
                     if self.verboseDiagnostics() {
-                        logger.info("[\(logChannel, privacy: .public)] final: \(text, privacy: .private)")
+                        logger.info("[\(logChannel)] final: <private>")
                     }
                     let matchable = audio.count >= Self.minSpeakerMatchSamples
                     let sequence = self.captions.applyFinalized(text, channel: channel, awaitingSpeaker: matchable)

@@ -3,7 +3,7 @@ import FluidAudio
 import Foundation
 import os
 
-private let nemotronLoadLogger = Logger(subsystem: AppPaths.logSubsystem, category: "FluidDiarizer+Nemotron")
+private let nemotronLoadLogger = AppLogger(subsystem: AppPaths.logSubsystem, category: "FluidDiarizer+Nemotron")
 
 /// The real Nemotron 3 model load, the default of
 /// `FluidDiarizer.makeNemotronDiarizer`. Kept apart from the streaming glue
@@ -22,7 +22,7 @@ extension FluidDiarizer {
             progressHandler: nemotronDownloadProgressLogger(),
         )
         nemotronLoadLogger.info(
-            "Nemotron 3 model ready (\(config.modelFileName, privacy: .public), loaded in \(String(format: "%.1f", models.compilationDuration), privacy: .public) s)",
+            "Nemotron 3 model ready (\(config.modelFileName), loaded in \(String(format: "%.1f", models.compilationDuration)) s)",
         )
         return (Nemotron3Diarizer(config: config, models: models), models.model.configuration.computeUnits)
     }
@@ -39,7 +39,7 @@ extension FluidDiarizer {
                 return true
             }
             if isNew {
-                nemotronLoadLogger.info("Nemotron 3 model download \(tenth * 10, privacy: .public) %")
+                nemotronLoadLogger.info("Nemotron 3 model download \(tenth * 10) %")
             }
         }
     }

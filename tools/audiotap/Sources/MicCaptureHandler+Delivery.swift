@@ -2,7 +2,7 @@
 import Foundation
 import os.log
 
-private let logger = Logger(subsystem: "com.meetingtranscriber.audiotap", category: "MicCapture")
+private let logger = TapLogger(subsystem: "com.meetingtranscriber.audiotap", category: "MicCapture")
 
 /// The delivery watch (issue #1107): an engine that keeps delivering after its
 /// device went away, with neither notification to say so. Judged at the
@@ -36,7 +36,7 @@ extension MicCaptureHandler {
             let reason = pinned
                 ? "the pinned engine still stands as it started, keeping it"
                 : "on an unpinned engine; zeros alone do not rebuild it, keeping it"
-            logger.info("Mic: \(Self.zeroRunDescription(findings), privacy: .public); \(reason, privacy: .public)")
+            logger.info("Mic: \(Self.zeroRunDescription(findings)); \(reason)")
 
         case .reportUnrecovered:
             let watch = progress.delivery
@@ -44,7 +44,7 @@ extension MicCaptureHandler {
                 ? "\(MicDeliveryPolicy.maxRebuildsInARow) rebuilds in a row"
                 : "\(MicDeliveryPolicy.maxRebuildsPerRecording) rebuilds in this recording"
             logger.error(
-                "Mic: reached the limit of \(bound, privacy: .public) for what the engine's buffers deliver, and it still delivers it; keeping it",
+                "Mic: reached the limit of \(bound) for what the engine's buffers deliver, and it still delivers it; keeping it",
             )
             recordEvent(.deliveryUnrecovered)
             watch.onUnrecovered?()
@@ -52,11 +52,11 @@ extension MicCaptureHandler {
         case .rebuild, .rebuildOnDefault:
             if case let .rebuildForRate(rate) = verdict {
                 logger.info(
-                    "Mic: buffers arrive at \(rate, privacy: .public) Hz, the engine was started for \(monitor.expectedRate, privacy: .public) Hz; rebuilding it",
+                    "Mic: buffers arrive at \(rate) Hz, the engine was started for \(monitor.expectedRate) Hz; rebuilding it",
                 )
             } else {
                 logger.info(
-                    "Mic: \(Self.zeroRunDescription(findings), privacy: .public), and the pinned engine no longer stands as it started; rebuilding it",
+                    "Mic: \(Self.zeroRunDescription(findings)), and the pinned engine no longer stands as it started; rebuilding it",
                 )
             }
             let reason: CaptureRestartReason = if case .rebuildForRate = verdict {
@@ -87,7 +87,7 @@ extension MicCaptureHandler {
             ? "\(watch.rebuildsInARow) times in a row"
             : "\(watch.rebuilds) times in this recording"
         logger.info(
-            "Mic: the configured microphone was rebuilt \(rebuilt, privacy: .public) and still delivers wrong; trying the system default input for now, the next restart takes the configured one again",
+            "Mic: the configured microphone was rebuilt \(rebuilt) and still delivers wrong; trying the system default input for now, the next restart takes the configured one again",
         )
         recordEvent(.restart(.deliveryFallback))
         launchRestartAttempt(deviceUID: nil, generation: generation, asDeliveryFallback: true)
@@ -100,7 +100,7 @@ extension MicCaptureHandler {
         progress.delivery.summaryLogged = true
         let watch = progress.delivery
         logger.info(
-            "Mic: delivery watch at stop: rebuilds=\(watch.rebuilds, privacy: .public) kept=\(watch.kept, privacy: .public) keptChecksNotLogged=\(watch.keptChecksNotLogged, privacy: .public) unrecovered=\(watch.unrecoveredReported, privacy: .public)",
+            "Mic: delivery watch at stop: rebuilds=\(watch.rebuilds) kept=\(watch.kept) keptChecksNotLogged=\(watch.keptChecksNotLogged) unrecovered=\(watch.unrecoveredReported)",
         )
     }
 

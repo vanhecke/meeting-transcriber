@@ -1,7 +1,7 @@
 import Foundation
 import os.log
 
-private let logger = Logger(subsystem: AppPaths.logSubsystem, category: "StageTimingStats")
+private let logger = AppLogger(subsystem: AppPaths.logSubsystem, category: "StageTimingStats")
 
 /// A pipeline stage whose wall-clock duration we track. The raw values are the
 /// `stage_timing.jsonl` wire contract; map from a `JobState` via the
@@ -180,7 +180,7 @@ actor StageTimingLog {
             }
             try handle.synchronize()
         } catch {
-            logger.error("Failed to append stage-timing events: \(error.localizedDescription, privacy: .public)")
+            logger.error("Failed to append stage-timing events: \(error.localizedDescription)")
         }
     }
 

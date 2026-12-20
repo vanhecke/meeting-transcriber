@@ -2,7 +2,7 @@ import FluidAudio
 import Foundation
 import os
 
-private let logger = Logger(subsystem: AppPaths.logSubsystem, category: "LiveTranscription")
+private let logger = AppLogger(subsystem: AppPaths.logSubsystem, category: "LiveTranscription")
 
 // The streaming caption models (Nemotron, Parakeet EOU): which set a controller
 // loads, how its files are downloaded ahead of `prepare()` without two controllers
@@ -65,7 +65,7 @@ extension LiveTranscriptionController {
             }
         } catch {
             logger.warning(
-                "\(model.name, privacy: .public) model download failed, falling back: \(error.localizedDescription, privacy: .public)",
+                "\(model.name) model download failed, falling back: \(error.localizedDescription)",
             )
             streamingLoadFailure = error.localizedDescription
         }
@@ -110,7 +110,7 @@ extension LiveTranscriptionController {
         } catch {
             // Non-fatal: log and let the caller fall back to the re-transcribe
             // path (or no captions). Model-load errors carry no spoken content.
-            logger.warning("EOU streaming model load failed, falling back: \(error.localizedDescription, privacy: .public)")
+            logger.warning("EOU streaming model load failed, falling back: \(error.localizedDescription)")
             streamingLoadFailure = error.localizedDescription
             micPipeline = nil
             appPipeline = nil

@@ -3,7 +3,7 @@
     import Network
     import os.log
 
-    private let logger = Logger(subsystem: AppPaths.logSubsystem, category: "RPCConnectionReader")
+    private let logger = AppLogger(subsystem: AppPaths.logSubsystem, category: "RPCConnectionReader")
 
     /// Connection limits of `DebugRPCServer`. The defaults are the production
     /// values; tests pass smaller ones.
@@ -263,11 +263,11 @@
             guard !finished else { return }
             switch phase {
             case .head:
-                logger.info("RPC connection closed: no complete head after \(self.limits.headTimeout, privacy: .public)")
+                logger.info("RPC connection closed: no complete head after \(self.limits.headTimeout)")
                 finish()
 
             case let .draining(_, _, thenSend):
-                logger.info("RPC connection closed: refused body still arriving after \(self.limits.headTimeout, privacy: .public)")
+                logger.info("RPC connection closed: refused body still arriving after \(self.limits.headTimeout)")
                 if thenSend == nil, !sendFinished {
                     deadlinePassed = true // closed by `closeIfDone` once the status is out
                 } else {
@@ -290,7 +290,7 @@
         private func received(_ data: Data?, isComplete: Bool, error: NWError?) async {
             guard !finished else { return }
             if let error {
-                logger.warning("RPC connection error: \(error.localizedDescription, privacy: .public)")
+                logger.warning("RPC connection error: \(error.localizedDescription)")
                 finish()
                 return
             }
@@ -419,7 +419,7 @@
             do {
                 if !piece.isEmpty { try sink.write(piece) }
             } catch {
-                logger.error("RPC upload write failed: \(error.localizedDescription, privacy: .public)")
+                logger.error("RPC upload write failed: \(error.localizedDescription)")
                 discardUpload()
                 refuse(.internalServerError(), outstanding: remaining - piece.count, peerClosed: peerClosed, drainLimit: limits.uploadByteLimit)
                 return
@@ -442,7 +442,7 @@
             do {
                 file = try sink.finish()
             } catch {
-                logger.error("RPC upload not stored: \(error.localizedDescription, privacy: .public)")
+                logger.error("RPC upload not stored: \(error.localizedDescription)")
                 send(.internalServerError())
                 return
             }
@@ -568,7 +568,7 @@
         private func idleTimerFired(generation: Int, stamp: Int) {
             guard !finished, generation == timerGeneration else { return }
             if progress == stamp {
-                logger.info("RPC connection closed after \(self.limits.idleTimeout, privacy: .public) without progress")
+                logger.info("RPC connection closed after \(self.limits.idleTimeout) without progress")
                 finish()
             } else {
                 // Only the rest of the period since the last progress, so the

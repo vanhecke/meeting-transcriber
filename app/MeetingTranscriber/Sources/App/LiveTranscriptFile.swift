@@ -1,7 +1,7 @@
 import Foundation
 import os
 
-private let logger = Logger(subsystem: AppPaths.logSubsystem, category: "LiveTranscriptFile")
+private let logger = AppLogger(subsystem: AppPaths.logSubsystem, category: "LiveTranscriptFile")
 
 /// Append-only JSON Lines file of one recording's finalized live captions, so a
 /// local tool (an agent tailing the file) can follow the meeting while it runs.
@@ -64,7 +64,7 @@ final class LiveTranscriptFile {
             }
             guard errno == EEXIST else { break }
         }
-        logger.error("live transcript file not created (errno \(errno, privacy: .public))")
+        logger.error("live transcript file not created (errno \(errno))")
         return nil
     }
 
@@ -75,7 +75,7 @@ final class LiveTranscriptFile {
         do {
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true, attributes: ownerOnly)
         } catch {
-            logger.error("live transcript folder not created: \(error.localizedDescription, privacy: .public)")
+            logger.error("live transcript folder not created: \(error.localizedDescription)")
             return false
         }
         restrictToOwner(directory, ownerOnly)
@@ -92,7 +92,7 @@ final class LiveTranscriptFile {
         do {
             try FileManager.default.setAttributes(ownerOnly, ofItemAtPath: directory.path)
         } catch {
-            logger.notice("live transcript folder kept its mode: \(error.localizedDescription, privacy: .public)")
+            logger.notice("live transcript folder kept its mode: \(error.localizedDescription)")
         }
     }
 
@@ -163,7 +163,7 @@ final class LiveTranscriptFile {
             }
         } catch {
             isOpen = false
-            logger.error("live transcript write failed, file off for this recording: \(error.localizedDescription, privacy: .public)")
+            logger.error("live transcript write failed, file off for this recording: \(error.localizedDescription)")
         }
     }
 }

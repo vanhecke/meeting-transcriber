@@ -3,7 +3,7 @@ import CoreAudio
 import Foundation
 import os.log
 
-private let logger = Logger(subsystem: "com.meetingtranscriber.audiotap", category: "MicEngineSession")
+private let logger = TapLogger(subsystem: "com.meetingtranscriber.audiotap", category: "MicEngineSession")
 
 /// Everything in the microphone path that touches `AVAudioEngine` or CoreAudio,
 /// behind a protocol so the rest of `MicCaptureHandler` can be tested without
@@ -201,7 +201,7 @@ final class MicEngineSession: MicEngineSessionProviding {
             // Public is safe only because `logLine` carries no device UID: this
             // line is unconditional and lands in the exported diagnostics. See
             // the note on `logLine`.
-            logger.log(level: pinOutcome.level, "\(line, privacy: .public)")
+            logger.log(level: pinOutcome.level, "\(line)")
         }
 
         // After an accepted pin, `outputFormat` still answers the previous
@@ -280,7 +280,7 @@ final class MicEngineSession: MicEngineSessionProviding {
         do {
             try engine.inputNode.safeInstallTap(onBus: 0, bufferSize: 4096, format: format, block: block)
         } catch {
-            logger.error("Mic: installTap failed (\(error.localizedDescription, privacy: .public)) — restart will retry")
+            logger.error("Mic: installTap failed (\(error.localizedDescription)) — restart will retry")
             throw error
         }
         // inputNode accessed and a tap attached: teardown must remove it even if

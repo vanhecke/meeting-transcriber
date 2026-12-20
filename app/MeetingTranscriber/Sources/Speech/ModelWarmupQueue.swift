@@ -1,7 +1,7 @@
 import Foundation
 import os
 
-private let logger = Logger(subsystem: AppPaths.logSubsystem, category: "ModelWarmupQueue")
+private let logger = AppLogger(subsystem: AppPaths.logSubsystem, category: "ModelWarmupQueue")
 
 /// Serial gate that runs model warm-up loads one at a time, FIFO.
 ///
@@ -73,7 +73,7 @@ final class ModelWarmupQueue {
         let slot = Slot(label: label)
         tail = slot
         if let predecessor, !predecessor.isReleased {
-            logger.notice("Warm-up queue: \(label, privacy: .public) waits for \(predecessor.label, privacy: .public)")
+            logger.notice("Warm-up queue: \(label) waits for \(predecessor.label)")
         }
         let enqueued = Date()
         let deadline = stallDeadline
@@ -83,13 +83,13 @@ final class ModelWarmupQueue {
             await predecessor?.waitUntilReleased()
             let started = Date()
             logger.notice(
-                "Warm-up queue: \(label, privacy: .public) started after waiting \(started.timeIntervalSince(enqueued), format: .fixed(precision: 1), privacy: .public) s",
+                "Warm-up queue: \(label) started after waiting \(String(format: "%.1f", started.timeIntervalSince(enqueued))) s",
             )
             let watchdog = Task { @MainActor in
                 do { try await sleep(deadline) } catch { return }
                 guard !slot.isReleased else { return }
                 logger.warning(
-                    "Warm-up queue: \(label, privacy: .public) still running after \(deadline.components.seconds, privacy: .public) s; it keeps running, the ops queued after it no longer wait for it",
+                    "Warm-up queue: \(label) still running after \(deadline.components.seconds) s; it keeps running, the ops queued after it no longer wait for it",
                 )
                 onStall?()
                 slot.release()
@@ -98,7 +98,7 @@ final class ModelWarmupQueue {
             watchdog.cancel()
             slot.release()
             logger.notice(
-                "Warm-up queue: \(label, privacy: .public) finished after \(Date().timeIntervalSince(started), format: .fixed(precision: 1), privacy: .public) s",
+                "Warm-up queue: \(label) finished after \(String(format: "%.1f", Date().timeIntervalSince(started))) s",
             )
         }
         await task.value

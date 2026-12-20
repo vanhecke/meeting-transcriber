@@ -2,7 +2,7 @@ import Foundation
 import Observation
 import os.log
 
-private let logger = Logger(subsystem: AppPaths.logSubsystem, category: "RecordingCompaction")
+private let logger = AppLogger(subsystem: AppPaths.logSubsystem, category: "RecordingCompaction")
 
 /// Converts the WAV tracks of finished recordings to lossless FLAC in the
 /// output folder, after their job is done.
@@ -121,7 +121,7 @@ final class RecordingCompaction {
         rename: @escaping (URL, URL) throws -> Void = RecordingCompaction.renameExclusive,
         removeMix: @escaping (URL) throws -> Void = RecordingFileDeleter.unlinkFile,
         proofFolder: URL = RecordingCompaction.defaultProofFolder,
-        report: @escaping (RecordingCompactionSummary) -> Void = { logger.info("\($0.logLine, privacy: .public)") },
+        report: @escaping (RecordingCompactionSummary) -> Void = { logger.info("\($0.logLine)") },
     ) {
         self.registry = registry
         self.isEnabled = isEnabled
@@ -221,7 +221,7 @@ final class RecordingCompaction {
             // Relocated under an output folder the setting has moved away
             // from since: no run here can reach it, so it stays as it is.
             if registry.entries.contains(where: { $0.jobID == jobID }) {
-                logger.info("[\(PipelineJob.shortID(for: jobID), privacy: .public)] compaction_not_marked reason=other_output_folder")
+                logger.info("[\(PipelineJob.shortID(for: jobID))] compaction_not_marked reason=other_output_folder")
             }
             return false
         }
@@ -358,7 +358,7 @@ final class RecordingCompaction {
             recordings, olderThan: now().addingTimeInterval(-Self.partialMaxAge), keeping: inWorkPaths,
         )
         if summary.sweptPartials > 0 {
-            logger.info("Compaction removed \(summary.sweptPartials, privacy: .public) leftover partial copies")
+            logger.info("Compaction removed \(summary.sweptPartials) leftover partial copies")
         }
         // So is a mix proof's rebuild that a quit cut off.
         await worker.clearProofFolder(proofFolder, now: now())

@@ -63,4 +63,4 @@ enum StagingRecoveryGate {
     }
 }
 
-private let logger = Logger(subsystem: AppPaths.logSubsystem, category: "StagingRecovery")
+private let logger = AppLogger(subsystem: AppPaths.logSubsystem, category: "StagingRecovery")

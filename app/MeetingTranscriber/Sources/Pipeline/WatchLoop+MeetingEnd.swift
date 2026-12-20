@@ -1,7 +1,7 @@
 import Foundation
 import os.log
 
-private let logger = Logger(subsystem: AppPaths.logSubsystem, category: "WatchLoop")
+private let logger = AppLogger(subsystem: AppPaths.logSubsystem, category: "WatchLoop")
 
 /// How `WatchLoop.waitForMeetingEnd` finished.
 enum MeetingEndReason: Equatable {
@@ -63,7 +63,7 @@ extension WatchLoop {
                 return .ended
 
             case .stopNewCall:
-                logger.info("\(meeting.pattern.appName, privacy: .public) moved on to a new call — ending this recording")
+                logger.info("\(meeting.pattern.appName) moved on to a new call — ending this recording")
                 return .replacedByNewCall
 
             case let .continuePolling(newGraceStart):

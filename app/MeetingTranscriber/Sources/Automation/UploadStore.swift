@@ -3,7 +3,7 @@
     import os
     import UniformTypeIdentifiers
 
-    private let logger = Logger(subsystem: AppPaths.logSubsystem, category: "UploadStore")
+    private let logger = AppLogger(subsystem: AppPaths.logSubsystem, category: "UploadStore")
 
     /// Where the body of one `POST /v1/upload` is written while it arrives.
     /// `finish` and `discard` are the only ways a sink ends; whichever comes
@@ -47,7 +47,7 @@
             let partURL = finalURL.appendingPathExtension("part")
             let fd = open(partURL.path, O_WRONLY | O_CREAT | O_EXCL, mode_t(FileManager.ownerOnlyPermissions))
             guard fd >= 0 else {
-                logger.error("Upload file not created (errno \(errno, privacy: .public))") // before anything can overwrite it
+                logger.error("Upload file not created (errno \(errno))") // before anything can overwrite it
                 return nil
             }
             self.partURL = partURL
@@ -356,7 +356,7 @@
                 try fm.setAttributes(mode, ofItemAtPath: directory.path)
                 return true
             } catch {
-                logger.error("Uploads folder not usable: \(error.localizedDescription, privacy: .public)")
+                logger.error("Uploads folder not usable: \(error.localizedDescription)")
                 return false
             }
         }
@@ -367,7 +367,7 @@
             } catch CocoaError.fileNoSuchFile {
                 // Already gone.
             } catch {
-                logger.error("Upload not deleted: \(error.localizedDescription, privacy: .public)")
+                logger.error("Upload not deleted: \(error.localizedDescription)")
             }
         }
 

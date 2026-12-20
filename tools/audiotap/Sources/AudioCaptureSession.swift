@@ -2,7 +2,7 @@ import CoreAudio
 import Foundation
 import os.log
 
-private let logger = Logger(subsystem: "com.meetingtranscriber.audiotap", category: "AudioCaptureSession")
+private let logger = TapLogger(subsystem: "com.meetingtranscriber.audiotap", category: "AudioCaptureSession")
 
 /// Errors raised by `AudioCaptureSession` itself, before either track's
 /// hardware is touched. Deliberately not `@available`-gated so a caller can
@@ -299,7 +299,7 @@ public class AudioCaptureSession {
             }
             // "Will continue", not "continuing": the tap has not been
             // attempted yet and can still fail after this line.
-            logger.error("Failed to start mic capture: \(error.localizedDescription, privacy: .public). Will continue with app audio only.")
+            logger.error("Failed to start mic capture: \(error.localizedDescription). Will continue with app audio only.")
         }
     }
 

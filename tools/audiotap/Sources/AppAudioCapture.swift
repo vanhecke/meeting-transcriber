@@ -2,7 +2,7 @@ import CoreAudio
 import Foundation
 import os
 
-private let logger = Logger(subsystem: "com.meetingtranscriber.audiotap", category: "AppAudioCapture")
+private let logger = TapLogger(subsystem: "com.meetingtranscriber.audiotap", category: "AppAudioCapture")
 
 /// Captures app audio via CATapDescription (macOS 14.2+, CoreAudio).
 /// No Screen Recording permission needed — only Audio Capture.
@@ -286,7 +286,7 @@ public class AppAudioCapture: @unchecked Sendable {
             current: published,
         ) else { return published }
         logger.warning(
-            "App audio: delivering \(rate, privacy: .public) Hz, not the published \(published, privacy: .public) Hz - following the device",
+            "App audio: delivering \(rate) Hz, not the published \(published) Hz - following the device",
         )
         actualSampleRate = rate
         return rate
@@ -315,7 +315,7 @@ public class AppAudioCapture: @unchecked Sendable {
         // Logging first — process names like "MSTeams Helper (Renderer)"
         // make issue-#84-style failures actionable.
         logger.info(
-            "App audio tap: \(translated.count) PID(s) [\(pidSummary(translated.map(\.pid)), privacy: .public)]",
+            "App audio tap: \(translated.count) PID(s) [\(pidSummary(translated.map(\.pid)))]",
         )
 
         if debugLogging {
@@ -323,7 +323,7 @@ public class AppAudioCapture: @unchecked Sendable {
                 let bundleID = getProcessBundleID(entry.audioObjectID) ?? "?"
                 let exeName = getExecutableName(pid: entry.pid)
                 logger.info(
-                    "[debug] Tap target: pid=\(entry.pid, privacy: .public) exe=\(exeName, privacy: .public) bundle=\(bundleID, privacy: .public) audioObjectID=\(entry.audioObjectID, privacy: .public)",
+                    "[debug] Tap target: pid=\(entry.pid) exe=\(exeName) bundle=\(bundleID) audioObjectID=\(entry.audioObjectID)",
                 )
             }
         }
@@ -340,13 +340,13 @@ public class AppAudioCapture: @unchecked Sendable {
         // sign that a third-party audio tool has interposed on the output and
         // the process tap may capture silence (issue #524).
         let transport = getDefaultOutputDeviceTransportType() ?? "?"
-        logger.info("System output device: \(systemOutputUID) transport=\(transport, privacy: .public)")
+        logger.info("System output device: \(systemOutputUID) transport=\(transport)")
 
         if debugLogging {
             let deviceName = getDefaultOutputDeviceName() ?? "?"
             let deviceRate = getDefaultOutputDeviceSampleRate() ?? 0
             logger.info(
-                "[debug] Default output device: name=\(deviceName, privacy: .public) uid=\(systemOutputUID, privacy: .public) transport=\(transport, privacy: .public) rate=\(deviceRate, privacy: .public)",
+                "[debug] Default output device: name=\(deviceName) uid=\(systemOutputUID) transport=\(transport) rate=\(deviceRate)",
             )
         }
 
@@ -364,7 +364,7 @@ public class AppAudioCapture: @unchecked Sendable {
         guard tapStatus == noErr else {
             let hint = Self.describeTapError(tapStatus)
             logger.error(
-                "Failed to create process tap (pids=\(self.pids, privacy: .public)): \(hint, privacy: .public)",
+                "Failed to create process tap (pids=\(self.pids)): \(hint)",
             )
             throw NSError(
                 domain: "audiotap", code: Int(tapStatus),
@@ -414,7 +414,7 @@ public class AppAudioCapture: @unchecked Sendable {
         session.attach(aggregateID: newAggregateID, resolvedSampleRate: resolved.rate)
         let rung = resolved.source.logLabel
         logger.info(
-            "Created aggregate device: \(newAggregateID), rate \(resolved.rate) Hz (\(rung, privacy: .public)), default \(self.sampleRate) Hz",
+            "Created aggregate device: \(newAggregateID), rate \(resolved.rate) Hz (\(rung)), default \(self.sampleRate) Hz",
         )
         Self.logTapLayout(aggregateID: newAggregateID, anchorUID: systemOutputUID)
 
@@ -547,7 +547,7 @@ public class AppAudioCapture: @unchecked Sendable {
 
         if debugLogging {
             logger.info(
-                "[debug] App audio capture stopping: totalBytes=\(self.debugTotalBytes, privacy: .public)",
+                "[debug] App audio capture stopping: totalBytes=\(self.debugTotalBytes)",
             )
         }
 

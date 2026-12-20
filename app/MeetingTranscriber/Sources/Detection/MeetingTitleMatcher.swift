@@ -1,7 +1,7 @@
 import Foundation
 import os.log
 
-private let logger = Logger(subsystem: AppPaths.logSubsystem, category: "MeetingTitleMatcher")
+private let logger = AppLogger(subsystem: AppPaths.logSubsystem, category: "MeetingTitleMatcher")
 
 /// Compiled idle/meeting title semantics for one `AppMeetingPattern`.
 ///
@@ -99,7 +99,7 @@ struct MeetingTitleMatcher {
                 return try NSRegularExpression(pattern: pattern)
             } catch {
                 logger.error(
-                    "Invalid \(kind, privacy: .public) regex for \(appName, privacy: .public): \(pattern, privacy: .public) — \(error.localizedDescription, privacy: .public)",
+                    "Invalid \(kind) regex for \(appName): \(pattern) — \(error.localizedDescription)",
                 )
                 return nil
             }

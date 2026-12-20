@@ -3,7 +3,7 @@
 @preconcurrency import ApplicationServices
 import os.log
 
-private let logger = Logger(subsystem: AppPaths.logSubsystem, category: "AXHelper")
+private let logger = AppLogger(subsystem: AppPaths.logSubsystem, category: "AXHelper")
 
 /// Shared Accessibility API helpers used by ParticipantReader.
 enum AXHelper {
@@ -21,7 +21,7 @@ enum AXHelper {
         let err = AXUIElementCopyAttributeValue(element, attribute as CFString, &value)
         if err != .success && err != .noValue && err != .attributeUnsupported {
             logger.warning(
-                "ax_call_failed attribute=\(attribute, privacy: .public) error=\(err.rawValue, privacy: .public)",
+                "ax_call_failed attribute=\(attribute) error=\(err.rawValue)",
             )
         }
         return (err == .success ? value : nil, err)

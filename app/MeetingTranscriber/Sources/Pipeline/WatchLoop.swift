@@ -1,7 +1,7 @@
 import Foundation
 import os.log
 
-private let logger = Logger(subsystem: AppPaths.logSubsystem, category: "WatchLoop")
+private let logger = AppLogger(subsystem: AppPaths.logSubsystem, category: "WatchLoop")
 
 /// Native Swift watch loop that replaces the Python watcher.
 ///
@@ -331,7 +331,7 @@ class WatchLoop {
         }
 
         let target = pid.map { "PID \($0)" } ?? "no target process"
-        logger.info("Manual recording started for \(appName) (\(target)): \(title.text, privacy: .private)")
+        logger.info("Manual recording started for \(appName) (\(target)): <private>")
     }
 
     /// Stop the manual recording and return once it is enqueued (or written
@@ -371,7 +371,7 @@ class WatchLoop {
     private func finishManualRecording(failure: (any Error)?) {
         var failureMessage: String?
         if let failure {
-            logger.error("Failed to stop manual recording: \(failure.localizedDescription, privacy: .public)")
+            logger.error("Failed to stop manual recording: \(failure.localizedDescription)")
             if !isNothingRecordedAtQuit(failure) { failureMessage = failure.localizedDescription }
         }
 
@@ -429,7 +429,7 @@ class WatchLoop {
         } catch {
             if error is CancellationError || isNothingRecordedAtQuit(error) { return true }
             let msg = "Recording error: \(error.localizedDescription)"
-            logger.error("\(msg, privacy: .public)")
+            logger.error("\(msg)")
             update { next in
                 next.phase = .error
                 next.lastError = error.localizedDescription

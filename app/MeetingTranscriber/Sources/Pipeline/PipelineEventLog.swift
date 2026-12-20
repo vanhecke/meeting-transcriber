@@ -1,7 +1,7 @@
 import Foundation
 import os.log
 
-private let logger = Logger(subsystem: AppPaths.logSubsystem, category: "PipelineEventLog")
+private let logger = AppLogger(subsystem: AppPaths.logSubsystem, category: "PipelineEventLog")
 
 /// Append-only JSONL log of `PipelineQueue` job state transitions, one JSON
 /// object per line in `pipeline_log.jsonl` (in `logDir`).
@@ -55,7 +55,7 @@ struct PipelineEventLog {
                 try FileManager.default.restrictToOwner(logPath)
             }
         } catch {
-            logger.error("Failed to append pipeline log: \(error.localizedDescription, privacy: .public)")
+            logger.error("Failed to append pipeline log: \(error.localizedDescription)")
         }
     }
 

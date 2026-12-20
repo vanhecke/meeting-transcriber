@@ -2,7 +2,7 @@ import AudioTapLib
 import Foundation
 import os.log
 
-private let logger = Logger(subsystem: AppPaths.logSubsystem, category: "WatchLoop")
+private let logger = AppLogger(subsystem: AppPaths.logSubsystem, category: "WatchLoop")
 
 /// The record-only output branch, split out of `WatchLoop.swift` to keep that
 /// file under the line cap. An extension of a globally `@MainActor`-isolated
@@ -186,7 +186,7 @@ struct RecordOnlyWrite: Sendable {
             throw error
         }
         let notRemoved = Self.removeSources(sources)
-        logger.info("Record-only: wrote sidecar + WAVs to \(destDir.path) for \(title, privacy: .private)")
+        logger.info("Record-only: wrote sidecar + WAVs to \(destDir.path) for <private>")
         return notRemoved
     }
 

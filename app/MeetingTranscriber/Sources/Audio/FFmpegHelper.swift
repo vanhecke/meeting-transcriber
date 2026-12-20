@@ -2,7 +2,7 @@ import Foundation
 import os.log
 import UniformTypeIdentifiers
 
-private let logger = Logger(subsystem: AppPaths.logSubsystem, category: "FFmpegHelper")
+private let logger = AppLogger(subsystem: AppPaths.logSubsystem, category: "FFmpegHelper")
 
 /// Detects and invokes ffmpeg CLI for formats not supported by Apple frameworks (MKV, WebM).
 enum FFmpegHelper {
@@ -120,7 +120,7 @@ enum FFmpegHelper {
         process.standardInput = FileHandle.nullDevice
         let stderr = ProcessOutput.chunks(of: stderrPipe)
 
-        logger.info("ffmpeg converting: \(url.lastPathComponent, privacy: .private)")
+        logger.info("ffmpeg converting: <private>")
         let run: (outcome: BoundedProcess.Outcome, output: Data)
         do {
             run = try await ProcessOutput.run(
@@ -133,20 +133,20 @@ enum FFmpegHelper {
                     // A process ffmpeg started still held stderr when the
                     // drain grace ran out, so the failure message may be
                     // incomplete.
-                    logger.warning("ffmpeg_stderr_cut_after_exit grace=\(drainGrace, privacy: .public)s")
+                    logger.warning("ffmpeg_stderr_cut_after_exit grace=\(drainGrace)s")
                 },
                 read: { await ProcessOutput.collectTail(of: stderr.chunks) },
             )
         } catch let error as CancellationError {
             throw error
         } catch {
-            logger.error("ffmpeg_not_started error=\(error.localizedDescription, privacy: .public)")
+            logger.error("ffmpeg_not_started error=\(error.localizedDescription)")
             throw AudioMixerError.ffmpegNotAvailable
         }
         switch run.outcome {
         case .timedOut:
             let limit = BoundedProcess.label(for: timeout)
-            logger.error("ffmpeg_timeout limit=\(limit, privacy: .public)s")
+            logger.error("ffmpeg_timeout limit=\(limit)s")
             throw AudioMixerError.ffmpegFailed("timed out after \(limit) s")
 
         case let .exited(status) where status != 0:
@@ -157,7 +157,7 @@ enum FFmpegHelper {
         }
 
         let samples = try AudioMixer.loadAudioFileAsFloat32(url: tempURL)
-        logger.info("ffmpeg extracted \(samples.count) samples at 16kHz from \(url.lastPathComponent, privacy: .private)")
+        logger.info("ffmpeg extracted \(samples.count) samples at 16kHz from <private>")
         return (samples, AudioConstants.targetSampleRate)
     }
 

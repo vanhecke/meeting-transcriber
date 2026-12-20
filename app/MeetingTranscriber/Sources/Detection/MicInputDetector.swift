@@ -3,7 +3,7 @@ import AudioTapLib
 import CoreAudio
 import os.log
 
-private let logger = Logger(subsystem: AppPaths.logSubsystem, category: "MicInputDetector")
+private let logger = AppLogger(subsystem: AppPaths.logSubsystem, category: "MicInputDetector")
 
 /// Detects active calls by watching which processes are capturing microphone
 /// input, via the Core Audio process-object API (macOS 14.2+, same API family
@@ -376,7 +376,7 @@ class MicInputDetector: MeetingDetecting {
     private func logDeniedOnce(_ appName: String) {
         guard loggedDenied.insert(appName).inserted else { return }
         logger.info("""
-        Mic input from \(appName, privacy: .public) matched but is ignored: \
+        Mic input from \(appName) matched but is ignored: \
         the app is on the "Never for this app" list (Settings → General).
         """)
     }
@@ -389,7 +389,7 @@ class MicInputDetector: MeetingDetecting {
     private func logUnmatchedRunningInput(bundleID: String) {
         guard !bundleID.isEmpty, bundleID != Bundle.main.bundleIdentifier else { return }
         guard loggedMissBundles.insert(bundleID).inserted else { return }
-        logger.info("Process with bundle \(bundleID, privacy: .public) is capturing mic input but matches no watched call app.")
+        logger.info("Process with bundle \(bundleID) is capturing mic input but matches no watched call app.")
     }
 
     // MARK: - Core Audio

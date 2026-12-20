@@ -3,7 +3,7 @@ import CoreAudio
 import Foundation
 import os.log
 
-private let logger = Logger(subsystem: "com.meetingtranscriber.audiotap", category: "MicCapture")
+private let logger = TapLogger(subsystem: "com.meetingtranscriber.audiotap", category: "MicCapture")
 
 /// The device-change restart path, split out of `MicCaptureHandler.swift` to keep
 /// it under the 600-line lint cap (same pattern as `+Timeline`).
@@ -161,7 +161,7 @@ extension MicCaptureHandler {
             // recoverable: the device usually settles within a few hundred ms.
             let reason = failure?.localizedDescription ?? "unknown error"
             logger.error(
-                "Failed to restart mic after device change: \(reason, privacy: .public) — scheduling retry",
+                "Failed to restart mic after device change: \(reason) — scheduling retry",
             )
             candidate.teardown()
             DispatchQueue.main.async { [weak self] in
@@ -213,7 +213,7 @@ extension MicCaptureHandler {
         else { return }
 
         logger.error(
-            "Mic: restart attempt did not return within \(RestartArbiter.attemptTimeout, privacy: .public)s — giving up on the microphone track",
+            "Mic: restart attempt did not return within \(RestartArbiter.attemptTimeout)s — giving up on the microphone track",
         )
         // Closing the file is the only cleanup that is safe here: the attempt
         // may be inside a call that holds the engine's mutex, so any engine

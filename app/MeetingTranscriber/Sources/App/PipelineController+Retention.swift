@@ -2,7 +2,7 @@ import Foundation
 import Observation
 import os.log
 
-private let logger = Logger(subsystem: AppPaths.logSubsystem, category: "PipelineController+Retention")
+private let logger = AppLogger(subsystem: AppPaths.logSubsystem, category: "PipelineController+Retention")
 
 /// When recording-retention passes run: at launch, hourly, after a queue
 /// rebuild and once any retention or storage-limit setting has settled after a change. A finished job
@@ -102,7 +102,7 @@ extension PipelineController {
             do {
                 held = try PipelineQueue.heldTrackKeys(of: PipelineSnapshotStore.latestJobs(in: queue.logDir) ?? [])
             } catch {
-                logger.warning("\(what, privacy: .public) skipped: the queue snapshot could not be read")
+                logger.warning("\(what) skipped: the queue snapshot could not be read")
                 return false
             }
         }
@@ -180,10 +180,10 @@ extension PipelineController {
             recordingCompaction.codecStatus = status
             switch status {
             case let .unavailable(reason):
-                logger.warning("Kept recording codec: none (\(reason, privacy: .public))")
+                logger.warning("Kept recording codec: none (\(reason))")
 
             default:
-                logger.info("Kept recording codec: \(status.codecName, privacy: .public)")
+                logger.info("Kept recording codec: \(status.codecName)")
             }
             await compactRecordings()
         }

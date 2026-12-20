@@ -1,7 +1,7 @@
 import Foundation
 import os.log
 
-private let logger = Logger(subsystem: AppPaths.logSubsystem, category: "KeptRecordingCodecProbe")
+private let logger = AppLogger(subsystem: AppPaths.logSubsystem, category: "KeptRecordingCodecProbe")
 
 /// Whether this Mac can write the lossless container kept recordings are
 /// compressed to. Found out once per launch by `KeptRecordingCodecProbe`,
@@ -81,7 +81,7 @@ enum KeptRecordingCodecProbe {
             guard !Self.formatErrorCodes.contains(error.code) else {
                 return .unavailable(reason: "\(error.domain) \(error.code)")
             }
-            logger.warning("Kept recording codec probe failed: \(error.domain, privacy: .public) \(error.code, privacy: .public)")
+            logger.warning("Kept recording codec probe failed: \(error.domain) \(error.code)")
             return .unknown
         }
     }

@@ -3,7 +3,7 @@
     import Network
     import os.log
 
-    private let logger = Logger(subsystem: AppPaths.logSubsystem, category: "DebugRPCServer")
+    private let logger = AppLogger(subsystem: AppPaths.logSubsystem, category: "DebugRPCServer")
 
     /// Local-only HTTP server that exposes app state for shell-driven inspection.
     /// Off by default: started by the Local Automation API toggle in Settings or
@@ -141,7 +141,7 @@
             recordControl: @escaping (RecordAction) async -> RecordControlOutcome = { _ in .failed },
             meetingNotes: MeetingNotesActions = MeetingNotesActions(),
             uploads: UploadActions = UploadActions(),
-            logReader: @escaping LogReader = DebugRPCServer.osLogStoreReader,
+            logReader: @escaping LogReader = DebugRPCServer.diagnosticLogReader,
             limits: RPCConnectionLimits = RPCConnectionLimits(),
         ) {
             self.port = NWEndpoint.Port(rawValue: port) ?? NWEndpoint.Port.any
@@ -203,7 +203,7 @@
             if written, !renamed { failure = errno }
             guard renamed else {
                 try? FileManager.default.removeItem(at: temp)
-                logger.error("DebugRPCServer: could not write the token file (errno \(failure, privacy: .public))")
+                logger.error("DebugRPCServer: could not write the token file (errno \(failure))")
                 return false
             }
             return true
@@ -263,7 +263,7 @@
                         // catches the constructor throw, and SO_REUSEPORT can
                         // even let a doomed listener log nothing while the
                         // kernel routes connections to the dead twin.
-                        logger.error("DebugRPCServer listener failed: \(error.localizedDescription, privacy: .public)")
+                        logger.error("DebugRPCServer listener failed: \(error.localizedDescription)")
                         // Tear THIS instance's listener down so a doomed bind never
                         // lingers holding the socket. Scoped to `self?.stop()` — it
                         // can never touch another server's listener.
@@ -274,9 +274,9 @@
                     }
                 }
                 listener.start(queue: .main)
-                logger.info("DebugRPCServer listening on 127.0.0.1:\(self.port.rawValue, privacy: .public)")
+                logger.info("DebugRPCServer listening on 127.0.0.1:\(self.port.rawValue)")
             } catch {
-                logger.error("DebugRPCServer failed to start: \(error.localizedDescription, privacy: .public)")
+                logger.error("DebugRPCServer failed to start: \(error.localizedDescription)")
             }
         }
 

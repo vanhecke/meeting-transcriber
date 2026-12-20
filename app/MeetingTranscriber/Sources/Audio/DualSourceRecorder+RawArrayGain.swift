@@ -1,7 +1,7 @@
 import AudioTapLib
 import os.log
 
-private let logger = Logger(subsystem: AppPaths.logSubsystem, category: "DualSourceRecorder")
+private let logger = AppLogger(subsystem: AppPaths.logSubsystem, category: "DualSourceRecorder")
 
 /// The raw-array boost's remembered gain (issue #1090): handed to the capture
 /// when a recording starts and updated from it when the recording stops,
@@ -21,6 +21,6 @@ extension DualSourceRecorder {
     /// remembered gain as it was.
     func rememberRawArrayGain(_ settled: MicRawArraySettledGain?) {
         guard let settled, let stored = rawArrayGainStoreInUse?.remember(settled) else { return }
-        logger.info("Mic raw array gain: stored +\(stored, format: .fixed(precision: 1), privacy: .public) dB for the next recording on this device")
+        logger.info("Mic raw array gain: stored +\(String(format: "%.1f", stored)) dB for the next recording on this device")
     }
 }

@@ -1,7 +1,7 @@
 import Foundation
 import os.log
 
-private let logger = Logger(subsystem: "com.meetingtranscriber.audiotap", category: "MicCapture")
+private let logger = TapLogger(subsystem: "com.meetingtranscriber.audiotap", category: "MicCapture")
 
 /// The gain a recording's raw-array boost earned on one input device
 /// (`MicRawArrayGain.earnedGainDB`), for the app to remember and hand back
@@ -75,7 +75,7 @@ final class MicRawArrayGainTracker: @unchecked Sendable {
             sampleRate: sampleRate, startGainDB: remembered ?? MicRawArrayGain.initialGainDB, deviceUID: device?.uid,
         )
         let source = remembered != nil ? "remembered for this device" : "default"
-        logger.info("Mic raw array gain: starting at +\(gain.gainDB, format: .fixed(precision: 1), privacy: .public) dB (\(source, privacy: .public))")
+        logger.info("Mic raw array gain: starting at +\(String(format: "%.1f", gain.gainDB)) dB (\(source))")
         return gain
     }
 

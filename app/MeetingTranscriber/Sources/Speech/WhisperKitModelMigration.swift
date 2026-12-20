@@ -1,7 +1,7 @@
 import Foundation
 import os
 
-private let logger = Logger(subsystem: AppPaths.logSubsystem, category: "WhisperKitModelMigration")
+private let logger = AppLogger(subsystem: AppPaths.logSubsystem, category: "WhisperKitModelMigration")
 
 /// Moves WhisperKit models that earlier builds downloaded into
 /// `Documents/huggingface` over to `WhisperKitLocalSnapshot.downloadBase` (why the
@@ -113,7 +113,7 @@ enum WhisperKitModelMigration {
             migrateFromLegacyLocationLocked(repoID: repoID, variant: variant)
         }
         if !ran {
-            logger.warning("Skipped moving WhisperKit model \(variant, privacy: .public): its old copy is being moved to the Trash")
+            logger.warning("Skipped moving WhisperKit model \(variant): its old copy is being moved to the Trash")
         }
     }
 
@@ -132,14 +132,14 @@ enum WhisperKitModelMigration {
         )
         switch outcome {
         case .moved:
-            logger.info("Moved WhisperKit model \(variant, privacy: .public) out of Documents")
+            logger.info("Moved WhisperKit model \(variant) out of Documents")
 
         case .keptCurrent, .nothingToMove:
             break
 
         case let .failed(reason):
             logger.error(
-                "Could not move WhisperKit model \(variant, privacy: .public) out of Documents, downloading instead: \(reason, privacy: .public)",
+                "Could not move WhisperKit model \(variant) out of Documents, downloading instead: \(reason)",
             )
         }
     }
@@ -200,7 +200,7 @@ enum WhisperKitModelMigration {
             try fileManager.moveItem(at: source, to: destination)
         } catch {
             logger.warning(
-                "Could not move download metadata of \(variant, privacy: .public): \(String(describing: type(of: error)), privacy: .public)",
+                "Could not move download metadata of \(variant): \(String(describing: type(of: error)))",
             )
         }
     }
@@ -233,7 +233,7 @@ enum WhisperKitModelMigration {
                 // Another run put it in place first; its copy is whole by the same rule.
             } catch {
                 logger.warning(
-                    "Could not copy tokenizer \(name, privacy: .public) out of Documents: \(String(describing: type(of: error)), privacy: .public)",
+                    "Could not copy tokenizer \(name) out of Documents: \(String(describing: type(of: error)))",
                 )
             }
         }

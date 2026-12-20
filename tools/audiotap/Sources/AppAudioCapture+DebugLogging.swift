@@ -1,7 +1,7 @@
 import Foundation
 import os.log
 
-private let logger = Logger(subsystem: "com.meetingtranscriber.audiotap", category: "audio")
+private let logger = TapLogger(subsystem: "com.meetingtranscriber.audiotap", category: "audio")
 
 /// Per-buffer level + dBFS-energy logging helpers driven from the
 /// CoreAudio IOProc. Extracted from `AppAudioCapture.swift` to keep the
@@ -70,7 +70,7 @@ extension AppAudioCapture {
         guard debugLogging else { return }
         let dBStr = String(format: "%.1f", report.dBFS)
         logger.info(
-            "[debug] App audio RMS (5s): \(dBStr, privacy: .public) dBFS, samples=\(report.samples, privacy: .public), totalBytes=\(self.debugTotalBytes, privacy: .public)",
+            "[debug] App audio RMS (5s): \(dBStr) dBFS, samples=\(report.samples), totalBytes=\(self.debugTotalBytes)",
         )
     }
 }

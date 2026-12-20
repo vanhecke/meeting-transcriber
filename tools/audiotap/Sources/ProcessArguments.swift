@@ -2,7 +2,7 @@ import Darwin
 import Foundation
 import os
 
-private let logger = Logger(subsystem: "com.meetingtranscriber.audiotap", category: "ProcessArguments")
+private let logger = TapLogger(subsystem: "com.meetingtranscriber.audiotap", category: "ProcessArguments")
 
 /// Reads another process's launch arguments, which is how a Chromium helper
 /// says what it is for (`--type=utility --utility-sub-type=...`). Nothing in
@@ -36,7 +36,7 @@ enum ProcessArguments {
         }
         guard status == 0 else {
             let code = errno
-            logger.info("Arguments of pid \(pid, privacy: .public) unreadable (errno \(code, privacy: .public)); treated as no opinion")
+            logger.info("Arguments of pid \(pid) unreadable (errno \(code)); treated as no opinion")
             return []
         }
         return parse(procargs2: Array(buffer.prefix(size)))

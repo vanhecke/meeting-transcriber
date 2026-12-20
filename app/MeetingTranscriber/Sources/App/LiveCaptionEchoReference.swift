@@ -2,7 +2,7 @@ import AudioTapLib
 import Foundation
 import os
 
-private let logger = Logger(subsystem: AppPaths.logSubsystem, category: "LiveTranscription")
+private let logger = AppLogger(subsystem: AppPaths.logSubsystem, category: "LiveTranscription")
 
 /// Places live 16 kHz buffers on a sample-count timeline anchored at the first buffer's stamp.
 ///
@@ -181,7 +181,7 @@ final class LiveCaptionEchoReference: Sendable {
             }
             if first {
                 logger.notice(
-                    "Live caption echo reference skips unsupported app audio rate=\(buffer.sampleRate, privacy: .public) channels=\(buffer.channelCount, privacy: .public)",
+                    "Live caption echo reference skips unsupported app audio rate=\(buffer.sampleRate) channels=\(buffer.channelCount)",
                 )
             }
             return

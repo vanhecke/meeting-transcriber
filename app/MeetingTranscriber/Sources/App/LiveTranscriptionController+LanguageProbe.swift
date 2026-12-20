@@ -1,7 +1,7 @@
 import Foundation
 import os
 
-private let logger = Logger(subsystem: AppPaths.logSubsystem, category: "LiveTranscription")
+private let logger = AppLogger(subsystem: AppPaths.logSubsystem, category: "LiveTranscription")
 
 /// Stop-time flush, recording-scoped language probing and initial caption-consumer installation.
 extension LiveTranscriptionController {
@@ -185,7 +185,7 @@ extension LiveTranscriptionController {
                 return EouManagers(mic: mic, app: app)
             } catch {
                 logger.warning(
-                    "EOU streaming model load failed, auto-detect captions re-transcribe until the controller is rebuilt: \(error.localizedDescription, privacy: .public)",
+                    "EOU streaming model load failed, auto-detect captions re-transcribe until the controller is rebuilt: \(error.localizedDescription)",
                 )
                 return nil
             }
@@ -233,7 +233,7 @@ extension LiveTranscriptionController {
         let elapsed = Date().timeIntervalSince(recordingStartedAt)
         logger
             .info(
-                "Caption language decision language=\(language, privacy: .public) probability=\(probability, privacy: .public) attempt=\(self.languageDecision.attempts, privacy: .public) elapsed=\(elapsed, privacy: .public)s",
+                "Caption language decision language=\(language) probability=\(probability) attempt=\(self.languageDecision.attempts) elapsed=\(elapsed)s",
             )
     }
 }

@@ -1,7 +1,7 @@
 import Foundation
 import os.log
 
-private let logger = Logger(subsystem: AppPaths.logSubsystem, category: "OpenAIProtocolGenerator")
+private let logger = AppLogger(subsystem: AppPaths.logSubsystem, category: "OpenAIProtocolGenerator")
 
 /// Generates meeting protocols via an OpenAI-compatible HTTP API (e.g. Ollama, LM Studio, llama.cpp).
 struct OpenAIProtocolGenerator: ProtocolGenerating {
@@ -353,13 +353,13 @@ struct OpenAIProtocolGenerator: ProtocolGenerating {
             (bytes, response) = try await session.bytes(for: request, delegate: redirectGuard)
         } catch {
             logger.error(
-                "openai_connection_failed endpoint=\(requestURL.absoluteString, privacy: .public) model=\(model, privacy: .public) error=\(error.localizedDescription, privacy: .public)",
+                "openai_connection_failed endpoint=\(requestURL.absoluteString) model=\(model) error=\(error.localizedDescription)",
             )
             throw ProtocolError.connectionFailed(error.localizedDescription)
         }
 
         guard let httpResponse = response as? HTTPURLResponse else {
-            logger.error("openai_invalid_response endpoint=\(requestURL.absoluteString, privacy: .public)")
+            logger.error("openai_invalid_response endpoint=\(requestURL.absoluteString)")
             throw ProtocolError.connectionFailed("Invalid response")
         }
 
@@ -367,7 +367,7 @@ struct OpenAIProtocolGenerator: ProtocolGenerating {
             let lines = try await errorBodyLines(from: bytes.lines)
             let shownBody = shownErrorBody(lines)
             logger.error(
-                "openai_http_error status=\(httpResponse.statusCode, privacy: .public) endpoint=\(requestURL.absoluteString, privacy: .public) body=\(shownBody, privacy: .public)",
+                "openai_http_error status=\(httpResponse.statusCode) endpoint=\(requestURL.absoluteString) body=\(shownBody)",
             )
             throw HTTPRefusal(
                 status: httpResponse.statusCode,
@@ -388,7 +388,7 @@ struct OpenAIProtocolGenerator: ProtocolGenerating {
         // protocol is cut off mid-way. Surface it rather than save a partial as
         // if it finished cleanly (only "stop" is a real completion).
         guard finishReason != "length" else {
-            logger.error("openai_truncated finish_reason=length model=\(model, privacy: .public)")
+            logger.error("openai_truncated finish_reason=length model=\(model)")
             throw ProtocolError.protocolTruncated
         }
 
@@ -577,7 +577,7 @@ private final class CrossOriginRedirectRefuser: NSObject, URLSessionTaskDelegate
         // An unknown source or target cannot be shown to be the same origin.
         guard let from = response.url, let to = request.url, Self.origin(from) == Self.origin(to) else {
             logger.error(
-                "openai_redirect_refused status=\(response.statusCode) from=\(response.url?.host ?? "?", privacy: .public) to=\(request.url?.host ?? "?", privacy: .public)",
+                "openai_redirect_refused status=\(response.statusCode) from=\(response.url?.host ?? "?") to=\(request.url?.host ?? "?")",
             )
             completionHandler(nil)
             return

@@ -2,7 +2,7 @@
 import Foundation
 import os.log
 
-private let logger = Logger(subsystem: AppPaths.logSubsystem, category: "RecordingCompaction")
+private let logger = AppLogger(subsystem: AppPaths.logSubsystem, category: "RecordingCompaction")
 
 /// Whether a compaction run may try to remove the combined recording
 /// (`_mix`) of a finished two-track recording, with "Keep combined
@@ -205,7 +205,7 @@ enum KeptMixProof {
         let content = nsError.domain == "com.apple.coreaudio.avfaudio" && contentErrorCodes.contains(nsError.code)
             || nsError.domain == NSOSStatusErrorDomain && nsError.code == Int(eofErr)
         guard content else { return error }
-        logger.info("Mix proof: a file is not readable audio (\(nsError.domain, privacy: .public) \(nsError.code, privacy: .public))")
+        logger.info("Mix proof: a file is not readable audio (\(nsError.domain) \(nsError.code))")
         return Failure.undecodable
     }
 

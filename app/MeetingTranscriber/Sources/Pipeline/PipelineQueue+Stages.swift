@@ -3,7 +3,7 @@ import AudioTapLib
 import Foundation
 import os.log
 
-private let logger = Logger(subsystem: AppPaths.logSubsystem, category: "PipelineQueue")
+private let logger = AppLogger(subsystem: AppPaths.logSubsystem, category: "PipelineQueue")
 
 /// Pipeline-stage execution methods, split out of `PipelineQueue.swift` to
 /// shrink the primary class body (first slice of an ongoing reduction). An
@@ -87,7 +87,7 @@ extension PipelineQueue {
         case .refusedSameJob:
             // The owner reports under this same job ID, so this copy can go
             // without a trace.
-            logger.info("[\(job.shortID, privacy: .public)] already running elsewhere, dropping this copy")
+            logger.info("[\(job.shortID)] already running elsewhere, dropping this copy")
             // Into the event log, not just os_log: that file is how the double
             // run was found in the first place, and a job whose story stops
             // there without a word is the gap that made it hard to see.
@@ -98,7 +98,7 @@ extension PipelineQueue {
             // A different job holds the audio, so nothing will ever answer for
             // this one. It needs a terminal state of its own, or a caller
             // waiting on it waits forever.
-            logger.info("[\(job.shortID, privacy: .public)] audio already running under another job")
+            logger.info("[\(job.shortID)] audio already running under another job")
             updateJobState(id: job.id, to: .error, error: "This recording is already being processed")
         }
         releaseProcessingFlag()
@@ -279,7 +279,7 @@ extension PipelineQueue {
                 // without a real mix file report NaN (RMS unavailable).
                 let inputRMS = ctx.mixPath.flatMap { AudioMixer.rmsDecibels(forFileAt: $0) } ?? .nan
                 logger.warning(
-                    "[\(ctx.shortID, privacy: .public)] transcription_empty inputRMSdBFS=\(inputRMS, privacy: .public). Likely silent input or ASR misconfiguration — check microphone level and engine settings.",
+                    "[\(ctx.shortID)] transcription_empty inputRMSdBFS=\(inputRMS). Likely silent input or ASR misconfiguration — check microphone level and engine settings.",
                 )
                 updateJobState(id: ctx.jobID, to: .error, error: "Empty transcript")
                 return true
@@ -311,7 +311,7 @@ extension PipelineQueue {
             if !isStillQueued(ctx.jobID) {
                 logger.info("Job \(ctx.jobID) cancelled")
             } else {
-                logger.error("Pipeline error for job \(ctx.jobID): \(error.localizedDescription, privacy: .public)")
+                logger.error("Pipeline error for job \(ctx.jobID): \(error.localizedDescription)")
                 updateJobState(id: ctx.jobID, to: .error, error: error.localizedDescription)
             }
         }
@@ -336,7 +336,7 @@ extension PipelineQueue {
             try await AudioMixer.resampleFile(from: source, to: destination)
         } catch {
             logger.warning(
-                "[\(ctx.shortID, privacy: .public)] \(track, privacy: .public)_resample_failed error=\(error.localizedDescription, privacy: .public)",
+                "[\(ctx.shortID)] \(track)_resample_failed error=\(error.localizedDescription)",
             )
         }
     }
@@ -378,7 +378,7 @@ extension PipelineQueue {
         setTrackViability(id: ctx.jobID, viability)
         guard let warning = viability.droppedTrackWarning else { return viability }
         logger.warning(
-            "[\(ctx.shortID, privacy: .public)] dual_track_dropped=\(String(describing: viability), privacy: .public)",
+            "[\(ctx.shortID)] dual_track_dropped=\(String(describing: viability))",
         )
         addWarning(id: ctx.jobID, warning)
         return viability
@@ -411,7 +411,7 @@ extension PipelineQueue {
             setTrackViability(id: ctx.jobID, kept.viability)
         }
         for warning in kept.warnings {
-            logger.warning("[\(ctx.shortID, privacy: .public)] \(warning, privacy: .public)")
+            logger.warning("[\(ctx.shortID)] \(warning)")
             addWarning(id: ctx.jobID, warning)
         }
         if echoRemoved, !kept.viability.carriesAppAudio {
@@ -566,7 +566,7 @@ extension PipelineQueue {
             let unknown = micEchoVerdicts.count { $0 == .undecided }
             logger
                 .info(
-                    "echo_dedup suppressed=\(suppressed, privacy: .public) mixed=\(mixed, privacy: .public) own=\(kept, privacy: .public) undecided=\(unknown, privacy: .public) of=\(micSegments.count, privacy: .public)",
+                    "echo_dedup suppressed=\(suppressed) mixed=\(mixed) own=\(kept) undecided=\(unknown) of=\(micSegments.count)",
                 )
         }
         return segments
@@ -580,7 +580,7 @@ extension PipelineQueue {
         _ ctx: JobContext, engine: any TranscribingEngine, workDir: URL,
     ) async throws -> TranscriptionOutput {
         updateJobState(id: ctx.jobID, to: .transcribing)
-        logger.info("[\(ctx.shortID, privacy: .public)] transcription_start title=\(ctx.title, privacy: .private)")
+        logger.info("[\(ctx.shortID)] transcription_start title=<private>")
 
         // Snapshot terminology once per job. A user edit while either track is
         // decoding must affect the next job, not leave this dual-source result
@@ -648,7 +648,7 @@ extension PipelineQueue {
         // back would leave an entry nothing removes again.
         if isStillQueued(ctx.jobID) { jobAudioSeconds[ctx.jobID] = totalSecs }
         logger.info(
-            "[\(ctx.shortID, privacy: .public)] transcription_complete segments=\(segCount, privacy: .public) duration=\(totalSecs, privacy: .public)s",
+            "[\(ctx.shortID)] transcription_complete segments=\(segCount) duration=\(totalSecs)s",
         )
 
         return TranscriptionOutput(
@@ -687,7 +687,7 @@ extension PipelineQueue {
         // user why. Dual-source transcripts keep their per-track Remote/mic
         // labels (set in transcribe()); single-source stays unlabeled.
         guard engine.providesTimestamps else {
-            logger.info("[\(ctx.shortID, privacy: .public)] diarization_skipped_no_timestamps")
+            logger.info("[\(ctx.shortID)] diarization_skipped_no_timestamps")
             addWarning(
                 id: ctx.jobID,
                 "Speaker diarization needs per-utterance timestamps, which the selected transcription engine doesn't produce — speakers not labeled",
@@ -696,7 +696,7 @@ extension PipelineQueue {
         }
         let diarizeProcess = diarizationFactory()
         guard diarizeProcess.isAvailable else {
-            logger.info("[\(ctx.shortID, privacy: .public)] diarization_skipped")
+            logger.info("[\(ctx.shortID)] diarization_skipped")
             return output
         }
 
@@ -735,14 +735,14 @@ extension PipelineQueue {
                 output = (transcript: labeled, speakerNames: Array(autoNames.values))
             }
             let segCount = run.combined?.segments.count ?? 0
-            logger.info("[\(ctx.shortID, privacy: .public)] diarization_complete segments=\(segCount, privacy: .public)")
+            logger.info("[\(ctx.shortID)] diarization_complete segments=\(segCount)")
         } catch {
             // A cancelled job ends the run here, whatever the diarizer reported:
             // one stopped by the cancellation may throw an error of its own.
             // Nothing failed, and the job is gone. Any other error, including a
             // stray `CancellationError` for a job still ours, costs the labels.
             guard isStillQueued(ctx.jobID) else { throw CancellationError() }
-            logger.warning("[\(ctx.shortID, privacy: .public)] diarization_failed error=\(error.localizedDescription, privacy: .public)")
+            logger.warning("[\(ctx.shortID)] diarization_failed error=\(error.localizedDescription)")
             addWarning(id: ctx.jobID, "Diarization failed — speakers not identified")
             // Continue with original transcript
         }
@@ -881,7 +881,7 @@ extension PipelineQueue {
             // said so once.
             if micError != nil {
                 logger.warning(
-                    "[\(sid, privacy: .public)] mic_diarization_failed error=\(micError?.localizedDescription ?? "unknown", privacy: .public) — falling back to app-only diarization",
+                    "[\(sid)] mic_diarization_failed error=\(micError?.localizedDescription ?? "unknown") — falling back to app-only diarization",
                 )
                 addWarning(id: jobID, "Mic track diarization failed — speaker labels reflect remote audio only")
             }
@@ -891,7 +891,7 @@ extension PipelineQueue {
             // Mirror of the arm above: silent when the track was never offered.
             if appError != nil {
                 logger.warning(
-                    "[\(sid, privacy: .public)] app_diarization_failed error=\(appError?.localizedDescription ?? "unknown", privacy: .public) — falling back to mic-only diarization",
+                    "[\(sid)] app_diarization_failed error=\(appError?.localizedDescription ?? "unknown") — falling back to mic-only diarization",
                 )
                 addWarning(id: jobID, "App track diarization failed — speaker labels reflect local mic only")
             }
@@ -899,7 +899,7 @@ extension PipelineQueue {
 
         case (nil, nil):
             logger.warning(
-                "[\(sid, privacy: .public)] diarization_failed_both app=\(appError?.localizedDescription ?? "unknown", privacy: .public) mic=\(micError?.localizedDescription ?? "unknown", privacy: .public)",
+                "[\(sid)] diarization_failed_both app=\(appError?.localizedDescription ?? "unknown") mic=\(micError?.localizedDescription ?? "unknown")",
             )
             throw appError ?? micError ?? DiarizationError.notAvailable
         }
@@ -989,7 +989,7 @@ extension PipelineQueue {
         // rewrite it before generating the final protocol.
         let protocolsDir = outputDir.appendingPathComponent("protocols")
         let txtPath = try ProtocolGenerator.saveTranscript(diarization.transcript, basename: ctx.slug, dir: protocolsDir)
-        logger.info("[\(ctx.shortID, privacy: .public)] transcript_saved file=\(txtPath.lastPathComponent, privacy: .private)")
+        logger.info("[\(ctx.shortID)] transcript_saved file=<private>")
 
         if let idx = jobs.firstIndex(where: { $0.id == ctx.jobID }) {
             jobs[idx].transcriptPath = txtPath
@@ -1157,7 +1157,7 @@ extension PipelineQueue {
             // Content-free means no meeting content: an HTTP error still
             // carries part of the server's response body, which is why only
             // this line keeps the message and the job keeps the kind.
-            logger.warning("[\(shortID, privacy: .public)] protocol_generation_failed error=\(error.localizedDescription, privacy: .public)")
+            logger.warning("[\(shortID)] protocol_generation_failed error=\(error.localizedDescription)")
             // Matched by /v1 clients and persisted jobs; keep the text stable.
             addWarning(id: jobID, Self.protocolGenerationFailedWarning)
             recordNotesFailure(id: jobID, MeetingNotesFailure(error))
@@ -1248,7 +1248,7 @@ extension PipelineQueue {
         let store = protocolTemplateStore
         let (instructions, templateWarning) = await Task.detached { store.instructions(for: templateID) }.value
         logger.info(
-            "[\(job.shortID, privacy: .public)] protocol_template template=\(templateID.storedValue, privacy: .private) fallback=\(templateWarning != nil, privacy: .public)",
+            "[\(job.shortID)] protocol_template template=<private> fallback=\(templateWarning != nil)",
         )
         return (instructions, (templateID, templateWarning != nil))
     }
@@ -1270,7 +1270,7 @@ extension PipelineQueue {
         let shortID = PipelineJob.shortID(for: jobID)
         do {
             let mdPath = try ProtocolGenerator.saveProtocol(markdown, basename: basename, dir: protocolsDir)
-            logger.info("[\(shortID, privacy: .public)] protocol_saved file=\(mdPath.lastPathComponent, privacy: .private)")
+            logger.info("[\(shortID)] protocol_saved file=<private>")
             if let idx = jobs.firstIndex(where: { $0.id == jobID }) {
                 jobs[idx].protocolPath = mdPath
             }
@@ -1278,7 +1278,7 @@ extension PipelineQueue {
         } catch {
             // Private, unlike the generation failure above: a file-write
             // CocoaError names the file, and the file name is the meeting title.
-            logger.warning("[\(shortID, privacy: .public)] protocol_save_failed error=\(error.localizedDescription, privacy: .private)")
+            logger.warning("[\(shortID)] protocol_save_failed error=<private>")
             // Matched by /v1 clients and persisted jobs; keep the text stable.
             addWarning(id: jobID, "Protocol was generated but could not be saved; the transcript was saved")
             return false
@@ -1319,7 +1319,7 @@ extension PipelineQueue {
         guard let newStem = ArtifactRenamePlan.availableStem(
             titleSlug: titleSlug, shortID: shortID, currentStem: oldStem, in: dirs, exists: exists,
         ) else {
-            logger.warning("[\(shortID, privacy: .public)] ai_title_rename_skipped reason=no_free_name")
+            logger.warning("[\(shortID)] ai_title_rename_skipped reason=no_free_name")
             return oldStem
         }
         guard newStem != oldStem else { return oldStem }
@@ -1336,7 +1336,7 @@ extension PipelineQueue {
             // Files whose move back failed stay under the new name; the
             // registry follows exactly those, or it would forget them.
             recordingRetention?.registry.repoint(jobID: jobID, moves: stuck.map { ($0.from, $0.to) })
-            logger.warning("[\(shortID, privacy: .public)] ai_title_rename_failed error=\(error.localizedDescription, privacy: .private)")
+            logger.warning("[\(shortID)] ai_title_rename_failed error=<private>")
             addWarning(
                 id: jobID,
                 !stuck.isEmpty
@@ -1345,7 +1345,7 @@ extension PipelineQueue {
             )
             return oldStem
         }
-        logger.info("[\(shortID, privacy: .public)] ai_title_rename moved=\(done.count, privacy: .public)")
+        logger.info("[\(shortID)] ai_title_rename moved=\(done.count)")
         // The recording sidecar moved with the tracks; its file names follow them.
         let renamedSidecar = dirs.recordings.appendingPathComponent(newStem + RecordingSidecar.recordingFilenameSuffix)
         if done.contains(where: { $0.to == renamedSidecar }) {
@@ -1379,7 +1379,7 @@ extension PipelineQueue {
             } catch {
                 logger
                     .error(
-                        "[\(shortID, privacy: .public)] ai_title_rename_undo_failed file=\(move.from.lastPathComponent, privacy: .private) error=\(error.localizedDescription, privacy: .private)",
+                        "[\(shortID)] ai_title_rename_undo_failed file=<private> error=<private>",
                     )
                 return true
             }
@@ -1464,7 +1464,7 @@ extension PipelineQueue {
             withExtendedLifetime(self) {
                 _ = Self.persistAudioToOutput(ctx: ctx, outputDir: destination, stagingDir: staging)
                 if staged.contains(where: { FileManager.default.fileExists(atPath: $0.path) }) {
-                    logger.warning("[\(ctx.shortID, privacy: .public)] cancelled_recording_left_in_staging")
+                    logger.warning("[\(ctx.shortID)] cancelled_recording_left_in_staging")
                 }
             }
         }
@@ -1554,11 +1554,11 @@ extension PipelineQueue {
                 // `<today_timestamp>_<title>` prefix, which produces an endless
                 // compounding-rename loop on every re-import (orphan recovery
                 // re-picks the new name on next launch).
-                logger.info("Audio already in output dir, skipping rename: \(src.lastPathComponent, privacy: .private)")
+                logger.info("Audio already in output dir, skipping rename: <private>")
                 return src
 
             case .leaveInPlace:
-                logger.info("Imported audio left in place: \(src.lastPathComponent, privacy: .private)")
+                logger.info("Imported audio left in place: <private>")
                 return src
 
             case .move:
@@ -1570,7 +1570,7 @@ extension PipelineQueue {
             // move on the missing source, and since staging audio is moved
             // rather than copied, no copy would remain anywhere.
             guard fm.fileExists(atPath: src.path) else {
-                logger.info("Audio already relocated, skipping: \(name, privacy: .private)")
+                logger.info("Audio already relocated, skipping: <private>")
                 // Not reported as moved: the file there may be one the user or
                 // a sync tool put there, and this run cannot show it moved it.
                 // The run that did move it recorded it at the time.
@@ -1578,7 +1578,7 @@ extension PipelineQueue {
             }
             do {
                 try moveIntoPlace(src, to: dst)
-                logger.info("Audio moved: \(name, privacy: .private)")
+                logger.info("Audio moved: <private>")
                 moved.append(dst)
                 if suffix == RecordingFileSuffix.mix { MicMuteLog.remove(besideMix: src) }
                 return dst
@@ -1586,7 +1586,7 @@ extension PipelineQueue {
                 // Error left redacted: a file-move CocoaError embeds the
                 // meeting-title-derived filename in its description (the same
                 // data the sibling .private annotation hides).
-                logger.warning("Failed to move audio \(name, privacy: .private): \(error.localizedDescription)")
+                logger.warning("Failed to move audio <private>: \(error.localizedDescription)")
                 return src
             }
         }

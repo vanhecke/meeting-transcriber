@@ -1,7 +1,7 @@
 import Foundation
 import os.log
 
-private let logger = Logger(subsystem: AppPaths.logSubsystem, category: "PipelineQueue")
+private let logger = AppLogger(subsystem: AppPaths.logSubsystem, category: "PipelineQueue")
 
 /// One settings read supplies the destination and output policy for an export.
 struct NotionExportConfiguration {
@@ -230,7 +230,7 @@ extension PipelineQueue {
         } catch {
             let shortID = PipelineJob.shortID(for: jobID)
             // Private: a file-write CocoaError names the file, which is the meeting title.
-            logger.warning("[\(shortID, privacy: .public)] protocol_backup_remove_failed error=\(error.localizedDescription, privacy: .private)")
+            logger.warning("[\(shortID)] protocol_backup_remove_failed error=<private>")
         }
     }
 
@@ -279,12 +279,12 @@ extension PipelineQueue {
             addNotionExportWarnings(pageResult, id: jobID)
             persistNotionExportChange(jobID: jobID)
             onNotionExportFinished?(jobs[index], nil)
-            logger.info("[\(job.shortID, privacy: .public)] notion_exported page=\(pageResult.url ?? pageResult.pageID, privacy: .private)")
+            logger.info("[\(job.shortID)] notion_exported page=<private>")
             return true
         } catch {
             guard let index = liveJobIndex(of: jobID) else { return false }
             jobs[index].finishNotionExport(succeeded: false)
-            logger.warning("[\(job.shortID, privacy: .public)] notion_export_failed error=\(error.localizedDescription, privacy: .private)")
+            logger.warning("[\(job.shortID)] notion_export_failed error=<private>")
             let reason = NotionClientError.exportFailureReason(for: error)
             recordNotionExportFailure(jobID: jobID, reason: reason)
             persistNotionExportChange(jobID: jobID)

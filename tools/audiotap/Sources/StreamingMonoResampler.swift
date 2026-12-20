@@ -2,7 +2,7 @@
 import Foundation
 import os.log
 
-private let logger = Logger(subsystem: "com.meetingtranscriber.audiotap", category: "StreamingMonoResampler")
+private let logger = TapLogger(subsystem: "com.meetingtranscriber.audiotap", category: "StreamingMonoResampler")
 
 /// Converts interleaved float32 capture buffers to mono Float32 at a fixed
 /// target rate, rebuilding the underlying `AVAudioConverter` whenever the input
@@ -72,7 +72,7 @@ final class StreamingMonoResampler {
             feed.next(inStatus)
         }
         if let error {
-            logger.warning("App resample error: \(error.localizedDescription, privacy: .public)")
+            logger.warning("App resample error: \(error.localizedDescription)")
             return []
         }
         guard status != .error, outputBuffer.frameLength > 0,

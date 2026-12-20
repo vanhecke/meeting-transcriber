@@ -5,7 +5,7 @@ import AVFoundation
 import os.log
 import SwiftUI
 
-private let logger = Logger(subsystem: AppPaths.logSubsystem, category: "AdvancedSettingsView")
+private let logger = AppLogger(subsystem: AppPaths.logSubsystem, category: "AdvancedSettingsView")
 
 private enum PrivacyPane: String {
     case screenCapture = "Privacy_ScreenCapture"
@@ -176,12 +176,12 @@ struct AdvancedSettingsView: View {
                     NSWorkspace.shared.activateFileViewerSelecting([outURL])
                     let exportedFile = outURL.lastPathComponent
                     logger.info(
-                        "diagnostics_exported entries=\(count, privacy: .public) file=\(exportedFile, privacy: .public)",
+                        "diagnostics_exported entries=\(count) file=\(exportedFile)",
                     )
 
                 case let .failure(error):
                     logger.error(
-                        "diagnostics_export_failed error=\(error.localizedDescription, privacy: .public)",
+                        "diagnostics_export_failed error=\(error.localizedDescription)",
                     )
                 }
             }

@@ -3,7 +3,7 @@ import Carbon.HIToolbox
 import os.log
 import SwiftUI
 
-private let logger = Logger(subsystem: AppPaths.logSubsystem, category: "GlobalHotkey")
+private let logger = AppLogger(subsystem: AppPaths.logSubsystem, category: "GlobalHotkey")
 
 /// Capturing a combination from a key event, and the function-key and reserved
 /// shortcut tables the capture and `conflict(with:)` check against.

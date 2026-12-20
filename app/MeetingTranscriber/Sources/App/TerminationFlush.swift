@@ -22,7 +22,7 @@
 import AppKit
 import os.log
 
-private let logger = Logger(subsystem: AppPaths.logSubsystem, category: "Termination")
+private let logger = AppLogger(subsystem: AppPaths.logSubsystem, category: "Termination")
 
 /// What a quit waits for. `AppState` is the production conformer; the
 /// application delegate holds it once `MeetingTranscriberApp` has set it.
@@ -203,7 +203,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var flushBudget = TerminationFlush.flushBudget
 
     /// Where a budget that ran out is reported. Tests capture it.
-    var log: (String) -> Void = { logger.warning("\($0, privacy: .public)") }
+    var log: (String) -> Void = { logger.warning("\($0)") }
 
     private var phase = QuitPhase.idle
 

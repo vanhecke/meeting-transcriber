@@ -2,7 +2,7 @@ import CoreAudio
 import Foundation
 import os
 
-private let logger = Logger(subsystem: "com.meetingtranscriber.audiotap", category: "AppAudioCapture")
+private let logger = TapLogger(subsystem: "com.meetingtranscriber.audiotap", category: "AppAudioCapture")
 
 /// Which buffer of the aggregate's input carries the process tap (issue #803).
 ///
@@ -45,9 +45,9 @@ extension AppAudioCapture {
         )
         let line = "Aggregate input layout: \(layout.summary), \(layout.verdict.phrase)"
         if layout.verdict.isWarning {
-            logger.warning("\(line, privacy: .public)")
+            logger.warning("\(line)")
         } else {
-            logger.info("\(line, privacy: .public)")
+            logger.info("\(line)")
         }
     }
 

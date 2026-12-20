@@ -1,14 +1,16 @@
 import Foundation
 import OSLog
 
-/// Reads recent unified-log entries for the app's subsystems and writes them
+/// Reads recent diagnostic-log entries for the app's subsystems and writes them
 /// to a shareable `.log` file with a header describing the app build state.
 /// Used by Settings → Advanced → "Export Diagnostics…".
 ///
 /// Source preference: today's `PersistentDiagnosticLog` file when it has an
 /// entry inside the window (it survives longer than OSLogStore retention).
-/// Otherwise fall back to `OSLogStore` (~1h window for `.info`-level entries),
-/// and when that yields nothing either, write a notice saying so.
+/// Otherwise fall back to `OSLogStore` (~1h window for `.info`-level entries)
+/// for a user who can open that store, and when that yields nothing either,
+/// write a notice saying so. Standard users cannot open `OSLogStore`, so the
+/// persistent file is the source that has to work for them.
 enum DiagnosticExporter {
     /// Bundle of identity fields stamped into the export header. Keeps the
     /// `export(...)` parameter count manageable.
@@ -135,6 +137,7 @@ enum DiagnosticExporter {
         fallback: LogSource = .osLogStore,
         now: Date = Date(),
     ) throws -> Int {
+        DiagnosticLogStore.shared.flush()
         let cutoff = now.addingTimeInterval(-windowSeconds)
         let todayFile = logDirectory
             .appendingPathComponent(PersistentDiagnosticLog.logFileName(for: now))
@@ -289,8 +292,9 @@ enum DiagnosticExporter {
     }
 
     /// Reads this process's entries for our subsystems from `OSLogStore`,
-    /// formatted one per line. Used by the App Store build, which has no
-    /// streamer, and whenever the diagnostic log file has nothing recent.
+    /// formatted one per line. Used whenever the diagnostic log file has
+    /// nothing recent. Opening the store fails for a standard user, which is
+    /// why the persistent file is written in-process.
     static func osLogStoreLines(since: Date) throws -> [LogLine] {
         let store = try OSLogStore(scope: .currentProcessIdentifier)
         let position = store.position(date: since)

@@ -2,7 +2,7 @@ import CoreAudio
 import Foundation
 import os.log
 
-private let logger = Logger(subsystem: "com.meetingtranscriber.audiotap", category: "AppAudioCapture")
+private let logger = TapLogger(subsystem: "com.meetingtranscriber.audiotap", category: "AppAudioCapture")
 
 /// The output-device restart path, split out of `AppAudioCapture.swift` to stay
 /// under the 600-line lint cap.
@@ -30,7 +30,7 @@ extension AppAudioCapture {
             let newName = getDefaultOutputDeviceName() ?? "?"
             let newUID = getDefaultOutputDeviceUID() ?? "?"
             logger.info(
-                "[debug] Output device change → name=\(newName, privacy: .public) uid=\(newUID, privacy: .public)",
+                "[debug] Output device change → name=\(newName) uid=\(newUID)",
             )
         }
         applyAction(action)
@@ -57,7 +57,7 @@ extension AppAudioCapture {
             do {
                 built = try self.performAttempt()
             } catch {
-                logger.error("Failed to restart app audio capture: \(error.localizedDescription, privacy: .public)")
+                logger.error("Failed to restart app audio capture: \(error.localizedDescription)")
                 failed = true
             }
             let succeeded = !failed
@@ -119,7 +119,7 @@ extension AppAudioCapture {
         else { return }
 
         logger.error(
-            "App audio: restart attempt did not return within \(RestartArbiter.attemptTimeout, privacy: .public)s — giving up on the app track",
+            "App audio: restart attempt did not return within \(RestartArbiter.attemptTimeout)s — giving up on the app track",
         )
         markStoppedAfterGiveUp()
         noteRestartGaveUpForWatchdog()

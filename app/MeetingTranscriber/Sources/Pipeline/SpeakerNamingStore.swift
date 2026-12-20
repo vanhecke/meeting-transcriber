@@ -1,7 +1,7 @@
 import Foundation
 import os.log
 
-private let logger = Logger(subsystem: AppPaths.logSubsystem, category: "SpeakerNamingStore")
+private let logger = AppLogger(subsystem: AppPaths.logSubsystem, category: "SpeakerNamingStore")
 
 /// Disk persistence for a job's speaker-naming sidecars, keyed by a per-job
 /// `slug`. Pure I/O over a single `outputDir` (the protocol output folder) —
@@ -160,7 +160,7 @@ struct SpeakerNamingStore {
             return
         } catch {
             logger.warning(
-                "Could not remove naming sidecar \(url.lastPathComponent, privacy: .private): \((error as NSError).domain, privacy: .public) \((error as NSError).code, privacy: .public)",
+                "Could not remove naming sidecar <private>: \((error as NSError).domain) \((error as NSError).code)",
             )
         }
     }

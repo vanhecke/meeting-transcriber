@@ -7,7 +7,7 @@ import AudioTapLib
 import CoreGraphics
 import os
 
-private let logger = Logger(subsystem: AppPaths.logSubsystem, category: "PermissionHealthCheck")
+private let logger = AppLogger(subsystem: AppPaths.logSubsystem, category: "PermissionHealthCheck")
 
 enum PermissionStatus: Equatable {
     case healthy
@@ -513,7 +513,7 @@ enum PermissionHealthCheck {
         let ax = checkAccessibilityLive()
         let result = overallHealth(screenRecording: sr, microphone: mic, accessibility: ax)
         if !result.isHealthy {
-            logger.warning("Permission health check failed: \(result.logSummary, privacy: .public)")
+            logger.warning("Permission health check failed: \(result.logSummary)")
         }
         return result
     }

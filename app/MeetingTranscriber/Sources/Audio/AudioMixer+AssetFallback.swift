@@ -4,7 +4,7 @@ import CoreMedia
 import Foundation
 import os.log
 
-private let assetFallbackLogger = Logger(subsystem: AppPaths.logSubsystem, category: "AudioMixer")
+private let assetFallbackLogger = AppLogger(subsystem: AppPaths.logSubsystem, category: "AudioMixer")
 
 /// Tier 2 of `AudioMixer.loadAudioAsFloat32`, split out of `AudioMixer.swift`
 /// to keep that file under the `file_length` limit.
@@ -116,7 +116,7 @@ extension AudioMixer {
     /// The channel count comes from the format description because
     /// `AVAudioFile`, which supplies it to `streamResampleFile`, is what has
     /// just failed by the time this tier runs.
-    private static func sourceChannelCount(of track: AVAssetTrack, url: URL) async throws -> Int {
+    private static func sourceChannelCount(of track: AVAssetTrack, url _: URL) async throws -> Int {
         let formatDescriptions = try await track.load(.formatDescriptions)
         guard let channels = formatDescriptions.first
             .flatMap({ CMAudioFormatDescriptionGetStreamBasicDescription($0)?.pointee.mChannelsPerFrame }),
@@ -124,7 +124,7 @@ extension AudioMixer {
         else {
             assetFallbackLogger
                 .info(
-                    "AVAsset track for \(url.lastPathComponent, privacy: .private) reports no channel count, assuming mono",
+                    "AVAsset track for <private> reports no channel count, assuming mono",
                 )
             return 1
         }

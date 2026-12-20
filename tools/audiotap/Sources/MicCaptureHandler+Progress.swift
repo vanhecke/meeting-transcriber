@@ -1,7 +1,7 @@
 import Foundation
 import os.log
 
-private let logger = Logger(subsystem: "com.meetingtranscriber.audiotap", category: "MicCapture")
+private let logger = TapLogger(subsystem: "com.meetingtranscriber.audiotap", category: "MicCapture")
 
 /// Whether the microphone capture is getting anywhere. Main queue only, like
 /// `session`.
@@ -108,7 +108,7 @@ extension MicCaptureHandler {
     var mayRevive: Bool {
         guard progress.revivalsWithoutAudio < MicCaptureProgressPolicy.maxRevivalsWithoutAudio else {
             logger.warning(
-                "Mic: input device changed, but \(self.progress.revivalsWithoutAudio, privacy: .public) revivals delivered no audio; leaving the microphone released",
+                "Mic: input device changed, but \(self.progress.revivalsWithoutAudio) revivals delivered no audio; leaving the microphone released",
             )
             return false
         }
@@ -173,7 +173,7 @@ extension MicCaptureHandler {
                 state.handle(.progressDeadlineElapsed)
             }) else { return }
             logger.warning(
-                "Mic: no buffer for \(Int(sinceEpoch), privacy: .public)s, rebuilding the engine (rebuild \(self.progress.rebuildsWithoutAudio + 1, privacy: .public) without audio)",
+                "Mic: no buffer for \(Int(sinceEpoch))s, rebuilding the engine (rebuild \(self.progress.rebuildsWithoutAudio + 1) without audio)",
             )
             progress.rebuildsWithoutAudio += 1
             recordEvent(.restart(.progressDeadlineRebuild))
@@ -263,7 +263,7 @@ extension MicCaptureHandler {
     func stallSilentCapture() {
         guard case .stall = arbiter.withLock({ $0.handle(.progressBudgetExhausted) }) else { return }
         logger.error(
-            "Mic: no audio for \(Int(self.secondsWithoutAudio), privacy: .public)s across \(self.progress.rebuildsWithoutAudio, privacy: .public) rebuilds, releasing the microphone until the input device changes",
+            "Mic: no audio for \(Int(self.secondsWithoutAudio))s across \(self.progress.rebuildsWithoutAudio) rebuilds, releasing the microphone until the input device changes",
         )
         removeConfigChangeObserver()
         session.teardown()

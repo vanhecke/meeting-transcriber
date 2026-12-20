@@ -1,7 +1,7 @@
 @preconcurrency import AVFoundation
 import os.log
 
-private let logger = Logger(subsystem: "com.meetingtranscriber.audiotap", category: "MicCapture")
+private let logger = TapLogger(subsystem: "com.meetingtranscriber.audiotap", category: "MicCapture")
 
 /// What one engine start came up with, for whoever adopts the session.
 struct MicEngineStart {
@@ -74,9 +74,9 @@ extension MicCaptureHandler {
     ) -> MicChannelLevelProbe {
         let line = micChannelZeroLogLine(format: tapFormat, device: device, rawArray: rawArray, boost: boost)
         if rawArray {
-            logger.warning("\(line, privacy: .public)")
+            logger.warning("\(line)")
         } else {
-            logger.info("\(line, privacy: .public)")
+            logger.info("\(line)")
         }
         return MicChannelLevelProbe(channelCount: Int(tapFormat.channelCount), sampleRate: tapFormat.sampleRate)
     }
@@ -85,7 +85,7 @@ extension MicCaptureHandler {
     /// `MicChannelLevelProbe.window` of audio.
     func noteRawChannelLevels(_ levels: [Double], inputVolume: Float?) {
         let line = micChannelLevelsLogLine(levels: levels, inputVolume: inputVolume)
-        logger.info("\(line, privacy: .public)")
+        logger.info("\(line)")
     }
 
     /// Applies the session's makeup gain to the converted track and publishes

@@ -2,7 +2,7 @@ import AVFoundation
 import Foundation
 import os.log
 
-private let logger = Logger(subsystem: AppPaths.logSubsystem, category: "PipelineQueue+EchoBleed")
+private let logger = AppLogger(subsystem: AppPaths.logSubsystem, category: "PipelineQueue+EchoBleed")
 
 /// Warns when a dual-source recording carries the same speech on both tracks,
 /// which happens when the loudspeaker output is picked up by the microphone.
@@ -82,7 +82,7 @@ extension PipelineQueue {
             // different time bases and every lag would be meaningless — a
             // confident wrong verdict rather than an absent one.
             guard appRate == micRate else {
-                logger.warning("echo_bleed skipped: track sample rates differ (\(appRate, privacy: .public) vs \(micRate, privacy: .public))")
+                logger.warning("echo_bleed skipped: track sample rates differ (\(appRate) vs \(micRate))")
                 return nil
             }
             return EchoBleedDetector.analyse(app: app, mic: mic, sampleRate: appRate, micDelay: delay)
@@ -101,7 +101,7 @@ extension PipelineQueue {
         let routes = result.routes
         let routeNames = routes.isEmpty ? "none" : routes.map(\.rawValue).joined(separator: ",")
         let summary = "share=\(percent)% windows=\(scored) affected=\(hits) route=\(routeNames)"
-        logger.info("echo_bleed \(summary, privacy: .public)")
+        logger.info("echo_bleed \(summary)")
         // The per-window series, so a field report is diagnosable with no audio
         // attached. It answers the two questions the share alone cannot: whether
         // a miss sat just under the threshold or nowhere near it, and whether the
@@ -109,7 +109,7 @@ extension PipelineQueue {
         // scattered across the search range (a coincidence). Numbers only — no
         // audio, no transcript, nothing derived from what was said.
         let detail = Self.windowDetail(result.windows)
-        logger.info("echo_bleed windows=\(detail, privacy: .public)")
+        logger.info("echo_bleed windows=\(detail)")
         guard !routes.isEmpty else { return EchoBleedAnalysis(verdict: .clean, windowScores: result.windowScores) }
         return EchoBleedAnalysis(
             verdict: .affected, windowScores: result.windowScores,

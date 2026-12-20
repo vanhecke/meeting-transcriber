@@ -2,7 +2,7 @@
 import Foundation
 import os.log
 
-private let logger = Logger(subsystem: "com.meetingtranscriber.audiotap", category: "MicCapture")
+private let logger = TapLogger(subsystem: "com.meetingtranscriber.audiotap", category: "MicCapture")
 
 /// Debug fault injection for the e2e lanes (issues #379, #724/#706), split from
 /// `MicCaptureHandler.swift` to keep that file under the line cap. Inert unless
@@ -14,7 +14,7 @@ extension MicCaptureHandler {
         guard let after = debugFault?.withholdBuffersAfter else { return }
         debugFaultStartedAt = clock()
         logger.warning(
-            "[debug-fault] withholding every mic buffer from \(after, privacy: .public)s after the start (issues #724/#706 repro)",
+            "[debug-fault] withholding every mic buffer from \(after)s after the start (issues #724/#706 repro)",
         )
     }
 

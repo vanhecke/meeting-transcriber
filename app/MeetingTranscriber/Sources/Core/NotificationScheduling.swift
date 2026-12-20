@@ -35,7 +35,7 @@ protocol NotificationScheduling: AnyObject, Sendable {
 /// only state is a `Logger`), so its `requestAuthorization` completion — a
 /// `@Sendable` closure — can reference it.
 final class SystemNotificationScheduler: NotificationScheduling, Sendable {
-    private let logger = Logger(subsystem: AppPaths.logSubsystem, category: "NotificationScheduler")
+    private let logger = AppLogger(subsystem: AppPaths.logSubsystem, category: "NotificationScheduler")
 
     /// Completion-handler form, only for the error. The fire-and-forget
     /// overload discards it, so a rejected post looked exactly like a
@@ -51,8 +51,8 @@ final class SystemNotificationScheduler: NotificationScheduling, Sendable {
             guard let error else { return }
             self.logger.error(
                 """
-                notification_post_failed id=\(id, privacy: .public) \
-                error=\(error.localizedDescription, privacy: .public)
+                notification_post_failed id=\(id) \
+                error=\(error.localizedDescription)
                 """,
             )
         }
@@ -88,7 +88,7 @@ final class SystemNotificationScheduler: NotificationScheduling, Sendable {
     func requestAuthorization() {
         UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { granted, error in
             if let error {
-                self.logger.error("Notification permission error: \(error.localizedDescription, privacy: .public)")
+                self.logger.error("Notification permission error: \(error.localizedDescription)")
             }
             if !granted {
                 self.logger.warning("Notification permission denied")

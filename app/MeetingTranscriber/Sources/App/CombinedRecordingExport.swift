@@ -2,7 +2,7 @@ import Foundation
 import Observation
 import os.log
 
-private let logger = Logger(subsystem: AppPaths.logSubsystem, category: "CombinedRecordingExport")
+private let logger = AppLogger(subsystem: AppPaths.logSubsystem, category: "CombinedRecordingExport")
 
 /// The two panels of "Export Combined Recording". A protocol so a test never
 /// builds a real `NSOpenPanel` or `NSSavePanel` (see
@@ -143,7 +143,7 @@ final class CombinedRecordingExport {
         } catch is CancellationError {
             return .cancelled
         } catch {
-            logger.warning("Combined recording export failed: \(error.localizedDescription, privacy: .private)")
+            logger.warning("Combined recording export failed: <private>")
             return .failed("The combined recording could not be saved: \(error.localizedDescription)")
         }
     }

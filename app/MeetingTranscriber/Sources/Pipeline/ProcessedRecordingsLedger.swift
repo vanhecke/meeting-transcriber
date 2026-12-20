@@ -1,7 +1,7 @@
 import Foundation
 import os.log
 
-private let logger = Logger(subsystem: AppPaths.logSubsystem, category: "ProcessedRecordingsLedger")
+private let logger = AppLogger(subsystem: AppPaths.logSubsystem, category: "ProcessedRecordingsLedger")
 
 /// File-backed ledger of mix-file paths the pipeline is finished with, backing
 /// `PipelineQueue`'s orphan-recovery skip list.
@@ -51,7 +51,7 @@ struct ProcessedRecordingsLedger {
         do {
             try save(Array(paths))
         } catch {
-            logger.error("Failed to write processed recordings: \(error.localizedDescription, privacy: .public)")
+            logger.error("Failed to write processed recordings: \(error.localizedDescription)")
         }
     }
 
@@ -79,7 +79,7 @@ struct ProcessedRecordingsLedger {
             entries = []
         } catch {
             let code = (error as NSError).code
-            logger.error("Migration skipped, the recordings folder could not be listed (code \(code, privacy: .public))")
+            logger.error("Migration skipped, the recordings folder could not be listed (code \(code))")
             return
         }
         let paths = entries.filter { $0.lastPathComponent.hasSuffix(RecordingFileSuffix.mix) }
@@ -88,7 +88,7 @@ struct ProcessedRecordingsLedger {
             try save(paths)
             logger.info("Migration: seeded \(paths.count) existing recordings as processed")
         } catch {
-            logger.error("Migration failed: \(error.localizedDescription, privacy: .public)")
+            logger.error("Migration failed: \(error.localizedDescription)")
         }
     }
 

@@ -1,7 +1,7 @@
 import Foundation
 import os.log
 
-private let logger = Logger(subsystem: AppPaths.logSubsystem, category: "SpeakerMatcher")
+private let logger = AppLogger(subsystem: AppPaths.logSubsystem, category: "SpeakerMatcher")
 
 /// Telling a missing `speakers.json` apart from one that exists but cannot be
 /// used, and reporting whether a change actually reached the disk. The
@@ -142,7 +142,7 @@ extension SpeakerMatcher {
             break
 
         case let .undecodable(error):
-            logger.error("Speaker DB undecodable: \(error.localizedDescription, privacy: .public)")
+            logger.error("Speaker DB undecodable: \(error.localizedDescription)")
             plan.damage = .undecodable
 
         // Nothing usable is the same loss as an undecodable file.
@@ -155,7 +155,7 @@ extension SpeakerMatcher {
             plan.damage = .salvaged(kept: kept.count, dropped: dropped)
 
         case let .unreadable(error):
-            logger.error("Speaker DB unreadable, not writing: \(error.localizedDescription, privacy: .public)")
+            logger.error("Speaker DB unreadable, not writing: \(error.localizedDescription)")
             plan.writable = false
         }
         return plan
@@ -232,7 +232,7 @@ extension SpeakerMatcher {
             try fm.restrictToOwner(partial)
         } catch {
             try? fm.removeItem(at: partial)
-            logger.error("Could not copy \(kind, privacy: .public) speaker DB aside: \(error.localizedDescription, privacy: .public)")
+            logger.error("Could not copy \(kind) speaker DB aside: \(error.localizedDescription)")
             return nil
         }
         let base = "\(path.lastPathComponent).corrupt-\(quarantineStampFormatter.string(from: Date()))"
@@ -241,12 +241,12 @@ extension SpeakerMatcher {
         for name in [base, "\(base)-\(UUID().uuidString.prefix(8))"] {
             let target = dir.appendingPathComponent(name)
             if (try? fm.moveItem(at: partial, to: target)) != nil {
-                logger.error("Copied \(kind, privacy: .public) speaker DB to \(name, privacy: .public)")
+                logger.error("Copied \(kind) speaker DB to \(name)")
                 return target
             }
         }
         try? fm.removeItem(at: partial)
-        logger.error("Could not name the \(kind, privacy: .public) speaker DB copy")
+        logger.error("Could not name the \(kind) speaker DB copy")
         return nil
     }
 
@@ -286,7 +286,7 @@ extension SpeakerMatcher {
         do {
             try FileManager.default.restrictToOwner(path)
         } catch {
-            logger.error("Could not restrict speaker DB: \(error.localizedDescription, privacy: .public)")
+            logger.error("Could not restrict speaker DB: \(error.localizedDescription)")
         }
     }
 

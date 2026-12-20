@@ -15,7 +15,7 @@ import AudioTapLib
 import Foundation
 import os
 
-private let logger = Logger(subsystem: AppPaths.logSubsystem, category: "PermissionHealthCheck")
+private let logger = AppLogger(subsystem: AppPaths.logSubsystem, category: "PermissionHealthCheck")
 
 /// What the live microphone probe learned, as far as it got.
 enum MicProbeOutcome: Equatable, Sendable {
@@ -175,7 +175,7 @@ extension PermissionHealthCheck {
             },
         ) else {
             logger.error(
-                "Microphone probe: the engine did not come up within \(probeStartDeadline, privacy: .public)s; the probe says nothing about the grant",
+                "Microphone probe: the engine did not come up within \(probeStartDeadline)s; the probe says nothing about the grant",
             )
             debugLog("probeMicrophone: engine bring-up did not return within \(probeStartDeadline)s")
             return .didNotAnswer

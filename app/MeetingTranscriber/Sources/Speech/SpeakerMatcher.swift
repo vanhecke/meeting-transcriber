@@ -5,7 +5,7 @@
 import Foundation
 import os.log
 
-private let logger = Logger(subsystem: AppPaths.logSubsystem, category: "SpeakerMatcher")
+private let logger = AppLogger(subsystem: AppPaths.logSubsystem, category: "SpeakerMatcher")
 
 class SpeakerMatcher {
     private let dbPath: URL
@@ -139,7 +139,7 @@ class SpeakerMatcher {
                 // The atomic replace never happened, so the original is still
                 // in place, untouched; the copy stays too, is named, and is
                 // reused by the next attempt while the file is unchanged.
-                logger.error("Failed to save speaker DB: \(error.localizedDescription, privacy: .public)")
+                logger.error("Failed to save speaker DB: \(error.localizedDescription)")
                 persistence = .writeFailed
                 problem = .saveFailed(copiedTo: copiedTo)
             }
@@ -328,7 +328,7 @@ class SpeakerMatcher {
             for (label, name) in mapping {
                 guard name != label, let embedding = embeddings[label] else { continue }
                 guard embedding.allSatisfy(\.isFinite) else {
-                    logger.warning("Skipping non-finite embedding for \(label, privacy: .public)")
+                    logger.warning("Skipping non-finite embedding for \(label)")
                     unusable.insert(name)
                     continue
                 }
@@ -530,7 +530,7 @@ class SpeakerMatcher {
         do {
             try Self.writeDB(speakers, to: dbPath)
         } catch {
-            logger.error("Failed to save speaker DB: \(error.localizedDescription, privacy: .public)")
+            logger.error("Failed to save speaker DB: \(error.localizedDescription)")
         }
     }
 

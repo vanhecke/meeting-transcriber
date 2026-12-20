@@ -1,7 +1,7 @@
 import Foundation
 import os.log
 
-private let logger = Logger(subsystem: "com.meetingtranscriber.audiotap", category: "AppAudioCapture")
+private let logger = TapLogger(subsystem: "com.meetingtranscriber.audiotap", category: "AppAudioCapture")
 
 /// The log call sites for the silent-track instrumentation (issue #672), split
 /// from `AppAudioCapture.swift` to stay under the 600-line lint cap, and kept
@@ -75,7 +75,7 @@ extension AppAudioCapture {
             // if that one is wedged every later probe is skipped too. Silence
             // here would look identical to a probe nobody asked for.
             logger.info(
-                "App audio process state (\(reason, privacy: .public)): skipped, a read is still outstanding",
+                "App audio process state (\(reason)): skipped, a read is still outstanding",
             )
             return
         }
@@ -84,24 +84,24 @@ extension AppAudioCapture {
         // is the finding that outlives every process detail (issue #693).
         if let device = snapshot.device {
             logger.info(
-                "App audio device (\(reason, privacy: .public)): \(device.summary, privacy: .public)",
+                "App audio device (\(reason)): \(device.summary)",
             )
         }
         // Next to the device line and for the same reason: it answers where the
         // audio went when no tapped process renders (issue #1096).
         if !snapshot.droppedHelpers.isEmpty {
             logger.info(
-                "App audio left-out helpers \(DroppedHelperState.line(for: reason, snapshot.droppedHelpers), privacy: .public)",
+                "App audio left-out helpers \(DroppedHelperState.line(for: reason, snapshot.droppedHelpers))",
             )
         }
         guard !snapshot.processes.isEmpty else {
-            logger.info("App audio process state (\(reason, privacy: .public)): no tapped processes")
+            logger.info("App audio process state (\(reason)): no tapped processes")
             return
         }
         for state in snapshot.processes {
             let exe = getExecutableName(pid: state.process.pid)
             logger.info(
-                "App audio process state (\(reason, privacy: .public)): exe=\(exe, privacy: .public) \(state.summary, privacy: .public)",
+                "App audio process state (\(reason)): exe=\(exe) \(state.summary)",
             )
         }
     }
@@ -113,7 +113,7 @@ extension AppAudioCapture {
         switch event {
         case let .enteredZeroRun(afterSignalSeconds):
             logger.warning(
-                "App audio: track has been at exact zeros for \(Self.seconds(afterSignalSeconds), privacy: .public) s while buffers keep arriving",
+                "App audio: track has been at exact zeros for \(Self.seconds(afterSignalSeconds)) s while buffers keep arriving",
             )
             // The one moment worth asking the tapped processes what they are
             // doing: whether their output is still running, and whether it went
@@ -122,7 +122,7 @@ extension AppAudioCapture {
 
         case let .exitedZeroRun(durationSeconds):
             logger.info(
-                "App audio: signal returned after \(Self.seconds(durationSeconds), privacy: .public) s of exact zeros",
+                "App audio: signal returned after \(Self.seconds(durationSeconds)) s of exact zeros",
             )
 
         case .silentSinceFirstBuffer:
@@ -133,7 +133,7 @@ extension AppAudioCapture {
             // derived from the tick count, which stretches with the IOProc.
             let age = secondsSinceFirstBuffer.map(Self.seconds) ?? "unknown"
             logger.info(
-                "App audio: track has carried only exact zeros since its first buffer, \(age, privacy: .public) s ago",
+                "App audio: track has carried only exact zeros since its first buffer, \(age) s ago",
             )
             probeTappedProcesses(processes, reason: "silent since the first buffer", readDroppedHelpers: true)
         }
@@ -174,7 +174,7 @@ extension AppAudioCapture {
         // what it was before the watchdog existed.
         let watchdog = silentTrackWatchdogSummary.map { " " + $0 } ?? ""
         logger.info(
-            "App audio at stop: lastBufferAge=\(lastBuffer, privacy: .public) lastEnergyAge=\(lastEnergy, privacy: .public) zeroRuns=\(counters.zeroRuns, privacy: .public) longestZeroRun=\(Self.seconds(counters.longestZeroRun), privacy: .public)\(watchdog, privacy: .public)",
+            "App audio at stop: lastBufferAge=\(lastBuffer) lastEnergyAge=\(lastEnergy) zeroRuns=\(counters.zeroRuns) longestZeroRun=\(Self.seconds(counters.longestZeroRun))\(watchdog)",
         )
         probeTappedProcesses(silentTrackDiagnostics.lastInstalledProcesses, reason: "stop")
     }

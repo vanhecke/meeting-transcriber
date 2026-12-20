@@ -1,7 +1,7 @@
 import Foundation
 import os.log
 
-private let logger = Logger(subsystem: AppPaths.logSubsystem, category: "AppSettings")
+private let logger = AppLogger(subsystem: AppPaths.logSubsystem, category: "AppSettings")
 
 /// Where output goes right now, and why. `effectiveOutputDir` answers only the
 /// first question, and the second is what tells a fallback apart from a choice:
@@ -82,7 +82,7 @@ extension AppSettings {
         } catch {
             // No path in the line: os_log output can leave the machine.
             logger.error(
-                "Could not bookmark the chosen output folder, keeping the previous choice: \(error.localizedDescription, privacy: .public)",
+                "Could not bookmark the chosen output folder, keeping the previous choice: \(error.localizedDescription)",
             )
         }
     }

@@ -2,7 +2,7 @@ import AppKit
 import Foundation
 import os.log
 
-private let logger = Logger(subsystem: AppPaths.logSubsystem, category: "LivenessMarker")
+private let logger = AppLogger(subsystem: AppPaths.logSubsystem, category: "LivenessMarker")
 
 /// How the previous run of this bundle ended, as far as the next launch can
 /// tell from the marker it left or did not leave.
@@ -145,7 +145,7 @@ enum LivenessMarker {
             // directory. A dead marker the write could not replace goes too,
             // or every later launch reposts the same notice with a window
             // that never ends. A live instance's marker is not ours to drop.
-            logger.error("liveness_marker_write_failed error=\(error.localizedDescription, privacy: .public)")
+            logger.error("liveness_marker_write_failed error=\(error.localizedDescription)")
             if case .unclean = previous { remove(at: url) }
             return previous
         }
