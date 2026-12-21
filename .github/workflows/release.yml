@@ -6,9 +6,6 @@ on:
       - main
     tags:
       - "v*"
-  pull_request:
-    branches:
-      - main
   workflow_dispatch:
 
 concurrency:
@@ -18,10 +15,13 @@ concurrency:
 jobs:
   # Mirror of CI's path filter — see ci.yml for the full rationale. Push to
   # main, version tags, and workflow_dispatch fall through to `code = 'true'`
-  # so they always build.
+  # so they always build. Pull requests do not trigger this workflow: DMG
+  # builds on every PR push would occupy the self-hosted runner without
+  # publishing anything.
   # Jobs that depend on this one carry
-  #   if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.code == 'true') }}
-  # and that shape is load-bearing in both halves.
+  #   if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.code == 'true') && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
+  # and that shape is load-bearing in both halves. The same-repo clause keeps
+  # fork PRs off the self-hosted runner if a pull_request trigger is added later.
   #
   # This job's whole purpose is to notice a docs-only change, and when it does
   # not SUCCEED every job that needs it is skipped -- while branch protection
@@ -77,12 +77,9 @@ jobs:
   build:
     needs: changes
     # Fail closed; see the `changes` job for why this exact condition.
-    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.code == 'true') }}
-    runs-on: xcode-27
-    env:
-      # Xcode 27.2 by its own path rather than /Applications/Xcode.app: the image also
-      # ships 27.0 and 27.1, and a moved default must never reach a build here.
-      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+    # Same-repo only: this job runs on the self-hosted runner.
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.code == 'true') && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
+    runs-on: [self-hosted, local]
     timeout-minutes: 30
     strategy:
       matrix:
