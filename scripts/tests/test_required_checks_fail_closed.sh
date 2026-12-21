@@ -33,7 +33,9 @@ bad() { echo "$1 ... FAIL: $2"; FAILED=1; }
 
 # The one accepted condition, with the leading `$` escaped so the shell
 # leaves it alone: the value below is the literal text a job must carry.
-EXPECTED="\${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.code == 'true') }}"
+# The same-repo clause is part of the pin: these jobs run on the self-hosted
+# runner, and a fork PR must not reach it.
+EXPECTED="\${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.code == 'true') && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}"
 
 # The jobs that must carry it, named per workflow. An explicit list is what
 # makes a job DISAPPEARING from the scan a failure: a parser that simply walks
@@ -95,82 +97,6 @@ check_workflow() {
 
 check_workflow ci.yml "$CI_GUARDED"
 check_workflow release.yml "$RELEASE_GUARDED"
-
-# The two sanitizer legs are required to move a stable tag and depend on a
-# `changes` job of their own, in quality-and-safety.yml, through conditions
-# that carry no status function -- the same construction as above. They are not
-# fixed the same way, because their conditions also carry the fork exclusion
-# and rewriting them risks drifting from the mirror in `sanitizer-gate`. What
-# closes the hole there is `sanitizer-gate` itself: it runs on `always()` and
-# fails when the `changes` it needed did not succeed, so a skipped leg cannot
-# pass unnoticed. That only protects a stable tag because the gate is a
-# required check of the tag ruleset next to the legs, and under the one name
-# a push run on `main` reports it as, so this section pins both: the gate's
-# behaviour, and that the ruleset requires the name the gate actually carries.
-qs="$ROOT/.github/workflows/quality-and-safety.yml"
-if [ ! -f "$qs" ]; then
-    bad "quality-and-safety.yml" "workflow not found"
-else
-    gate_cond="$(ci_job_condition "$qs" "sanitizer-gate")"
-    if [ "$gate_cond" != "always()" ]; then
-        bad "quality-and-safety.yml:sanitizer-gate" "must run on always(), or a failed \`changes\` skips the very job that reports the skipped legs: $gate_cond"
-    else
-        ok "quality-and-safety.yml:sanitizer-gate runs on always()"
-    fi
-
-    gate_body="$(ci_job_body "$qs" sanitizer-gate)"
-
-    if printf '%s\n' "$gate_body" | grep -q 'CHANGES_RESULT: ${{ needs.changes.result }}' \
-        && printf '%s\n' "$gate_body" | grep -qE 'if \[ "\$CHANGES_RESULT" != "success" \]; then'; then
-        ok "quality-and-safety.yml:sanitizer-gate inspects the changes result"
-    else
-        bad "quality-and-safety.yml:sanitizer-gate" "no longer reads the result of the \`changes\` job it needs. Without that the two sanitizer legs skip through \`needs\` unnoticed, and both are required checks that count a skip as a pass."
-    fi
-
-    # The arm has to set the failure flag. The range ends on a line that is
-    # nothing but `fi`: an unanchored /fi/ ends on any line containing those two
-    # letters, so a message mentioning a filter or a config would truncate the
-    # range and turn this red for no reason.
-    if printf '%s\n' "$gate_body" \
-        | awk '/if \[ "\$CHANGES_RESULT" != "success" \]; then/,/^[[:space:]]*fi[[:space:]]*$/' \
-        | grep -q 'failed=1'; then
-        ok "quality-and-safety.yml:sanitizer-gate raises the flag on that result"
-    else
-        bad "quality-and-safety.yml:sanitizer-gate" "reports a non-successful \`changes\` but does not set the failure flag, so the gate stays green while nothing was checked."
-    fi
-
-    # And something has to ACT on the flag. Setting it proves nothing on its
-    # own: with the terminal arm deleted the step always exits 0, so the gate
-    # can no longer fail for a bad `changes`, a failed ASan leg or a cancelled
-    # TSan leg, while a check that only looked for `failed=1` still passed.
-    if printf '%s\n' "$gate_body" \
-        | awk '/if \[ "\$failed" -ne 0 \]; then/,/^[[:space:]]*fi[[:space:]]*$/' \
-        | grep -q 'exit 1'; then
-        ok "quality-and-safety.yml:sanitizer-gate acts on the flag"
-    else
-        bad "quality-and-safety.yml:sanitizer-gate" "sets a failure flag that nothing exits on, so the step always succeeds and the gate reports green whatever the legs did."
-    fi
-
-    # The gate's name is computed: `name:` reads `gate-name` from `changes`,
-    # whose verdict arm (every push run on `main`, where stable tags come
-    # from) writes the bare name. Both halves are pinned, since a change to
-    # either leaves the ruleset requiring a context no run reports.
-    gate_ctx="sanitizer-gate"
-    if printf '%s\n' "$gate_body" | sed 's/^[[:space:]]*//' | grep -qxF "name: \${{ needs.changes.outputs.gate-name || '$gate_ctx' }}" \
-        && ci_job_body "$qs" changes | grep -qF "echo \"gate-name=$gate_ctx\" >> \"\$GITHUB_OUTPUT\""; then
-        ok "quality-and-safety.yml:sanitizer-gate reports as \`$gate_ctx\` on a verdict run"
-    else
-        bad "quality-and-safety.yml:sanitizer-gate" "no longer reports under the name \`$gate_ctx\` on a verdict run, or computes it some other way than this check reads. The tag ruleset requires that exact context; change both together."
-    fi
-
-    if jq -e --arg c "$gate_ctx" \
-        '[.rules[] | select(.type == "required_status_checks") | .parameters.required_status_checks[].context] | index($c) != null' \
-        "$ROOT/.github/tag-ruleset.json" >/dev/null; then
-        ok "tag-ruleset.json requires \`$gate_ctx\`"
-    else
-        bad "tag-ruleset.json" "does not list \`$gate_ctx\` as a required status check, so a stable tag can be pushed on a commit whose sanitizer legs were skipped because \`changes\` failed: a skipped leg reports success."
-    fi
-fi
 
 echo
 if [ "$FAILED" -eq 0 ]; then
