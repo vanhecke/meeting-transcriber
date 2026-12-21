@@ -6,8 +6,7 @@ on:
   pull_request:
     branches: [main]
   # Manual re-run knob (e.g. to re-trigger lint after a SwiftFormat config
-  # bump). Background-QA jobs (sanitizer, quality) live in
-  # `quality-and-safety.yml` with their own dispatch UI.
+  # bump).
   workflow_dispatch:
 
 concurrency:
@@ -21,8 +20,9 @@ jobs:
   # always runs on non-PR triggers. Skipped required checks count as success
   # in branch protection, so docs-only PRs stay mergeable.
   # Jobs that depend on this one carry
-  #   if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.code == 'true') }}
-  # and that shape is load-bearing in both halves.
+  #   if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.code == 'true') && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
+  # and that shape is load-bearing in both halves. The same-repo clause keeps
+  # fork PRs off the self-hosted runner.
   #
   # This job's whole purpose is to notice a docs-only change, and when it does
   # not SUCCEED every job that needs it is skipped -- while branch protection
@@ -129,12 +129,9 @@ jobs:
   lint:
     needs: changes
     # Fail closed; see the `changes` job for why this exact condition.
-    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.code == 'true') }}
-    runs-on: xcode-27
-    env:
-      # Xcode 27.2 by its own path rather than /Applications/Xcode.app: the image also
-      # ships 27.0 and 27.1, and a moved default must never reach a build here.
-      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+    # Same-repo only: this job runs on the self-hosted runner.
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.code == 'true') && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
+    runs-on: [self-hosted, local]
     timeout-minutes: 10
     # No `Cancel run on failure` step, and so no `actions: write`: a required
     # check that blocks the merge on its own, and a red lint says nothing about
@@ -185,12 +182,9 @@ jobs:
   analyze:
     needs: changes
     # Fail closed; see the `changes` job for why this exact condition.
-    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.code == 'true') }}
-    runs-on: xcode-27
-    env:
-      # Xcode 27.2 by its own path rather than /Applications/Xcode.app: the image also
-      # ships 27.0 and 27.1, and a moved default must never reach a build here.
-      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+    # Same-repo only: this job runs on the self-hosted runner.
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.code == 'true') && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
+    runs-on: [self-hosted, local]
     # The `swiftlint analyze` pass has grown with the code: typically 12 to 14 min
     # at around 820 files in mid-November, 20 to 22 min at 962-975 in December, on
     # top of some 6 min of build. At 30 the job started to be cancelled on clean code.
@@ -259,12 +253,9 @@ jobs:
   test:
     needs: changes
     # Fail closed; see the `changes` job for why this exact condition.
-    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.code == 'true') }}
-    runs-on: xcode-27
-    env:
-      # Xcode 27.2 by its own path rather than /Applications/Xcode.app: the image also
-      # ships 27.0 and 27.1, and a moved default must never reach a build here.
-      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+    # Same-repo only: this job runs on the self-hosted runner.
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.code == 'true') && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
+    runs-on: [self-hosted, local]
     # 25 min job-timeout = 20 min setup (cold cache) + ~5 min margin. The
     # `Build tests` and `Swift tests` steps below have step-timeouts of
     # their own so a hang there surfaces as `timed_out` (clearly
@@ -446,12 +437,9 @@ jobs:
   audiotap-coverage:
     needs: changes
     # Fail closed; see the `changes` job for why this exact condition.
-    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.code == 'true') }}
-    runs-on: xcode-27
-    env:
-      # Xcode 27.2 by its own path rather than /Applications/Xcode.app: the image also
-      # ships 27.0 and 27.1, and a moved default must never reach a build here.
-      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+    # Same-repo only: this job runs on the self-hosted runner.
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.code == 'true') && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
+    runs-on: [self-hosted, local]
     timeout-minutes: 10
     permissions:
       contents: read
