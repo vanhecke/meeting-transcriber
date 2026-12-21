@@ -47,11 +47,11 @@ has green status checks for every context listed in
 `.github/tag-ruleset.json` (`required_status_checks`). Apply or update the
 ruleset via `./scripts/configure-tag-ruleset.sh` (idempotent, needs repo-admin
 `gh` auth). Editing the file changes nothing on GitHub until that script runs.
-The sanitizer contexts are `test (tsan)`, `test (asan)` and `sanitizer-gate`:
-a skipped job reports success, so the two legs alone would pass a commit whose
-`changes` job failed and skipped them, and the gate is what fails in that case
-(see the `sanitizer-gate` job in `quality-and-safety.yml`). RC tags (`v*-rc*`)
-stay unrestricted. `e2e.yml` and `e2e-app.yml`
-both fire on every main push (no paths-filter) so every SHA a stable tag might
-point at already has the required check-runs — no manual `gh workflow run`
-ceremony before tagging.
+The required contexts are the CI jobs that remain on this fork: `lint`,
+`analyze`, `test (homebrew)`, and `test (appstore)`. A skipped job reports
+success, so those jobs keep the fail-closed `needs.changes` condition in
+`ci.yml`: a `changes` job that times out or errors must not skip a required
+check and have the skip counted as a pass. RC tags (`v*-rc*`) stay
+unrestricted. `ci.yml` fires on every main push so every SHA a stable tag
+might point at already has the required check-runs — no manual
+`gh workflow run` ceremony before tagging.
