@@ -426,7 +426,7 @@ final class LiveTranscriptionCoordinator {
         controller.setPaused(paused)
         guard paused != captionsPaused else { return }
         captionsPaused = paused
-        logger.notice("Live captions \(paused ? "paused: overlay hidden, no transcript file" : "resumed")")
+        logger.notice("Live captions \(paused ? "paused: overlay hidden, no transcript file" : "resumed", privacy: .public)")
     }
 
     /// Clears recording-scoped pause state when a recording ends, fails to
@@ -550,7 +550,7 @@ final class LiveTranscriptionCoordinator {
         }
         let started = Date()
         warmup = .preparing(since: started)
-        logger.notice("Live caption warm-up started (language: \(language ?? "auto"))")
+        logger.notice("Live caption warm-up started (language: \(language ?? "auto", privacy: .public))")
         // Before prepare(), so a release cannot land while its engine load runs.
         captionsUseEngine = strategy == .reTranscribe
         // The fallback after a failed streaming load reaches the engine load later.
@@ -566,7 +566,7 @@ final class LiveTranscriptionCoordinator {
         let reportStall: @MainActor () -> Void = { [weak self, weak controller] in
             guard let controller else { return }
             logger.warning(
-                "Live caption warm-up stalled in step: \(controller.prepareStep ?? "none, between steps")",
+                "Live caption warm-up stalled in step: \(controller.prepareStep ?? "none, between steps", privacy: .public)",
             )
             // The queue no longer waits for this load, so a rebuilt controller does not
             // either: the retry hint under `.failed` is now true.
@@ -581,7 +581,7 @@ final class LiveTranscriptionCoordinator {
                 // Counted from the build, so the download and the wait in the queue are included.
                 let seconds = Date().timeIntervalSince(started)
                 guard let self, self.controller === controller else {
-                    logger.notice("Live caption warm-up dropped after \(String(format: "%.1f", seconds)) s")
+                    logger.notice("Live caption warm-up dropped after \(seconds, format: .fixed(precision: 1), privacy: .public) s")
                     return
                 }
                 self.captionsUseEngine = controller.usesTranscriptionEngine
@@ -589,7 +589,7 @@ final class LiveTranscriptionCoordinator {
                 self.warmup = controller.prepareFailure
                     .map { .failed(AppPaths.abbreviatingHome(in: $0, home: NSHomeDirectory())) } ?? .ready
                 logger.notice(
-                    "Live caption warm-up \(self.warmup.name) after \(String(format: "%.1f", seconds)) s",
+                    "Live caption warm-up \(self.warmup.name, privacy: .public) after \(seconds, format: .fixed(precision: 1), privacy: .public) s",
                 )
             }
         }

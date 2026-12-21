@@ -203,7 +203,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var flushBudget = TerminationFlush.flushBudget
 
     /// Where a budget that ran out is reported. Tests capture it.
-    var log: (String) -> Void = { logger.warning("\($0)") }
+    var log: (String) -> Void = { logger.warning("\($0, privacy: .public)") }
 
     private var phase = QuitPhase.idle
 

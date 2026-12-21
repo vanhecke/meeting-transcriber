@@ -65,7 +65,7 @@ extension LiveTranscriptionController {
             }
         } catch {
             logger.warning(
-                "\(model.name) model download failed, falling back: \(error.localizedDescription)",
+                "\(model.name, privacy: .public) model download failed, falling back: \(error.localizedDescription, privacy: .public)",
             )
             streamingLoadFailure = error.localizedDescription
         }
@@ -110,7 +110,7 @@ extension LiveTranscriptionController {
         } catch {
             // Non-fatal: log and let the caller fall back to the re-transcribe
             // path (or no captions). Model-load errors carry no spoken content.
-            logger.warning("EOU streaming model load failed, falling back: \(error.localizedDescription)")
+            logger.warning("EOU streaming model load failed, falling back: \(error.localizedDescription, privacy: .public)")
             streamingLoadFailure = error.localizedDescription
             micPipeline = nil
             appPipeline = nil

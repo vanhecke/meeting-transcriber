@@ -116,7 +116,7 @@ extension AudioMixer {
     /// The channel count comes from the format description because
     /// `AVAudioFile`, which supplies it to `streamResampleFile`, is what has
     /// just failed by the time this tier runs.
-    private static func sourceChannelCount(of track: AVAssetTrack, url _: URL) async throws -> Int {
+    private static func sourceChannelCount(of track: AVAssetTrack, url: URL) async throws -> Int {
         let formatDescriptions = try await track.load(.formatDescriptions)
         guard let channels = formatDescriptions.first
             .flatMap({ CMAudioFormatDescriptionGetStreamBasicDescription($0)?.pointee.mChannelsPerFrame }),
@@ -124,7 +124,7 @@ extension AudioMixer {
         else {
             assetFallbackLogger
                 .info(
-                    "AVAsset track for <private> reports no channel count, assuming mono",
+                    "AVAsset track for \(url.lastPathComponent, privacy: .private) reports no channel count, assuming mono",
                 )
             return 1
         }

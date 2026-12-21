@@ -21,6 +21,6 @@ extension DualSourceRecorder {
     /// remembered gain as it was.
     func rememberRawArrayGain(_ settled: MicRawArraySettledGain?) {
         guard let settled, let stored = rawArrayGainStoreInUse?.remember(settled) else { return }
-        logger.info("Mic raw array gain: stored +\(String(format: "%.1f", stored)) dB for the next recording on this device")
+        logger.info("Mic raw array gain: stored +\(stored, format: .fixed(precision: 1), privacy: .public) dB for the next recording on this device")
     }
 }

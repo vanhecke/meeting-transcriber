@@ -56,7 +56,7 @@ enum VocabularyFileAccess {
             // and os_log output can leave the machine.
             let nsError = error as NSError
             logger.error(
-                "Could not create a security-scoped bookmark: \(nsError.domain) \(nsError.code)",
+                "Could not create a security-scoped bookmark: \(nsError.domain, privacy: .public) \(nsError.code, privacy: .public)",
             )
             return nil
         }

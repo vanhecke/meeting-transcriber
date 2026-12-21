@@ -153,7 +153,7 @@ actor NemotronStreamingCaptionSession: LiveCaptionPipeline {
             } catch {
                 // Log but keep driving VAD: dropping the chunk's boundary check on a
                 // transient ASR error could lose a `speechEnd` and desync segmentation.
-                logger.warning("[\(self.channelLabel)] process error: \(error.localizedDescription)")
+                logger.warning("[\(self.channelLabel, privacy: .public)] process error: \(error.localizedDescription, privacy: .public)")
             }
             let event: FluidVAD.StreamEvent.Kind?
             do {
@@ -161,7 +161,7 @@ actor NemotronStreamingCaptionSession: LiveCaptionPipeline {
             } catch {
                 // The ASR stream already consumed the chunk; skipping it there would splice audio.
                 logger.warning(
-                    "[\(self.channelLabel)] vad error after \(vadAttemptsPerChunk) attempts: \(error.localizedDescription)",
+                    "[\(self.channelLabel, privacy: .public)] vad error after \(vadAttemptsPerChunk) attempts: \(error.localizedDescription, privacy: .public)",
                 )
                 event = nil
             }
@@ -210,7 +210,7 @@ actor NemotronStreamingCaptionSession: LiveCaptionPipeline {
         do {
             transcript = try await manager.finish()
         } catch {
-            logger.warning("[\(self.channelLabel)] finish error: \(error.localizedDescription)")
+            logger.warning("[\(self.channelLabel, privacy: .public)] finish error: \(error.localizedDescription, privacy: .public)")
             return
         }
         // `finish()` decodes the padded tail and can push one last partial into

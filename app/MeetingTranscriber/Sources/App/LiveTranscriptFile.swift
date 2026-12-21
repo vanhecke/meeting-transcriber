@@ -64,7 +64,7 @@ final class LiveTranscriptFile {
             }
             guard errno == EEXIST else { break }
         }
-        logger.error("live transcript file not created (errno \(errno))")
+        logger.error("live transcript file not created (errno \(errno, privacy: .public))")
         return nil
     }
 
@@ -75,7 +75,7 @@ final class LiveTranscriptFile {
         do {
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true, attributes: ownerOnly)
         } catch {
-            logger.error("live transcript folder not created: \(error.localizedDescription)")
+            logger.error("live transcript folder not created: \(error.localizedDescription, privacy: .public)")
             return false
         }
         restrictToOwner(directory, ownerOnly)
@@ -92,7 +92,7 @@ final class LiveTranscriptFile {
         do {
             try FileManager.default.setAttributes(ownerOnly, ofItemAtPath: directory.path)
         } catch {
-            logger.notice("live transcript folder kept its mode: \(error.localizedDescription)")
+            logger.notice("live transcript folder kept its mode: \(error.localizedDescription, privacy: .public)")
         }
     }
 
@@ -163,7 +163,7 @@ final class LiveTranscriptFile {
             }
         } catch {
             isOpen = false
-            logger.error("live transcript write failed, file off for this recording: \(error.localizedDescription)")
+            logger.error("live transcript write failed, file off for this recording: \(error.localizedDescription, privacy: .public)")
         }
     }
 }

@@ -306,9 +306,9 @@
             let server = DebugRPCServer(port: 0, token: Self.token) { .empty }
             let marker = "log-route-marker-\(UUID().uuidString)"
             AppLogger(subsystem: AppPaths.logSubsystem, category: "DebugRPCServerLogTests")
-                .error("\(marker) mine <private>")
+                .error("\(marker, privacy: .public) mine <private>")
             AppLogger(subsystem: "com.example.foreign", category: "DebugRPCServerLogTests")
-                .error("\(marker) theirs")
+                .error("\(marker, privacy: .public) theirs")
 
             let response = await server.route(get("/log?since=30"))
             let body = String(bytes: response.body, encoding: .utf8) ?? ""

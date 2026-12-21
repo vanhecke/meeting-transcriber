@@ -81,7 +81,7 @@ enum KeptRecordingCodecProbe {
             guard !Self.formatErrorCodes.contains(error.code) else {
                 return .unavailable(reason: "\(error.domain) \(error.code)")
             }
-            logger.warning("Kept recording codec probe failed: \(error.domain) \(error.code)")
+            logger.warning("Kept recording codec probe failed: \(error.domain, privacy: .public) \(error.code, privacy: .public)")
             return .unknown
         }
     }

@@ -102,7 +102,7 @@ extension RecordingCompaction {
             return .cancelled
 
         default:
-            logger.warning("Compaction could not write or read a copy: <private>")
+            logger.warning("Compaction could not write or read a copy: \(error.localizedDescription, privacy: .private)")
             return .writeFailed
         }
     }
@@ -140,7 +140,7 @@ extension RecordingCompaction {
             try rename(partial, flac)
         } catch {
             registry.forget([flac], of: jobID)
-            logger.warning("Compaction could not rename a copy: <private>")
+            logger.warning("Compaction could not rename a copy: \(error.localizedDescription, privacy: .private)")
             return false
         }
         context.repointJobAudio(jobID, wav, flac)

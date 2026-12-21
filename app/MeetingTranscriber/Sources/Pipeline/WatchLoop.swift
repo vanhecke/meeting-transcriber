@@ -331,7 +331,7 @@ class WatchLoop {
         }
 
         let target = pid.map { "PID \($0)" } ?? "no target process"
-        logger.info("Manual recording started for \(appName) (\(target)): <private>")
+        logger.info("Manual recording started for \(appName) (\(target)): \(title.text, privacy: .private)")
     }
 
     /// Stop the manual recording and return once it is enqueued (or written
@@ -371,7 +371,7 @@ class WatchLoop {
     private func finishManualRecording(failure: (any Error)?) {
         var failureMessage: String?
         if let failure {
-            logger.error("Failed to stop manual recording: \(failure.localizedDescription)")
+            logger.error("Failed to stop manual recording: \(failure.localizedDescription, privacy: .public)")
             if !isNothingRecordedAtQuit(failure) { failureMessage = failure.localizedDescription }
         }
 
@@ -429,7 +429,7 @@ class WatchLoop {
         } catch {
             if error is CancellationError || isNothingRecordedAtQuit(error) { return true }
             let msg = "Recording error: \(error.localizedDescription)"
-            logger.error("\(msg)")
+            logger.error("\(msg, privacy: .public)")
             update { next in
                 next.phase = .error
                 next.lastError = error.localizedDescription

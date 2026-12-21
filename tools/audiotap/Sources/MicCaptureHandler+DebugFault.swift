@@ -14,7 +14,7 @@ extension MicCaptureHandler {
         guard let after = debugFault?.withholdBuffersAfter else { return }
         debugFaultStartedAt = clock()
         logger.warning(
-            "[debug-fault] withholding every mic buffer from \(after)s after the start (issues #724/#706 repro)",
+            "[debug-fault] withholding every mic buffer from \(after, privacy: .public)s after the start (issues #724/#706 repro)",
         )
     }
 

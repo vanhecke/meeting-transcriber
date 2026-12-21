@@ -197,7 +197,7 @@ final class FluidVAD: @unchecked Sendable {
         let trimRatio = totalDuration > 0 ? (1.0 - speechDuration / totalDuration) : 0
         let trimRatioStr = String(format: "%.2f", trimRatio)
         logger.info(
-            "vad_extract regions=\(regions.count) speech=\(speechStr)s total=\(totalStr)s trimRatio=\(trimRatioStr)",
+            "vad_extract regions=\(regions.count, privacy: .public) speech=\(speechStr, privacy: .public)s total=\(totalStr, privacy: .public)s trimRatio=\(trimRatioStr, privacy: .public)",
         )
 
         let map = VadSegmentMap(segments: regions, sampleRate: AudioConstants.targetSampleRate)
@@ -213,7 +213,7 @@ final class FluidVAD: @unchecked Sendable {
                 let probeStr = String(format: "%.3f", probe)
                 let mappedStr = String(format: "%.3f", mapped)
                 logger.warning(
-                    "vad_roundtrip_drift probe=\(probeStr)s mapped=\(mappedStr)s — VadSegmentMap may be inconsistent",
+                    "vad_roundtrip_drift probe=\(probeStr, privacy: .public)s mapped=\(mappedStr, privacy: .public)s — VadSegmentMap may be inconsistent",
                 )
             }
         }

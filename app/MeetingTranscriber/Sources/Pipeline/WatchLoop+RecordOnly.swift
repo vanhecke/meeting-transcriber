@@ -186,7 +186,7 @@ struct RecordOnlyWrite: Sendable {
             throw error
         }
         let notRemoved = Self.removeSources(sources)
-        logger.info("Record-only: wrote sidecar + WAVs to \(destDir.path) for <private>")
+        logger.info("Record-only: wrote sidecar + WAVs to \(destDir.path) for \(title, privacy: .private)")
         return notRemoved
     }
 

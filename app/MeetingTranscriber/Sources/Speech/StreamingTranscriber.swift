@@ -135,7 +135,7 @@ actor StreamingTranscriber: LiveCaptionPipeline {
                 await handleEvent(event, chunk: chunk, backlog: backlog)
             } catch {
                 logger.warning(
-                    "[\(self.channelLabel)] dropping chunk after \(vadAttemptsPerChunk) VAD failures: \(error.localizedDescription)",
+                    "[\(self.channelLabel, privacy: .public)] dropping chunk after \(vadAttemptsPerChunk) VAD failures: \(error.localizedDescription, privacy: .public)",
                 )
             }
         }
@@ -182,7 +182,7 @@ actor StreamingTranscriber: LiveCaptionPipeline {
             }
         } catch where Self.isReportable(error) {
             logger.warning(
-                "[\(self.channelLabel)] partial transcribe error: \(error.localizedDescription)",
+                "[\(self.channelLabel, privacy: .public)] partial transcribe error: \(error.localizedDescription, privacy: .public)",
             )
         } catch {}
     }
@@ -210,7 +210,7 @@ actor StreamingTranscriber: LiveCaptionPipeline {
             }
         } catch where Self.isReportable(error) {
             logger.warning(
-                "[\(self.channelLabel)] final transcribe error: \(error.localizedDescription)",
+                "[\(self.channelLabel, privacy: .public)] final transcribe error: \(error.localizedDescription, privacy: .public)",
             )
         } catch {}
     }

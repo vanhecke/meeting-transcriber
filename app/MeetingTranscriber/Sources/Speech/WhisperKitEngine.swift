@@ -156,12 +156,12 @@ final class WhisperKitEngine: TranscribingEngine, StreamingTranscribingEngine {
             switch origin {
             case .hub:
                 logger.warning(
-                    "WhisperKit: local model \(variant) did not load, falling back to download (\(kind): <private>)",
+                    "WhisperKit: local model \(variant, privacy: .public) did not load, falling back to download (\(kind, privacy: .public): \(error.localizedDescription, privacy: .private))",
                 )
 
             case .localFolder:
                 logger.warning(
-                    "WhisperKit: picked model folder <private> did not load (\(kind): <private>)",
+                    "WhisperKit: picked model folder \(variant, privacy: .private) did not load (\(kind, privacy: .public): \(error.localizedDescription, privacy: .private))",
                 )
             }
             return false
@@ -219,7 +219,7 @@ final class WhisperKitEngine: TranscribingEngine, StreamingTranscribingEngine {
             // also ends in `adoptPipe`, this can carry WhisperKit's path-bearing
             // `modelsUnavailable` message, not only a path-free URLError.
             logger.error(
-                "WhisperKit model load failed (\(String(describing: type(of: error))): <private>)",
+                "WhisperKit model load failed (\(String(describing: type(of: error)), privacy: .public): \(error.localizedDescription, privacy: .private))",
             )
             // The redacted line above is for the log; the user gets a path-free
             // sentence in Settings and in the job error (see `ensureModel`). Only
@@ -300,14 +300,14 @@ final class WhisperKitEngine: TranscribingEngine, StreamingTranscribingEngine {
         // of the log.
         switch modelOrigin {
         case .hub:
-            logger.info("WhisperKit: model not loaded, loading \(self.modelVariant)...")
+            logger.info("WhisperKit: model not loaded, loading \(self.modelVariant, privacy: .public)...")
 
         case .localFolder:
-            logger.info("WhisperKit: model not loaded, loading picked folder <private>...")
+            logger.info("WhisperKit: model not loaded, loading picked folder \(self.modelVariant, privacy: .private)...")
         }
         try await loadModel(untilCancelled: true)
         guard pipe != nil else {
-            logger.error("WhisperKit: model load FAILED, state=\(String(describing: self.modelState))")
+            logger.error("WhisperKit: model load FAILED, state=\(String(describing: self.modelState), privacy: .public)")
             throw TranscriptionError.modelNotLoaded(reason: loadFailureReason)
         }
         logger.info("WhisperKit: model loaded successfully")
@@ -577,7 +577,7 @@ extension WhisperKitEngine {
             // Reported to joiners as their own failure, so it is not repeated.
             attempt.generation = modelGeneration
             logger.error(
-                "WhisperKit model download failed (\(String(describing: type(of: error))): <private>)",
+                "WhisperKit model download failed (\(String(describing: type(of: error)), privacy: .public): \(error.localizedDescription, privacy: .private))",
             )
             // Shown in Settings like a failed launch preload's reason.
             if variant == modelVariant, origin == modelOrigin {

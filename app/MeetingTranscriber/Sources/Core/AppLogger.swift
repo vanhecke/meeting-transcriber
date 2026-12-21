@@ -3,11 +3,12 @@ import os.log
 
 /// App logger that writes to the unified log and to `DiagnosticLogStore`.
 ///
-/// Call sites pass an already-built `String`. Values that used to be
-/// `privacy: .private` are written as the literal `<private>`, matching what
-/// `OSLogStore` and `log stream` returned for those interpolations. Standard
-/// users cannot read the unified log back, so the store is the source for
-/// Export Diagnostics and `GET /log`.
+/// Interpolations keep os_log privacy. A value that is not visible under that
+/// rule is written as `<private>` both to the unified log and to the store.
+/// The unified log receives that already-redacted line, so a value os_log
+/// would have hidden is not published in cleartext. Standard users cannot
+/// read the unified log back, so the store is the source for Export
+/// Diagnostics and `GET /log`.
 struct AppLogger: Sendable {
     private let logger: Logger
     let subsystem: String
@@ -25,37 +26,43 @@ struct AppLogger: Sendable {
         self.store = store
     }
 
-    func debug(_ message: String) {
-        emit("debug", message) { logger.debug("\($0, privacy: .public)") }
+    func debug(_ message: DiagnosticLogMessage) {
+        emit("debug", message)
+        logger.debug("\(message.text, privacy: .public)")
     }
 
-    func info(_ message: String) {
-        emit("info", message) { logger.info("\($0, privacy: .public)") }
+    func info(_ message: DiagnosticLogMessage) {
+        emit("info", message)
+        logger.info("\(message.text, privacy: .public)")
     }
 
-    func notice(_ message: String) {
-        emit("notice", message) { logger.notice("\($0, privacy: .public)") }
+    func notice(_ message: DiagnosticLogMessage) {
+        emit("notice", message)
+        logger.notice("\(message.text, privacy: .public)")
     }
 
-    func warning(_ message: String) {
-        emit("warning", message) { logger.warning("\($0, privacy: .public)") }
+    func warning(_ message: DiagnosticLogMessage) {
+        emit("warning", message)
+        logger.warning("\(message.text, privacy: .public)")
     }
 
-    func error(_ message: String) {
-        emit("error", message) { logger.error("\($0, privacy: .public)") }
+    func error(_ message: DiagnosticLogMessage) {
+        emit("error", message)
+        logger.error("\(message.text, privacy: .public)")
     }
 
-    func fault(_ message: String) {
-        emit("fault", message) { logger.fault("\($0, privacy: .public)") }
+    func fault(_ message: DiagnosticLogMessage) {
+        emit("fault", message)
+        logger.fault("\(message.text, privacy: .public)")
     }
 
-    func log(level: OSLogType, _ message: String) {
-        emit(Self.levelName(level), message) { logger.log(level: level, "\($0, privacy: .public)") }
+    func log(level: OSLogType, _ message: DiagnosticLogMessage) {
+        emit(Self.levelName(level), message)
+        logger.log(level: level, "\(message.text, privacy: .public)")
     }
 
-    private func emit(_ level: String, _ message: String, unified: (String) -> Void) {
-        unified(message)
-        store.record(level: level, subsystem: subsystem, category: category, message: message)
+    private func emit(_ level: String, _ message: DiagnosticLogMessage) {
+        store.record(level: level, subsystem: subsystem, category: category, message: message.text)
     }
 
     static func levelName(_ level: OSLogType) -> String {

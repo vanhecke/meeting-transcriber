@@ -37,7 +37,7 @@ extension WatchLoop {
         }
 
         pendingConsentApp = app
-        logger.info("Browser meeting in \(app) detected, asking for consent")
+        logger.info("Browser meeting in \(app, privacy: .public) detected, asking for consent")
         // `app` is already the concrete browser: a browser meeting is carried
         // under the process that held the assertion, so the debounce above and
         // the name below refer to the same one browser. `ownerName` is kept as
@@ -120,18 +120,18 @@ extension WatchLoop {
                 consentPolicy.decision(app: app, now: now, isDenied: denyListStore.isDenied(app)), now: now,
             )
             logger.info("""
-            Consent for \(app) resolved: \(String(describing: answer)); \
-            not asking again \(quiet)
+            Consent for \(app, privacy: .public) resolved: \(String(describing: answer), privacy: .public); \
+            not asking again \(quiet, privacy: .public)
             """)
             detector.reset(appName: app)
             return
         }
-        logger.info("Consent for \(app) resolved: granted")
+        logger.info("Consent for \(app, privacy: .public) resolved: granted")
         // Minutes can pass between prompt and click, and watching may have been
         // switched off in between — recording then would be recording without
         // having been asked to watch at all.
         guard isActive else {
-            logger.info("Consent granted for \(app) after watching stopped — ignoring")
+            logger.info("Consent granted for \(app, privacy: .public) after watching stopped — ignoring")
             return
         }
         // The call itself may also have ended while the question sat there.

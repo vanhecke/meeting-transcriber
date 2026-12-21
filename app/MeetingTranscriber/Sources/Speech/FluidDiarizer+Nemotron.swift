@@ -57,7 +57,7 @@ extension FluidDiarizer {
     func runNemotron(audioPath: URL, speakers: SpeakerCountRange) async throws -> MeetingTranscriber.DiarizationResult {
         if !speakers.isAuto {
             nemotronLogger.info(
-                "Nemotron 3 counts speakers itself; requested range min=\(speakers.min ?? 0) max=\(speakers.max ?? 0) is not applied",
+                "Nemotron 3 counts speakers itself; requested range min=\(speakers.min ?? 0, privacy: .public) max=\(speakers.max ?? 0, privacy: .public) is not applied",
             )
         }
         // Decode first: an unreadable file then fails before a first run
@@ -82,7 +82,7 @@ extension FluidDiarizer {
             let seconds = Double(audio.count) / 16000
             let elapsed = Date().timeIntervalSince(started)
             nemotronLogger.info(
-                "Nemotron 3 diarized \(Int(seconds)) s of audio in \(String(format: "%.1f", elapsed)) s",
+                "Nemotron 3 diarized \(Int(seconds), privacy: .public) s of audio in \(String(format: "%.1f", elapsed), privacy: .public) s",
             )
 
             let embeddings = try await extractSortformerEmbeddings(audio: audio, timeline: timeline)
@@ -101,7 +101,7 @@ extension FluidDiarizer {
         nemotronDiarizer = diarizer
         // `routed` is read back from the loaded model, so the log shows the
         // routing Core ML was given rather than the value this file asked for.
-        nemotronLogger.info("Nemotron 3 model ready (computeUnits: \(Self.computeUnitsLabel(routed)))")
+        nemotronLogger.info("Nemotron 3 model ready (computeUnits: \(Self.computeUnitsLabel(routed), privacy: .public))")
         return diarizer
     }
 
@@ -124,7 +124,7 @@ extension FluidDiarizer {
             let tenth = offset * 10 / audio.count
             if tenth > loggedTenth, tenth < 10 {
                 loggedTenth = tenth
-                nemotronLogger.info("Nemotron 3 diarization \(tenth * 10) %")
+                nemotronLogger.info("Nemotron 3 diarization \(tenth * 10, privacy: .public) %")
             }
         }
         try append(diarizer.finishStream(), to: timeline)

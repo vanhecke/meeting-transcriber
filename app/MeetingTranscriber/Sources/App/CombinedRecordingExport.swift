@@ -143,7 +143,7 @@ final class CombinedRecordingExport {
         } catch is CancellationError {
             return .cancelled
         } catch {
-            logger.warning("Combined recording export failed: <private>")
+            logger.warning("Combined recording export failed: \(error.localizedDescription, privacy: .private)")
             return .failed("The combined recording could not be saved: \(error.localizedDescription)")
         }
     }

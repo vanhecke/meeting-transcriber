@@ -102,7 +102,7 @@ extension PipelineController {
             do {
                 held = try PipelineQueue.heldTrackKeys(of: PipelineSnapshotStore.latestJobs(in: queue.logDir) ?? [])
             } catch {
-                logger.warning("\(what) skipped: the queue snapshot could not be read")
+                logger.warning("\(what, privacy: .public) skipped: the queue snapshot could not be read")
                 return false
             }
         }
@@ -180,10 +180,10 @@ extension PipelineController {
             recordingCompaction.codecStatus = status
             switch status {
             case let .unavailable(reason):
-                logger.warning("Kept recording codec: none (\(reason))")
+                logger.warning("Kept recording codec: none (\(reason, privacy: .public))")
 
             default:
-                logger.info("Kept recording codec: \(status.codecName)")
+                logger.info("Kept recording codec: \(status.codecName, privacy: .public)")
             }
             await compactRecordings()
         }

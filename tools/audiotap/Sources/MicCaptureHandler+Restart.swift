@@ -161,7 +161,7 @@ extension MicCaptureHandler {
             // recoverable: the device usually settles within a few hundred ms.
             let reason = failure?.localizedDescription ?? "unknown error"
             logger.error(
-                "Failed to restart mic after device change: \(reason) — scheduling retry",
+                "Failed to restart mic after device change: \(reason, privacy: .public) — scheduling retry",
             )
             candidate.teardown()
             DispatchQueue.main.async { [weak self] in
@@ -213,7 +213,7 @@ extension MicCaptureHandler {
         else { return }
 
         logger.error(
-            "Mic: restart attempt did not return within \(RestartArbiter.attemptTimeout)s — giving up on the microphone track",
+            "Mic: restart attempt did not return within \(RestartArbiter.attemptTimeout, privacy: .public)s — giving up on the microphone track",
         )
         // Closing the file is the only cleanup that is safe here: the attempt
         // may be inside a call that holds the engine's mutex, so any engine

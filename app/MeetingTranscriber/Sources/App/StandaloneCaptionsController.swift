@@ -405,7 +405,7 @@ final class StandaloneCaptionsController {
             isCapturing = true
             checkForSilence(capture: captureCount)
             startHealthMonitor(for: session, includeMic: includeMic)
-            logger.notice("Standalone live captions started (mic: \(includeMic))")
+            logger.notice("Standalone live captions started (mic: \(includeMic, privacy: .public))")
         } catch {
             failStart("Live captions could not start: \(error.localizedDescription)")
         }
@@ -481,7 +481,7 @@ final class StandaloneCaptionsController {
     }
 
     func fail(_ message: String) {
-        logger.error("Standalone live captions: \(message)")
+        logger.error("Standalone live captions: \(message, privacy: .public)")
         failure = message
         isEnabled = false
         coordinator.standaloneRequested = false

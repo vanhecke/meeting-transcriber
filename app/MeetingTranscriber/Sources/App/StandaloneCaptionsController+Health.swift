@@ -88,7 +88,7 @@ extension StandaloneCaptionsController {
             nextMicHint = session.micCaptureStartTimedOut ? Self.micStartTimedOutMessage : Self.micGaveUpMessage
             if !micGaveUpNoticed {
                 micGaveUpNoticed = true
-                logger.warning("Standalone live captions microphone gave up (timedOut=\(session.micCaptureStartTimedOut))")
+                logger.warning("Standalone live captions microphone gave up (timedOut=\(session.micCaptureStartTimedOut, privacy: .public))")
             }
         } else if session.micOnRawArray {
             nextMicHint = Self.micRawArrayMessage

@@ -51,7 +51,7 @@ struct ProcessedRecordingsLedger {
         do {
             try save(Array(paths))
         } catch {
-            logger.error("Failed to write processed recordings: \(error.localizedDescription)")
+            logger.error("Failed to write processed recordings: \(error.localizedDescription, privacy: .public)")
         }
     }
 
@@ -79,7 +79,7 @@ struct ProcessedRecordingsLedger {
             entries = []
         } catch {
             let code = (error as NSError).code
-            logger.error("Migration skipped, the recordings folder could not be listed (code \(code))")
+            logger.error("Migration skipped, the recordings folder could not be listed (code \(code, privacy: .public))")
             return
         }
         let paths = entries.filter { $0.lastPathComponent.hasSuffix(RecordingFileSuffix.mix) }
@@ -88,7 +88,7 @@ struct ProcessedRecordingsLedger {
             try save(paths)
             logger.info("Migration: seeded \(paths.count) existing recordings as processed")
         } catch {
-            logger.error("Migration failed: \(error.localizedDescription)")
+            logger.error("Migration failed: \(error.localizedDescription, privacy: .public)")
         }
     }
 

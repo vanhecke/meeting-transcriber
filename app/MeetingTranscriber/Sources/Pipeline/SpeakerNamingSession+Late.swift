@@ -131,7 +131,7 @@ extension SpeakerNamingSession {
         )
         if admissible.count != namingData.embeddings.count {
             let held = namingData.embeddings.count - admissible.count
-            logger.info("echo_quarantine held=\(held) of=\(namingData.embeddings.count)")
+            logger.info("echo_quarantine held=\(held, privacy: .public) of=\(namingData.embeddings.count, privacy: .public)")
         }
         delegate.updateSpeakerDB(
             matcher: matcher,
@@ -191,7 +191,7 @@ extension SpeakerNamingSession {
             // left to finish.
             return
         } catch {
-            logger.error("Failed to re-apply speaker names: \(error.localizedDescription)")
+            logger.error("Failed to re-apply speaker names: \(error.localizedDescription, privacy: .public)")
             delegate.addWarning(id: jobID, "Protocol not generated: rewriting the transcript with the speaker names failed")
         }
 
@@ -227,7 +227,7 @@ extension SpeakerNamingSession {
                 .appendingPathComponent("\(slug)\(SpeakerNamingStore.appTrackSuffix)"),
         )
         if !proven.isEmpty {
-            logger.info("echo_quarantine_admitted count=\(proven.count) spoke only over a silent app track")
+            logger.info("echo_quarantine_admitted count=\(proven.count, privacy: .public) spoke only over a silent app track")
         }
         return proven
     }
@@ -393,7 +393,7 @@ extension SpeakerNamingSession {
             // A cancelled job ends here when its diarizer honours cancellation.
             // Nothing failed, and there is no job left to roll back.
             guard isStillRerunning(jobID: jobID, delegate: delegate) else { return }
-            logger.error("Late re-diarization failed: \(error.localizedDescription)")
+            logger.error("Late re-diarization failed: \(error.localizedDescription, privacy: .public)")
             returnToNaming(jobID: jobID, delegate: delegate, failure: .rerunFailed)
         }
     }
@@ -431,7 +431,7 @@ extension SpeakerNamingSession {
         }
         if let mode {
             logger.warning(
-                "Late re-diarize requested mode=\(mode.rawValue) but no mode-aware factory wired; falling back to global setting",
+                "Late re-diarize requested mode=\(mode.rawValue, privacy: .public) but no mode-aware factory wired; falling back to global setting",
             )
         }
         return defaultFactory()

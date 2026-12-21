@@ -81,7 +81,7 @@ enum WhisperKitLocalSnapshot {
             values.isExcludedFromBackup = true
             try base.setResourceValues(values)
         } catch {
-            logger.warning("Could not prepare the WhisperKit download folder: \(String(describing: type(of: error)))")
+            logger.warning("Could not prepare the WhisperKit download folder: \(String(describing: type(of: error)), privacy: .public)")
         }
     }
 
@@ -130,7 +130,7 @@ enum WhisperKitLocalSnapshot {
         // Names only, no path, which would carry the account name.
         if FileManager.default.fileExists(atPath: folder.path) {
             logger.warning(
-                "Local model \(variant) rejected: missing \(missing)",
+                "Local model \(variant, privacy: .public) rejected: missing \(missing, privacy: .public)",
             )
         }
         return nil

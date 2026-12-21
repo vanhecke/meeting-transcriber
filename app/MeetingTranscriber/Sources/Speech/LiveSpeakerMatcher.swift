@@ -238,7 +238,7 @@ actor LiveSpeakerMatcher: LiveSpeakerMatching {
         do {
             try await prepare()
         } catch {
-            logger.warning("model load failed, falling back to channel default: \(error.localizedDescription)")
+            logger.warning("model load failed, falling back to channel default: \(error.localizedDescription, privacy: .public)")
             return .unknown
         }
         guard let models = loadedModels else { return .unknown }
@@ -256,7 +256,7 @@ actor LiveSpeakerMatcher: LiveSpeakerMatching {
             }
             embedding = first
         } catch {
-            logger.warning("embedding extraction failed: \(error.localizedDescription)")
+            logger.warning("embedding extraction failed: \(error.localizedDescription, privacy: .public)")
             return .unknown
         }
 
@@ -290,7 +290,7 @@ actor LiveSpeakerMatcher: LiveSpeakerMatching {
             // Cache hit: load only the embedding model. The savings vs.
             // the first-launch path are documented in the type docstring.
             let embeddingModel = try await modelLoaders.embeddingModel(computeUnits)
-            logger.info("WeSpeaker loaded for live matching (cached frameCount=\(cachedFrameCount), segmentation skipped)")
+            logger.info("WeSpeaker loaded for live matching (cached frameCount=\(cachedFrameCount, privacy: .public), segmentation skipped)")
             return makeLoadedModels(embeddingModel: embeddingModel, frameCount: cachedFrameCount)
         }
 
@@ -309,7 +309,7 @@ actor LiveSpeakerMatcher: LiveSpeakerMatching {
         }
         let frameCount = segShape[1].intValue
         writeCachedFrameCount(frameCount)
-        logger.info("WeSpeaker loaded for live matching (first-launch, derived frameCount=\(frameCount))")
+        logger.info("WeSpeaker loaded for live matching (first-launch, derived frameCount=\(frameCount, privacy: .public))")
         return makeLoadedModels(embeddingModel: full.embeddingModel, frameCount: frameCount)
     }
 

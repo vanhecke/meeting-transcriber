@@ -101,7 +101,7 @@ enum PersistentDiagnosticLog {
     /// running streamer so the caller can stop it on app shutdown.
     @discardableResult
     static func startForToday(in directory: URL = logDirectory) throws -> Streamer {
-        let streamer = try Streamer(logDirectory: directory)
+        let streamer = Streamer(logDirectory: directory)
         try streamer.start()
         return streamer
     }
@@ -121,7 +121,7 @@ enum PersistentDiagnosticLog {
         static func reapOrphans() async {
             let victims = await orphanPids(processTable: snapshotProcessTable(), ownPid: getpid())
             for pid in victims {
-                logger.info("reaping orphaned log stream pid=\(pid)")
+                logger.info("reaping orphaned log stream pid=\(pid, privacy: .public)")
                 kill(pid, SIGTERM)
             }
         }
@@ -162,19 +162,19 @@ enum PersistentDiagnosticLog {
                     read: { await stdout.chunks.reduce(into: Data()) { $0.append($1) } },
                 )
             } catch {
-                logger.error("reap_orphans_ps_failed error=\(error.localizedDescription)")
+                logger.error("reap_orphans_ps_failed error=\(error.localizedDescription, privacy: .public)")
                 return []
             }
             // A table stopped at the limit, or cut by a pipe held open after the
             // exit, may end in a truncated row, which must not be matched.
             guard run.outcome != .timedOut, !cut else {
-                logger.error("reap_orphans_ps_failed outcome=\(String(describing: run.outcome)) cut=\(cut)")
+                logger.error("reap_orphans_ps_failed outcome=\(String(describing: run.outcome), privacy: .public) cut=\(cut, privacy: .public)")
                 return []
             }
             // A non-zero exit still leaves the rows ps printed whole, so they are
             // used, as before; ps can report an error for a single process.
             if run.outcome != .exited(0) {
-                logger.warning("reap_orphans_ps_exit outcome=\(String(describing: run.outcome))")
+                logger.warning("reap_orphans_ps_exit outcome=\(String(describing: run.outcome), privacy: .public)")
             }
             // Decoded row by row: a process with a non-UTF-8 argument loses only
             // its own row, which cannot be one of ours (our arguments are ASCII).
@@ -246,10 +246,9 @@ enum PersistentDiagnosticLog {
         init(
             logDirectory: URL = PersistentDiagnosticLog.logDirectory,
             store: DiagnosticLogStore = .shared,
-        ) throws {
+        ) {
             self.logDirectory = logDirectory
             self.store = store
-            try store.startWriting(to: logDirectory)
         }
 
         func start() throws {

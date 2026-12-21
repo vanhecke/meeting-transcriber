@@ -96,7 +96,7 @@ extension AudioMixer {
         guard let expectedFrameCount else { return }
 
         streamingLogger.info(
-            "Streaming resample wrote \(writtenFrameCount) of \(expectedFrameCount) expected frames",
+            "Streaming resample wrote \(writtenFrameCount, privacy: .public) of \(expectedFrameCount, privacy: .public) expected frames",
         )
         let shortfall = expectedFrameCount - writtenFrameCount
         // Allow 10 ms for duration rounding and normal decoder drift.

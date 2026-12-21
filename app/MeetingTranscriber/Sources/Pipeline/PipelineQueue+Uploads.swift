@@ -36,7 +36,7 @@ extension PipelineQueue {
             loaded[index].state = .error
             loaded[index].error = Self.uploadGoneOnRestore
             let shortID = loaded[index].shortID
-            logger.warning("[\(shortID)] restored upload job failed: its upload is gone")
+            logger.warning("[\(shortID, privacy: .public)] restored upload job failed: its upload is gone")
             eventLog.append(
                 jobID: loaded[index].id, event: "upload_gone_on_restore", from: interruptedIn[loaded[index].id], to: .error,
             )
@@ -87,11 +87,11 @@ extension PipelineQueue {
               !otherJobHoldsAudio(of: job, in: \.mixPaths, holderCounts: Self.stillReadsSourceAudio) else { return }
         do {
             try FileManager.default.removeItem(at: file)
-            logger.info("[\(job.shortID)] uploaded audio deleted")
+            logger.info("[\(job.shortID, privacy: .public)] uploaded audio deleted")
         } catch CocoaError.fileNoSuchFile {
             // Already gone: deleted when the job parked for names.
         } catch {
-            logger.error("[\(job.shortID)] uploaded audio not deleted: \(error.localizedDescription)")
+            logger.error("[\(job.shortID, privacy: .public)] uploaded audio not deleted: \(error.localizedDescription, privacy: .public)")
         }
     }
 }

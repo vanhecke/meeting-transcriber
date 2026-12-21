@@ -54,7 +54,7 @@
             let answer = await askNoSessionPersistence(resolvedBin: resolvedBin, environment: environment)
             if answer != .listed, !Task.isCancelled {
                 logger.warning(
-                    "claude_cli_session_persistence_on helpRead=\(answer != .unread) — the CLI keeps this run's session, transcript included",
+                    "claude_cli_session_persistence_on helpRead=\(answer != .unread, privacy: .public) — the CLI keeps this run's session, transcript included",
                 )
             }
             let arguments = Self.buildSubprocessArgs(
@@ -72,7 +72,7 @@
             _ = Self.binariesAcceptingNoSessionPersistence.withLock { $0.remove(key) }
             let answer = await askNoSessionPersistence(resolvedBin: failed.resolvedBin, environment: failed.environment)
             logger.warning(
-                "claude_cli_rejected_no_session_persistence help=\(String(describing: answer)) retry=\(answer == .notListed)",
+                "claude_cli_rejected_no_session_persistence help=\(String(describing: answer), privacy: .public) retry=\(answer == .notListed, privacy: .public)",
             )
             guard answer == .notListed else { return nil }
             let arguments = Self.buildSubprocessArgs(
@@ -231,7 +231,7 @@
             }
             if rmdir(folder.path) != 0 {
                 let code = errno
-                logger.warning("claude_cli_project_folder_kept errno=\(code)")
+                logger.warning("claude_cli_project_folder_kept errno=\(code, privacy: .public)")
             }
         }
     }

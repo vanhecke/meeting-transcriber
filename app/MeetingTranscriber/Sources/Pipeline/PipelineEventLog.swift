@@ -55,7 +55,7 @@ struct PipelineEventLog {
                 try FileManager.default.restrictToOwner(logPath)
             }
         } catch {
-            logger.error("Failed to append pipeline log: \(error.localizedDescription)")
+            logger.error("Failed to append pipeline log: \(error.localizedDescription, privacy: .public)")
         }
     }
 

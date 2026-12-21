@@ -21,7 +21,7 @@ enum AXHelper {
         let err = AXUIElementCopyAttributeValue(element, attribute as CFString, &value)
         if err != .success && err != .noValue && err != .attributeUnsupported {
             logger.warning(
-                "ax_call_failed attribute=\(attribute) error=\(err.rawValue)",
+                "ax_call_failed attribute=\(attribute, privacy: .public) error=\(err.rawValue, privacy: .public)",
             )
         }
         return (err == .success ? value : nil, err)

@@ -78,7 +78,7 @@ final class TerminalJobStore {
             // RecordingSidecar).
             try? FileManager.default.restrictToOwner(path)
         } catch {
-            logger.error("Failed to persist terminal job records: \(error.localizedDescription)")
+            logger.error("Failed to persist terminal job records: \(error.localizedDescription, privacy: .public)")
         }
     }
 
@@ -90,7 +90,7 @@ final class TerminalJobStore {
             let data = try Data(contentsOf: path)
             return try JSONDecoder().decode([JobStatusDTO].self, from: data)
         } catch {
-            logger.error("Failed to load terminal job records: \(error.localizedDescription)")
+            logger.error("Failed to load terminal job records: \(error.localizedDescription, privacy: .public)")
             return []
         }
     }

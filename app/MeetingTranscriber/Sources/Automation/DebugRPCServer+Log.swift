@@ -1,6 +1,5 @@
 #if !APPSTORE
     import Foundation
-    import OSLog
 
     /// One unified-log entry as `GET /log` returns it.
     struct RPCLogEntry: Encodable, Sendable {
@@ -161,37 +160,6 @@
                     date: entry.date, level: entry.level,
                     subsystem: entry.subsystem, category: entry.category, message: entry.message,
                 ))
-            }
-        }
-
-        /// Kept for tests that still inject a unified-log reader. Production
-        /// uses `diagnosticLogReader`.
-        nonisolated static let osLogStoreReader: LogReader = { since, visit in
-            let store = try OSLogStore(scope: .currentProcessIdentifier)
-            let predicate = NSPredicate(
-                format: "subsystem == %@ OR subsystem BEGINSWITH %@",
-                AppPaths.logSubsystem, AppPaths.logSubsystem + ".",
-            )
-            for entry in try store.getEntries(at: store.position(date: since), matching: predicate) {
-                // Before `composedMessage`: formatting is the costly part, and
-                // `position(date:)` may not have skipped the older entries.
-                guard let log = entry as? OSLogEntryLog, log.date >= since else { continue }
-                visit(RPCLogEntry(
-                    date: log.date, level: levelName(log.level),
-                    subsystem: log.subsystem, category: log.category, message: log.composedMessage,
-                ))
-            }
-        }
-
-        nonisolated private static func levelName(_ level: OSLogEntryLog.Level) -> String {
-            switch level {
-            case .debug: "debug"
-            case .info: "info"
-            case .notice: "notice"
-            case .error: "error"
-            case .fault: "fault"
-            case .undefined: "undefined"
-            @unknown default: "undefined"
             }
         }
 

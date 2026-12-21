@@ -158,7 +158,7 @@ final class FluidDiarizer: DiarizationProvider, @unchecked Sendable {
             }
 
             logger.warning(
-                "Diarization failed with speakers min=\(speakers.min ?? 0) max=\(speakers.max ?? 0), retrying with auto-detect: \(error.localizedDescription)",
+                "Diarization failed with speakers min=\(speakers.min ?? 0) max=\(speakers.max ?? 0), retrying with auto-detect: \(error.localizedDescription, privacy: .public)",
             )
 
             try await offlineProcessor.prepare(speakers: .auto)
@@ -193,7 +193,7 @@ final class FluidDiarizer: DiarizationProvider, @unchecked Sendable {
             sortformerDiarizer = diarizer
             // `routed` is read back from the loaded model, so the log shows the
             // routing Core ML was given rather than the value this file asked for.
-            logger.info("FluidAudio Sortformer models ready (computeUnits: \(Self.computeUnitsLabel(routed)))")
+            logger.info("FluidAudio Sortformer models ready (computeUnits: \(Self.computeUnitsLabel(routed), privacy: .public))")
         }
 
         logger.info("Starting Sortformer diarization: \(audioPath.lastPathComponent)")

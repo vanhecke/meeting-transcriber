@@ -162,7 +162,7 @@ public enum ChromiumHelperFilter {
     public static func tapSelection(_ pids: [pid_t], includeRenderers: Bool = false) -> Selection {
         let selection = select(pids, includeRenderers: includeRenderers, arguments: ProcessArguments.live)
         for line in logLines(for: selection) {
-            logger.info("App audio tap: \(line)")
+            logger.info("App audio tap: \(line, privacy: .public)")
         }
         return selection
     }

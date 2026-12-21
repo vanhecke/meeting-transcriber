@@ -96,7 +96,7 @@ actor NemotronAsrManager: NemotronStreamingAsrManaging {
         _ languageCode: String,
         promptDictionary: [String: Int],
         warn: @Sendable (String) -> Void = { code in
-            logger.warning("No trained Nemotron prompt for language \(code); refusing Nemotron live captions")
+            logger.warning("No trained Nemotron prompt for language \(code, privacy: .public); refusing Nemotron live captions")
         },
         setLanguage: @Sendable (String?) async -> Void,
     ) async throws {

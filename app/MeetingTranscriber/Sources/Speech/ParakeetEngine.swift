@@ -153,7 +153,7 @@ final class ParakeetEngine: TranscribingEngine, StreamingTranscribingEngine {
             asrManager = manager
             modelState = .loaded
         } catch {
-            logger.error("Parakeet model load failed: \(error.localizedDescription)")
+            logger.error("Parakeet model load failed: \(error.localizedDescription, privacy: .public)")
             modelState = .unloaded
             downloadProgress = 0
         }
@@ -171,7 +171,7 @@ final class ParakeetEngine: TranscribingEngine, StreamingTranscribingEngine {
         logger.info("Parakeet: model not loaded, loading…")
         try await loadModel(untilCancelled: true)
         guard asrManager != nil else {
-            logger.error("Parakeet: model load FAILED, state=\(String(describing: self.modelState))")
+            logger.error("Parakeet: model load FAILED, state=\(String(describing: self.modelState), privacy: .public)")
             throw TranscriptionError.modelNotLoaded()
         }
         logger.info("Parakeet: model loaded successfully")
@@ -483,7 +483,7 @@ final class ParakeetEngine: TranscribingEngine, StreamingTranscribingEngine {
         ) else { return }
         vocabularyBooster = nil
         vocabularyPreparationState = .failed(configuration)
-        logger.warning("Parakeet: vocabulary preparation failed for \(configuration.path): \(error.localizedDescription)")
+        logger.warning("Parakeet: vocabulary preparation failed for \(configuration.path): \(error.localizedDescription, privacy: .public)")
     }
 
     private func canAdoptVocabulary(
@@ -527,7 +527,7 @@ extension ParakeetEngine {
             }
             try await downloadModels(report)
         } catch {
-            logger.error("Parakeet model download failed: \(error.localizedDescription)")
+            logger.error("Parakeet model download failed: \(error.localizedDescription, privacy: .public)")
         }
         if asrManager == nil {
             modelState = .unloaded

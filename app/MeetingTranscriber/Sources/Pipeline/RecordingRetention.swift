@@ -49,7 +49,7 @@ actor RecordingFileDeleter {
             } catch {
                 // Private: a file-system error names the file, and the file name
                 // is the meeting title.
-                logger.warning("Could not delete a retained recording: <private>")
+                logger.warning("Could not delete a retained recording: \(error.localizedDescription, privacy: .private)")
                 return false
             }
         }
@@ -146,7 +146,7 @@ final class RecordingRetention {
         alarm: RecordingStorageAlarm = .inMemory(),
         onLimitReached: @escaping (Int64, Int64) -> Void = { _, _ in },
         onStatus: @escaping (RecordingStorageStatus?) -> Void = { _ in },
-        report: @escaping (RecordingRetentionPassSummary) -> Void = { logger.info("\($0.logLine)") },
+        report: @escaping (RecordingRetentionPassSummary) -> Void = { logger.info("\($0.logLine, privacy: .public)") },
     ) {
         self.registry = registry
         self.settings = settings
@@ -298,7 +298,7 @@ final class RecordingRetention {
             }
         }
         if outside > 0 {
-            logger.warning("Retention skipped \(outside) listed files outside the recordings folder")
+            logger.warning("Retention skipped \(outside, privacy: .public) listed files outside the recordings folder")
         }
         registry.remove(dropped)
         guard !due.isEmpty else { return }
@@ -399,11 +399,11 @@ final class RecordingRetention {
         ) : nil)
         logger.info(
             """
-            Storage limit pass: \(String(describing: step)), total \(total) \
-            of \(limit.limitBytes) bytes, deletable \(candidates.count), \
-            picked \(picked.count), deleted files \(result.files), \
-            counted total down by \(result.bytes) bytes (up when negative), \
-            warning \(self.alarm.load() != nil)
+            Storage limit pass: \(String(describing: step), privacy: .public), total \(total, privacy: .public) \
+            of \(limit.limitBytes, privacy: .public) bytes, deletable \(candidates.count, privacy: .public), \
+            picked \(picked.count, privacy: .public), deleted files \(result.files, privacy: .public), \
+            counted total down by \(result.bytes, privacy: .public) bytes (up when negative), \
+            warning \(self.alarm.load() != nil, privacy: .public)
             """,
         )
     }

@@ -176,12 +176,12 @@ struct AdvancedSettingsView: View {
                     NSWorkspace.shared.activateFileViewerSelecting([outURL])
                     let exportedFile = outURL.lastPathComponent
                     logger.info(
-                        "diagnostics_exported entries=\(count) file=\(exportedFile)",
+                        "diagnostics_exported entries=\(count, privacy: .public) file=\(exportedFile, privacy: .public)",
                     )
 
                 case let .failure(error):
                     logger.error(
-                        "diagnostics_export_failed error=\(error.localizedDescription)",
+                        "diagnostics_export_failed error=\(error.localizedDescription, privacy: .public)",
                     )
                 }
             }

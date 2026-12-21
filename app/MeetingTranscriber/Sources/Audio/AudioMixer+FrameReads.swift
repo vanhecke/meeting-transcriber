@@ -57,7 +57,7 @@ extension AudioMixer {
         }
         if read < wanted {
             frameReadsLogger.warning(
-                "audio_read_short read=\(read) length=\(wanted)",
+                "audio_read_short read=\(read, privacy: .public) length=\(wanted, privacy: .public)",
             )
         }
         return samples

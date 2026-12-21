@@ -85,7 +85,7 @@ actor RecordingCompactionWorker {
         } catch {
             // Private: a file-system error names the file, and the file name
             // is the meeting title.
-            logger.warning("Compaction could not remove a file: <private>")
+            logger.warning("Compaction could not remove a file: \(error.localizedDescription, privacy: .private)")
             return false
         }
     }

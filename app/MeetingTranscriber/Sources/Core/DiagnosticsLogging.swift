@@ -31,10 +31,10 @@ struct OSLogDiagnostics: DiagnosticsLogging {
     }
 
     func notice(_ line: String) {
-        logger.notice(line)
+        logger.notice("\(line, privacy: .public)")
     }
 
     func warning(_ line: String) {
-        logger.warning(line)
+        logger.warning("\(line, privacy: .public)")
     }
 }

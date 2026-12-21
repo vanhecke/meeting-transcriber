@@ -480,7 +480,7 @@ final class SpeakerNamingSession {
     func cleanupStalePending(pendingJobs: [PipelineJob], maxAge: TimeInterval = StaleNamingTimeout.oneDayInterval) {
         let now = Date()
         for job in pendingJobs where now.timeIntervalSince(job.namingDeadlineStart) > maxAge {
-            logger.info("Auto-resolving stale pending naming for <private>")
+            logger.info("Auto-resolving stale pending naming for \(job.meetingTitle, privacy: .private)")
             // Log it like any other resolution. This used to accept the
             // auto-names with no row at all, which made a job that nobody ever
             // decided indistinguishable from one that was never diarized.
@@ -520,7 +520,7 @@ final class SpeakerNamingSession {
         let parts = RecognitionAction.allCases
             .map { "\($0.rawValue)=\(counts[$0] ?? 0)" }
             .joined(separator: " ")
-        logger.info("[recognition] outcome \(parts)")
+        logger.info("[recognition] outcome \(parts, privacy: .public)")
         if let recognitionStatsLog {
             Task { await recognitionStatsLog.append(events) }
         }

@@ -93,7 +93,7 @@ extension MicCaptureHandler {
                 // its mutex. The thread stays in it for as long as the call
                 // takes, which may be until the app quits.
                 logger.error(
-                    "Mic: the first start did not return within \(RestartArbiter.attemptTimeout)s, continuing without the microphone",
+                    "Mic: the first start did not return within \(RestartArbiter.attemptTimeout, privacy: .public)s, continuing without the microphone",
                 )
                 throw MicCaptureError.firstStartTimedOut
             }

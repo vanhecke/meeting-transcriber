@@ -75,7 +75,7 @@ final class MicRawArrayGainTracker: @unchecked Sendable {
             sampleRate: sampleRate, startGainDB: remembered ?? MicRawArrayGain.initialGainDB, deviceUID: device?.uid,
         )
         let source = remembered != nil ? "remembered for this device" : "default"
-        logger.info("Mic raw array gain: starting at +\(String(format: "%.1f", gain.gainDB)) dB (\(source))")
+        logger.info("Mic raw array gain: starting at +\(gain.gainDB, format: .fixed(precision: 1), privacy: .public) dB (\(source, privacy: .public))")
         return gain
     }
 

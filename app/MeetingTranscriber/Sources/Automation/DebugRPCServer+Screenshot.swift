@@ -77,7 +77,7 @@
                 let rep = NSBitmapImageRep(cgImage: cgImage)
                 return rep.representation(using: .png, properties: [:])
             } catch {
-                logger.warning("Screenshot capture failed: \(error.localizedDescription)")
+                logger.warning("Screenshot capture failed: \(error.localizedDescription, privacy: .public)")
                 return nil
             }
         }

@@ -78,7 +78,7 @@
             do {
                 files = try uploadActions.filesInUse()
             } catch {
-                logger.error("Uploads not swept: the queue snapshot is unreadable (\(error.localizedDescription))")
+                logger.error("Uploads not swept: the queue snapshot is unreadable (\(error.localizedDescription, privacy: .public))")
                 return
             }
             let names = files

@@ -63,7 +63,7 @@ extension AppAudioCapture {
         guard silentTrackWatchdog else { return }
         typealias Policy = SilentTrackWatchdogPolicy
         logger.info(
-            "App audio watchdog: on (check after \(Self.seconds(Policy.triggerZeroRunSeconds)) s of exact zeros, at most one rebuild per \(Self.seconds(Policy.minSecondsBetweenChecks)) s, give up after \(Policy.maxUnrecoveredRebuilds) rebuilds without signal, at most \(Policy.maxRebuildsPerRecording) rebuilds per recording)",
+            "App audio watchdog: on (check after \(Self.seconds(Policy.triggerZeroRunSeconds), privacy: .public) s of exact zeros, at most one rebuild per \(Self.seconds(Policy.minSecondsBetweenChecks), privacy: .public) s, give up after \(Policy.maxUnrecoveredRebuilds, privacy: .public) rebuilds without signal, at most \(Policy.maxRebuildsPerRecording, privacy: .public) rebuilds per recording)",
         )
     }
 
@@ -96,7 +96,7 @@ extension AppAudioCapture {
 
         case let .unrecovered(rebuild, afterSeconds):
             logger.info(
-                "App audio watchdog: rebuild \(rebuild) did not restore signal within \(Self.seconds(afterSeconds)) s",
+                "App audio watchdog: rebuild \(rebuild, privacy: .public) did not restore signal within \(Self.seconds(afterSeconds), privacy: .public) s",
             )
 
         case .check:
@@ -188,12 +188,12 @@ extension AppAudioCapture {
             case .noFirstBuffer: ""
             }
             logger.info(
-                "App audio watchdog: \(what()), isRunningOutput=false for all \(snapshot.processes.count) tapped processes, not rebuilding\(once)",
+                "App audio watchdog: \(what(), privacy: .public), isRunningOutput=false for all \(snapshot.processes.count, privacy: .public) tapped processes, not rebuilding\(once, privacy: .public)",
             )
 
         case .rebuild:
             logger.warning(
-                "App audio watchdog: \(what()), isRunningOutput=true, requesting a rebuild (\(result.unrecoveredStreak) of \(SilentTrackWatchdogPolicy.maxUnrecoveredRebuilds) so far in this run without signal) [\(states())]",
+                "App audio watchdog: \(what(), privacy: .public), isRunningOutput=true, requesting a rebuild (\(result.unrecoveredStreak, privacy: .public) of \(SilentTrackWatchdogPolicy.maxUnrecoveredRebuilds, privacy: .public) so far in this run without signal) [\(states(), privacy: .public)]",
             )
             DispatchQueue.main.async { [weak self] in
                 self?.rebuildSilentTap(judgedGeneration: generation)
@@ -201,7 +201,7 @@ extension AppAudioCapture {
 
         case .giveUp:
             logger.error(
-                "App audio watchdog: \(what()), isRunningOutput=true, \(result.unrecoveredStreak) rebuilds did not restore signal; not rebuilding again [\(states())]",
+                "App audio watchdog: \(what(), privacy: .public), isRunningOutput=true, \(result.unrecoveredStreak, privacy: .public) rebuilds did not restore signal; not rebuilding again [\(states(), privacy: .public)]",
             )
             DispatchQueue.main.async { [weak self] in
                 // A stop can land between the decision and this block; the
@@ -212,7 +212,7 @@ extension AppAudioCapture {
 
         case .capReached:
             logger.warning(
-                "App audio watchdog: \(what()), \(SilentTrackWatchdogPolicy.maxRebuildsPerRecording) rebuilds already in this recording; not rebuilding again",
+                "App audio watchdog: \(what(), privacy: .public), \(SilentTrackWatchdogPolicy.maxRebuildsPerRecording, privacy: .public) rebuilds already in this recording; not rebuilding again",
             )
         }
     }
@@ -224,7 +224,7 @@ extension AppAudioCapture {
             liveSignalAges, judgedGeneration: judgedGeneration, captureRunning: isRunning, now: watchdogNow,
         ) {
             if silentTrackDiagnostics.watchdogClaimSkipLine() {
-                logger.info("App audio watchdog: rebuild not started, \(Self.describe(reason))")
+                logger.info("App audio watchdog: rebuild not started, \(Self.describe(reason), privacy: .public)")
             }
             return
         }
@@ -239,7 +239,7 @@ extension AppAudioCapture {
         let number = silentTrackDiagnostics.watchdogRebuildStarted(now: watchdogNow)
         eventLog.record(.app, .restart(.silentTrackWatchdogRebuild))
         logger.info(
-            "App audio watchdog: rebuilding the tap on the current output device (rebuild \(number ?? 0))",
+            "App audio watchdog: rebuilding the tap on the current output device (rebuild \(number ?? 0, privacy: .public))",
         )
         applyAction(action)
     }
@@ -268,7 +268,7 @@ extension AppAudioCapture {
             case let .stalled(rebuild, deliveredSinceInstall):
                 let what = deliveredSinceInstall ? "stopped delivering buffers" : "delivered no buffer"
                 logger.error(
-                    "App audio watchdog: rebuild \(rebuild) installed a tap that \(what) within \(Self.seconds(deadline)) s; counted as not restoring signal",
+                    "App audio watchdog: rebuild \(rebuild, privacy: .public) installed a tap that \(what, privacy: .public) within \(Self.seconds(deadline), privacy: .public) s; counted as not restoring signal",
                 )
 
             case let .superseded(rebuild):
@@ -292,7 +292,7 @@ extension AppAudioCapture {
 
         case let .tainted(rebuild):
             logger.info(
-                "App audio watchdog: output device changed during rebuild \(rebuild); it will close without a verdict",
+                "App audio watchdog: output device changed during rebuild \(rebuild, privacy: .public); it will close without a verdict",
             )
         }
     }
@@ -306,13 +306,13 @@ extension AppAudioCapture {
 
     private static func logRecovered(_ rebuild: Int, withinSeconds: TimeInterval) {
         logger.info(
-            "App audio watchdog: signal returned within \(seconds(withinSeconds)) s of rebuild \(rebuild)",
+            "App audio watchdog: signal returned within \(seconds(withinSeconds), privacy: .public) s of rebuild \(rebuild, privacy: .public)",
         )
     }
 
     private static func logSuperseded(_ rebuild: Int) {
         logger.info(
-            "App audio watchdog: rebuild \(rebuild) closed without a verdict, the output device changed while it was open",
+            "App audio watchdog: rebuild \(rebuild, privacy: .public) closed without a verdict, the output device changed while it was open",
         )
     }
 
@@ -322,7 +322,7 @@ extension AppAudioCapture {
     func noteRestartGaveUpForWatchdog() {
         guard let number = silentTrackDiagnostics.watchdogRestartGaveUp() else { return }
         logger.error(
-            "App audio watchdog: rebuild \(number) ended the channel, its restart gave up; not rebuilding again",
+            "App audio watchdog: rebuild \(number, privacy: .public) ended the channel, its restart gave up; not rebuilding again",
         )
     }
 

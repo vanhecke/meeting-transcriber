@@ -117,7 +117,7 @@ extension MicCaptureHandler {
         let gate = bridgeGate
         guard gate.lock.lock(before: Date().addingTimeInterval(gate.stopWait)) else {
             logger.error(
-                "Mic: the stall's silence did not finish writing within \(gate.stopWait)s; stopping without it, the microphone track may be short or unreadable",
+                "Mic: the stall's silence did not finish writing within \(gate.stopWait, privacy: .public)s; stopping without it, the microphone track may be short or unreadable",
             )
             // What the bridge wrote before the chunk in flight, closed before
             // the abandonment: a chunk not yet at its write then sees the
@@ -198,7 +198,7 @@ extension MicCaptureHandler {
                 logger.info("Mic: inserted \(written) silent frames to keep the track aligned to wall-clock")
             }
         } catch {
-            logger.warning("Mic timeline gap-fill write error: \(error.localizedDescription)")
+            logger.warning("Mic timeline gap-fill write error: \(error.localizedDescription, privacy: .public)")
         }
         return frames - remaining
     }

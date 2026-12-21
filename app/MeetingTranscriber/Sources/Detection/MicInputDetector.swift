@@ -376,7 +376,7 @@ class MicInputDetector: MeetingDetecting {
     private func logDeniedOnce(_ appName: String) {
         guard loggedDenied.insert(appName).inserted else { return }
         logger.info("""
-        Mic input from \(appName) matched but is ignored: \
+        Mic input from \(appName, privacy: .public) matched but is ignored: \
         the app is on the "Never for this app" list (Settings → General).
         """)
     }
@@ -389,7 +389,7 @@ class MicInputDetector: MeetingDetecting {
     private func logUnmatchedRunningInput(bundleID: String) {
         guard !bundleID.isEmpty, bundleID != Bundle.main.bundleIdentifier else { return }
         guard loggedMissBundles.insert(bundleID).inserted else { return }
-        logger.info("Process with bundle \(bundleID) is capturing mic input but matches no watched call app.")
+        logger.info("Process with bundle \(bundleID, privacy: .public) is capturing mic input but matches no watched call app.")
     }
 
     // MARK: - Core Audio

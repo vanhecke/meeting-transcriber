@@ -42,7 +42,7 @@ final class LiveAudioResampler {
             let observed = String(format: "%.0f", report.observedRate)
             let pct = String(format: "%.1f", report.driftFraction * 100)
             logger.warning(
-                "Sample-rate drift detected: claimed=\(claimed) Hz observed=\(observed) Hz drift=\(pct)%",
+                "Sample-rate drift detected: claimed=\(claimed, privacy: .public) Hz observed=\(observed, privacy: .public) Hz drift=\(pct, privacy: .public)%",
             )
         }
         if buffer.channelCount == Int(Self.targetChannels),
@@ -79,7 +79,7 @@ final class LiveAudioResampler {
             feed.next(inStatus)
         }
         if let error {
-            logger.warning("Resample error: \(error.localizedDescription)")
+            logger.warning("Resample error: \(error.localizedDescription, privacy: .public)")
             return nil
         }
         guard status != .error, outputBuffer.frameLength > 0 else { return nil }
@@ -107,7 +107,7 @@ final class LiveAudioResampler {
             let oldRate = inputFormat?.sampleRate ?? 0
             let oldChannels = inputFormat?.channelCount ?? 0
             logger.warning(
-                "Live resampler input format changed (\(oldRate)→\(buffer.sampleRate) Hz, \(oldChannels)→\(buffer.channelCount) ch) — rebuilding converter",
+                "Live resampler input format changed (\(oldRate, privacy: .public)→\(buffer.sampleRate, privacy: .public) Hz, \(oldChannels, privacy: .public)→\(buffer.channelCount, privacy: .public) ch) — rebuilding converter",
             )
         }
 

@@ -242,7 +242,7 @@ class PowerAssertionDetector: MeetingDetecting {
                 // AppMeetingPattern would silently title every meeting with the
                 // placeholder. Surface it (a consistency test also pins this).
                 logger.error(
-                    "No AppMeetingPattern for watched app \(pattern.appName); its meeting titles fall back to the placeholder",
+                    "No AppMeetingPattern for watched app \(pattern.appName, privacy: .public); its meeting titles fall back to the placeholder",
                 )
                 return
             }
@@ -362,7 +362,7 @@ class PowerAssertionDetector: MeetingDetecting {
                 // fall to the initializer's `false` default and auto-record with
                 // no prompt. Fail towards asking.
                 logger.error(
-                    "No AppMeetingPattern for process-open category \(pattern.appName); requiring consent",
+                    "No AppMeetingPattern for process-open category \(pattern.appName, privacy: .public); requiring consent",
                 )
             }
             return AppMeetingPattern(
@@ -536,7 +536,7 @@ class PowerAssertionDetector: MeetingDetecting {
     private func logDeniedOnce(_ identity: String) {
         guard loggedMissKeys.insert("denied|\(identity)").inserted else { return }
         logger.info("""
-        Meeting assertion from \(identity) matched but is ignored: \
+        Meeting assertion from \(identity, privacy: .public) matched but is ignored: \
         the app is on the "Never for this app" list (Settings → General).
         """)
     }
@@ -549,7 +549,7 @@ class PowerAssertionDetector: MeetingDetecting {
             guard loggedMissKeys.insert(key).inserted else { continue }
             logger.info("""
             Watched meeting app is running but its power assertion did not match \
-            (process|name|type = \(key)); \
+            (process|name|type = \(key, privacy: .public)); \
             if a meeting is active, detection is not firing.
             """)
         }

@@ -102,7 +102,7 @@ enum LegacyDefaultsMigration {
         }
         defaults.set(true, forKey: markerKey)
         if !pending.isEmpty {
-            logger.info("Carried \(pending.count) settings over from the previous bundle identifier")
+            logger.info("Carried \(pending.count, privacy: .public) settings over from the previous bundle identifier")
         }
     }
 }

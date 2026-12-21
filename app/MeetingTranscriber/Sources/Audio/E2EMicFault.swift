@@ -45,7 +45,7 @@
 
             case let other?:
                 AppLogger(subsystem: AppPaths.logSubsystem, category: "E2EMicFault").error(
-                    "[debug-fault] unknown \(environmentKey)=\(other), injecting no fault",
+                    "[debug-fault] unknown \(environmentKey, privacy: .public)=\(other, privacy: .public), injecting no fault",
                 )
                 return nil
             }

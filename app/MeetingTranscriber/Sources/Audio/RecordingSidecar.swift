@@ -174,7 +174,7 @@ struct RecordingSidecar: Codable {
             try sidecar.write(to: url)
         } catch {
             // Redacted: the error names the file, whose name can carry the title.
-            logger.warning("Recording sidecar not written: <private>")
+            logger.warning("Recording sidecar not written: \(error.localizedDescription, privacy: .private)")
         }
     }
 

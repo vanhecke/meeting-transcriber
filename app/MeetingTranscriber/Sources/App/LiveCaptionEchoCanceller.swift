@@ -117,7 +117,7 @@ actor LiveCaptionEchoCanceller: LiveCaptionPipeline {
         await pipeline.flush()
         guard processor != nil else { return }
         logger.notice(
-            "Live caption echo cancellation finished processed=\(Double(self.processedSamples) / 16000)s processing=\(self.processingSeconds)s bypassed=\(Double(self.bypassedSamples) / 16000)s zeroFilledReference=\(self.zeroFilledSeconds)s",
+            "Live caption echo cancellation finished processed=\(Double(self.processedSamples) / 16000, privacy: .public)s processing=\(self.processingSeconds, privacy: .public)s bypassed=\(Double(self.bypassedSamples) / 16000, privacy: .public)s zeroFilledReference=\(self.zeroFilledSeconds, privacy: .public)s",
         )
         // The recording is over: free the context instead of holding it until the next one.
         self.processor = nil
@@ -147,7 +147,7 @@ actor LiveCaptionEchoCanceller: LiveCaptionPipeline {
                   asrLoad.share < Self.bypassASRShare,
                   cancellerLoad.share + asrLoad.share >= Self.bypassASRShare {
             bypassing = true
-            logger.notice("Live caption echo cancellation behind by \(queued)s; passing microphone through")
+            logger.notice("Live caption echo cancellation behind by \(queued, privacy: .public)s; passing microphone through")
         }
     }
 
@@ -159,7 +159,7 @@ actor LiveCaptionEchoCanceller: LiveCaptionPipeline {
             processor = try factory()
         } catch {
             passingThrough = true
-            logger.notice("Live caption echo cancellation unavailable: \(String(describing: error))")
+            logger.notice("Live caption echo cancellation unavailable: \(String(describing: error), privacy: .public)")
             return
         }
         guard let processor else {
@@ -168,7 +168,7 @@ actor LiveCaptionEchoCanceller: LiveCaptionPipeline {
             return
         }
         logger.notice(
-            "Live caption echo cancellation active hop=\(processor.hopLength) load=\(self.clock() - began)s",
+            "Live caption echo cancellation active hop=\(processor.hopLength, privacy: .public) load=\(self.clock() - began, privacy: .public)s",
         )
     }
 
@@ -176,7 +176,7 @@ actor LiveCaptionEchoCanceller: LiveCaptionPipeline {
         guard !passingThrough else { return }
         passingThrough = true
         processor = nil
-        logger.error("Live caption echo cancellation failed; passing microphone through: \(reason)")
+        logger.error("Live caption echo cancellation failed; passing microphone through: \(reason, privacy: .public)")
     }
 
     /// In hops while cancelling: a wait on the reference can leave more than one hop pending.

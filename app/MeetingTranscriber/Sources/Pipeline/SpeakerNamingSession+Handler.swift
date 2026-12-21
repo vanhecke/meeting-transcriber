@@ -28,7 +28,7 @@ extension SpeakerNamingSession {
             guard let refusal = self.completeSpeakerNaming(jobID: jobID, result: result, source: .dialog) else {
                 return
             }
-            logger.warning("Naming handler answer refused: \(String(describing: refusal))")
+            logger.warning("Naming handler answer refused: \(String(describing: refusal), privacy: .public)")
             guard refusal != .notAwaitingNaming else { return }
             self.delegate?.addWarning(id: jobID, refusal.message)
             self.completeSpeakerNaming(jobID: jobID, result: .skipped, source: .headless)

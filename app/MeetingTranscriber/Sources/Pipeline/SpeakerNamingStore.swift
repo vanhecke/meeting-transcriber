@@ -160,7 +160,7 @@ struct SpeakerNamingStore {
             return
         } catch {
             logger.warning(
-                "Could not remove naming sidecar <private>: \((error as NSError).domain) \((error as NSError).code)",
+                "Could not remove naming sidecar \(url.lastPathComponent, privacy: .private): \((error as NSError).domain, privacy: .public) \((error as NSError).code, privacy: .public)",
             )
         }
     }

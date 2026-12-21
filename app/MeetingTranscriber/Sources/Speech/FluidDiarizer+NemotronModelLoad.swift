@@ -22,7 +22,7 @@ extension FluidDiarizer {
             progressHandler: nemotronDownloadProgressLogger(),
         )
         nemotronLoadLogger.info(
-            "Nemotron 3 model ready (\(config.modelFileName), loaded in \(String(format: "%.1f", models.compilationDuration)) s)",
+            "Nemotron 3 model ready (\(config.modelFileName, privacy: .public), loaded in \(String(format: "%.1f", models.compilationDuration), privacy: .public) s)",
         )
         return (Nemotron3Diarizer(config: config, models: models), models.model.configuration.computeUnits)
     }
@@ -39,7 +39,7 @@ extension FluidDiarizer {
                 return true
             }
             if isNew {
-                nemotronLoadLogger.info("Nemotron 3 model download \(tenth * 10) %")
+                nemotronLoadLogger.info("Nemotron 3 model download \(tenth * 10, privacy: .public) %")
             }
         }
     }

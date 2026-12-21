@@ -205,7 +205,7 @@ enum KeptMixProof {
         let content = nsError.domain == "com.apple.coreaudio.avfaudio" && contentErrorCodes.contains(nsError.code)
             || nsError.domain == NSOSStatusErrorDomain && nsError.code == Int(eofErr)
         guard content else { return error }
-        logger.info("Mix proof: a file is not readable audio (\(nsError.domain) \(nsError.code))")
+        logger.info("Mix proof: a file is not readable audio (\(nsError.domain, privacy: .public) \(nsError.code, privacy: .public))")
         return Failure.undecodable
     }
 

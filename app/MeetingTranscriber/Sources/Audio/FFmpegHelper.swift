@@ -120,7 +120,7 @@ enum FFmpegHelper {
         process.standardInput = FileHandle.nullDevice
         let stderr = ProcessOutput.chunks(of: stderrPipe)
 
-        logger.info("ffmpeg converting: <private>")
+        logger.info("ffmpeg converting: \(url.lastPathComponent, privacy: .private)")
         let run: (outcome: BoundedProcess.Outcome, output: Data)
         do {
             run = try await ProcessOutput.run(
@@ -133,20 +133,20 @@ enum FFmpegHelper {
                     // A process ffmpeg started still held stderr when the
                     // drain grace ran out, so the failure message may be
                     // incomplete.
-                    logger.warning("ffmpeg_stderr_cut_after_exit grace=\(drainGrace)s")
+                    logger.warning("ffmpeg_stderr_cut_after_exit grace=\(drainGrace, privacy: .public)s")
                 },
                 read: { await ProcessOutput.collectTail(of: stderr.chunks) },
             )
         } catch let error as CancellationError {
             throw error
         } catch {
-            logger.error("ffmpeg_not_started error=\(error.localizedDescription)")
+            logger.error("ffmpeg_not_started error=\(error.localizedDescription, privacy: .public)")
             throw AudioMixerError.ffmpegNotAvailable
         }
         switch run.outcome {
         case .timedOut:
             let limit = BoundedProcess.label(for: timeout)
-            logger.error("ffmpeg_timeout limit=\(limit)s")
+            logger.error("ffmpeg_timeout limit=\(limit, privacy: .public)s")
             throw AudioMixerError.ffmpegFailed("timed out after \(limit) s")
 
         case let .exited(status) where status != 0:
@@ -157,7 +157,7 @@ enum FFmpegHelper {
         }
 
         let samples = try AudioMixer.loadAudioFileAsFloat32(url: tempURL)
-        logger.info("ffmpeg extracted \(samples.count) samples at 16kHz from <private>")
+        logger.info("ffmpeg extracted \(samples.count) samples at 16kHz from \(url.lastPathComponent, privacy: .private)")
         return (samples, AudioConstants.targetSampleRate)
     }
 

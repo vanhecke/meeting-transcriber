@@ -62,6 +62,6 @@ extension WatchLoop {
             meetingStartTime: recording.recordingStartDate,
         )
         pipelineQueue?.enqueue(job)
-        logger.info("Enqueued pipeline job for: <private>")
+        logger.info("Enqueued pipeline job for: \(title.text, privacy: .private)")
     }
 }

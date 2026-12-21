@@ -74,9 +74,9 @@ extension MicCaptureHandler {
     ) -> MicChannelLevelProbe {
         let line = micChannelZeroLogLine(format: tapFormat, device: device, rawArray: rawArray, boost: boost)
         if rawArray {
-            logger.warning("\(line)")
+            logger.warning("\(line, privacy: .public)")
         } else {
-            logger.info("\(line)")
+            logger.info("\(line, privacy: .public)")
         }
         return MicChannelLevelProbe(channelCount: Int(tapFormat.channelCount), sampleRate: tapFormat.sampleRate)
     }
@@ -85,7 +85,7 @@ extension MicCaptureHandler {
     /// `MicChannelLevelProbe.window` of audio.
     func noteRawChannelLevels(_ levels: [Double], inputVolume: Float?) {
         let line = micChannelLevelsLogLine(levels: levels, inputVolume: inputVolume)
-        logger.info("\(line)")
+        logger.info("\(line, privacy: .public)")
     }
 
     /// Applies the session's makeup gain to the converted track and publishes

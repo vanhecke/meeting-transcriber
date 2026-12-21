@@ -53,7 +53,7 @@
                         // CLI started still held the pipe when the drain
                         // grace ran out.
                         logger.warning(
-                            "claude_cli_output_cut_after_exit stdout=\(cut[0]) stderr=\(cut[1]) grace=\(drainGrace)s",
+                            "claude_cli_output_cut_after_exit stdout=\(cut[0], privacy: .public) stderr=\(cut[1], privacy: .public) grace=\(drainGrace, privacy: .public)s",
                         )
                     },
                     read: {
@@ -67,13 +67,13 @@
                 throw error
             } catch {
                 logger.error(
-                    "claude_cli_not_found bin=\(claudeBin) resolvedPath=\(process.executableURL?.path ?? "") error=\(error.localizedDescription)",
+                    "claude_cli_not_found bin=\(claudeBin, privacy: .public) resolvedPath=\(process.executableURL?.path ?? "", privacy: .public) error=\(error.localizedDescription, privacy: .public)",
                 )
                 throw ProtocolError.cliNotFound(claudeBin)
             }
             guard case let .exited(exitCode) = run.outcome else {
                 let limit = BoundedProcess.label(for: timeout)
-                logger.error("claude_cli_timeout limit=\(limit)s")
+                logger.error("claude_cli_timeout limit=\(limit, privacy: .public)s")
                 throw ProtocolError.timeout
             }
             return RunOutput(
@@ -96,11 +96,11 @@
             }
             var prompt = prompt
             let data = prompt.withUTF8 { DispatchData(bytes: UnsafeRawBufferPointer($0)) }
-            logger.info("claude_cli_subprocess_start prompt_bytes=\(data.count)")
+            logger.info("claude_cli_subprocess_start prompt_bytes=\(data.count, privacy: .public)")
             channel.write(offset: 0, data: data, queue: .global()) { done, _, error in
                 guard done else { return }
                 if error != 0 {
-                    logger.debug("claude_cli_stdin_write_failed errno=\(error)")
+                    logger.debug("claude_cli_stdin_write_failed errno=\(error, privacy: .public)")
                 }
                 channel.close()
             }

@@ -199,7 +199,8 @@ final class PersistentDiagnosticLogTests: XCTestCase {
         directory: URL, clock: @escaping () -> Date,
     ) throws -> (PersistentDiagnosticLog.Streamer, DiagnosticLogStore) {
         let store = DiagnosticLogStore(now: clock)
-        let streamer = try PersistentDiagnosticLog.Streamer(logDirectory: directory, store: store)
+        let streamer = PersistentDiagnosticLog.Streamer(logDirectory: directory, store: store)
+        try streamer.start()
         return (streamer, store)
     }
 
@@ -286,7 +287,8 @@ final class PersistentDiagnosticLogTests: XCTestCase {
     func test_streamer_startDoesNotSpawnLogStream() throws {
         let tmp = try makeTempDirectory(prefix: "StreamerNoLog")
         let store = DiagnosticLogStore()
-        let streamer = try PersistentDiagnosticLog.Streamer(logDirectory: tmp, store: store)
+        let streamer = PersistentDiagnosticLog.Streamer(logDirectory: tmp, store: store)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: tmp.path), [])
         try streamer.start()
         defer { streamer.stop() }
 
@@ -303,13 +305,14 @@ final class PersistentDiagnosticLogTests: XCTestCase {
     func test_streamer_writesAppLoggerLinesToTodaysFile() throws {
         let tmp = try makeTempDirectory(prefix: "StreamerAppLogger")
         let store = DiagnosticLogStore()
-        let streamer = try PersistentDiagnosticLog.Streamer(logDirectory: tmp, store: store)
+        let streamer = PersistentDiagnosticLog.Streamer(logDirectory: tmp, store: store)
         try streamer.start()
         defer { streamer.stop() }
 
         let marker = "diag-store-\(UUID().uuidString)"
         AppLogger(subsystem: AppPaths.logSubsystem, category: "PersistentDiagnosticLogTests", store: store)
-            .error(marker)
+            .error("\(marker, privacy: .public)")
+        store.flush()
 
         let file = tmp.appendingPathComponent(PersistentDiagnosticLog.logFileName(for: Date()))
         let text = try String(contentsOf: file)

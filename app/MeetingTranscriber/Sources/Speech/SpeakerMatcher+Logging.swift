@@ -17,7 +17,7 @@ extension SpeakerMatcher {
     ) {
         guard let best else {
             logger.info(
-                "speaker_match label=\(label) result=no_candidates",
+                "speaker_match label=\(label, privacy: .public) result=no_candidates",
             )
             return
         }
@@ -28,15 +28,15 @@ extension SpeakerMatcher {
 
         if assigned == best.name {
             logger.info(
-                "speaker_match_assigned label=\(label) speaker=\(bestPseudo) bestDist=\(best.hybrid) secondDist=\(secondDist) margin=\(actualMargin)",
+                "speaker_match_assigned label=\(label, privacy: .public) speaker=\(bestPseudo, privacy: .public) bestDist=\(best.hybrid, privacy: .public) secondDist=\(secondDist, privacy: .public) margin=\(actualMargin, privacy: .public)",
             )
         } else if best.hybrid >= thresholds.distance {
             logger.info(
-                "speaker_match_rejected label=\(label) reason=above_threshold dist=\(best.hybrid) threshold=\(thresholds.distance) candidate=\(bestPseudo)",
+                "speaker_match_rejected label=\(label, privacy: .public) reason=above_threshold dist=\(best.hybrid, privacy: .public) threshold=\(thresholds.distance, privacy: .public) candidate=\(bestPseudo, privacy: .public)",
             )
         } else {
             logger.info(
-                "speaker_match_rejected label=\(label) reason=below_margin margin=\(actualMargin) min=\(thresholds.margin) candidate=\(bestPseudo) runner_up=\(secondPseudo)",
+                "speaker_match_rejected label=\(label, privacy: .public) reason=below_margin margin=\(actualMargin, privacy: .public) min=\(thresholds.margin, privacy: .public) candidate=\(bestPseudo, privacy: .public) runner_up=\(secondPseudo, privacy: .public)",
             )
         }
     }

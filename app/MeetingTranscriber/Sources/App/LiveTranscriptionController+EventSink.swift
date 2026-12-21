@@ -87,13 +87,13 @@ extension LiveTranscriptionController {
                         // `log show` / Console.app unless the system is in
                         // Private Data Capture mode. Defence in depth on top
                         // of the gate.
-                        logger.info("[\(logChannel)] partial: <private>")
+                        logger.info("[\(logChannel, privacy: .public)] partial: \(text, privacy: .private)")
                     }
                     self.captions.applyPartial(text, channel: channel)
 
                 case let .finalized(text, audio):
                     if self.verboseDiagnostics() {
-                        logger.info("[\(logChannel)] final: <private>")
+                        logger.info("[\(logChannel, privacy: .public)] final: \(text, privacy: .private)")
                     }
                     let matchable = audio.count >= Self.minSpeakerMatchSamples
                     let sequence = self.captions.applyFinalized(text, channel: channel, awaitingSpeaker: matchable)

@@ -45,9 +45,9 @@ extension AppAudioCapture {
         )
         let line = "Aggregate input layout: \(layout.summary), \(layout.verdict.phrase)"
         if layout.verdict.isWarning {
-            logger.warning("\(line)")
+            logger.warning("\(line, privacy: .public)")
         } else {
-            logger.info("\(line)")
+            logger.info("\(line, privacy: .public)")
         }
     }
 

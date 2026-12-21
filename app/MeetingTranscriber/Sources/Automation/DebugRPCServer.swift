@@ -203,7 +203,7 @@
             if written, !renamed { failure = errno }
             guard renamed else {
                 try? FileManager.default.removeItem(at: temp)
-                logger.error("DebugRPCServer: could not write the token file (errno \(failure))")
+                logger.error("DebugRPCServer: could not write the token file (errno \(failure, privacy: .public))")
                 return false
             }
             return true
@@ -263,7 +263,7 @@
                         // catches the constructor throw, and SO_REUSEPORT can
                         // even let a doomed listener log nothing while the
                         // kernel routes connections to the dead twin.
-                        logger.error("DebugRPCServer listener failed: \(error.localizedDescription)")
+                        logger.error("DebugRPCServer listener failed: \(error.localizedDescription, privacy: .public)")
                         // Tear THIS instance's listener down so a doomed bind never
                         // lingers holding the socket. Scoped to `self?.stop()` — it
                         // can never touch another server's listener.
@@ -274,9 +274,9 @@
                     }
                 }
                 listener.start(queue: .main)
-                logger.info("DebugRPCServer listening on 127.0.0.1:\(self.port.rawValue)")
+                logger.info("DebugRPCServer listening on 127.0.0.1:\(self.port.rawValue, privacy: .public)")
             } catch {
-                logger.error("DebugRPCServer failed to start: \(error.localizedDescription)")
+                logger.error("DebugRPCServer failed to start: \(error.localizedDescription, privacy: .public)")
             }
         }
 

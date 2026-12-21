@@ -226,7 +226,7 @@ enum ProtocolTemplateMigration {
             } catch {
                 // No default is written here: an absent key reads as the
                 // built-in now and still lets the retry make the copy the default.
-                logger.error("protocol_template_migration_failed error=\(error.localizedDescription)")
+                logger.error("protocol_template_migration_failed error=\(error.localizedDescription, privacy: .public)")
                 return
             }
         }
@@ -327,7 +327,7 @@ enum ProtocolTemplateMigration {
                     name = try template(holding: prompt, in: store, preferred: name.isEmpty ? nil : name)
                 }
             } catch {
-                logger.error("protocol_template_recopy_failed error=\(error.localizedDescription)")
+                logger.error("protocol_template_recopy_failed error=\(error.localizedDescription, privacy: .public)")
                 return
             }
         }

@@ -110,7 +110,7 @@ extension PipelineQueue {
             }
             loaded = decoded
         } catch {
-            logger.error("Failed to load pipeline snapshot: \(error.localizedDescription)")
+            logger.error("Failed to load pipeline snapshot: \(error.localizedDescription, privacy: .public)")
             return
         }
 
@@ -339,7 +339,7 @@ extension PipelineQueue {
             recordingRetention?.registry.register(
                 jobID: job.id, paths: registered, root: outputDir, recordedAt: job.artifactStartTime,
             )
-            logger.info("[\(job.shortID)] repointed_relocated_audio")
+            logger.info("[\(job.shortID, privacy: .public)] repointed_relocated_audio")
             eventLog.append(
                 jobID: job.id, event: "repointed_relocated_audio", from: interruptedIn[job.id], to: job.state,
             )
@@ -360,7 +360,7 @@ extension PipelineQueue {
                stem: String(relocated.lastPathComponent.dropLast(RecordingSidecar.recordingFilenameSuffix.count)),
            ) == nil {
             // No path: the file name carries the meeting title.
-            logger.warning("[\(job.shortID)] repoint_sidecar_not_moved")
+            logger.warning("[\(job.shortID, privacy: .public)] repoint_sidecar_not_moved")
         }
         return fm.fileExists(atPath: relocated.path) ? relocated : nil
     }
@@ -404,7 +404,7 @@ extension PipelineQueue {
         let missingIDs = Set(dropped.map(\.id))
         loaded.removeAll { missingIDs.contains($0.id) }
         for job in dropped {
-            logger.warning("Discarded restored job \(job.shortID): audio no longer at the recorded path")
+            logger.warning("Discarded restored job \(job.shortID, privacy: .public): audio no longer at the recorded path")
             eventLog.append(
                 jobID: job.id, event: "discarded_missing_audio",
                 from: interruptedIn[job.id], to: job.state,

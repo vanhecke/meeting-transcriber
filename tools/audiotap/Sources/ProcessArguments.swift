@@ -36,7 +36,7 @@ enum ProcessArguments {
         }
         guard status == 0 else {
             let code = errno
-            logger.info("Arguments of pid \(pid) unreadable (errno \(code)); treated as no opinion")
+            logger.info("Arguments of pid \(pid, privacy: .public) unreadable (errno \(code, privacy: .public)); treated as no opinion")
             return []
         }
         return parse(procargs2: Array(buffer.prefix(size)))

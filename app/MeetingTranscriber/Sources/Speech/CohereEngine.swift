@@ -169,14 +169,14 @@ final class CohereEngine: TranscribingEngine {
             guard generation == modelGeneration else { return generation }
             loadedVariant = variant
             modelState = .loaded
-            logger.info("Cohere \(variant.rawValue): model loaded")
+            logger.info("Cohere \(variant.rawValue, privacy: .public): model loaded")
         } catch {
             loadFetchingFiles = nil
             let reason = CohereLoadFailureReason.describe(error)
             // A released load's failure belongs to the model given up on.
             if generation == modelGeneration { loadFailureReason = reason }
             logger.error(
-                "Cohere \(variant.rawValue) model load failed: \(reason) (<private>)",
+                "Cohere \(variant.rawValue, privacy: .public) model load failed: \(reason, privacy: .public) (\(error.localizedDescription, privacy: .private))",
             )
             clearModel()
         }
@@ -196,7 +196,7 @@ final class CohereEngine: TranscribingEngine {
         )
         if loaded.alignment == nil {
             // Transcripts still come out; their segments are then timed by estimate.
-            logger.warning("Cohere \(variant.rawValue): word timestamp heads missing, segment times will be estimated")
+            logger.warning("Cohere \(variant.rawValue, privacy: .public): word timestamp heads missing, segment times will be estimated")
         }
         models = loaded
     }
@@ -282,13 +282,13 @@ final class CohereEngine: TranscribingEngine {
         let audioSeconds = String(format: "%.1f", duration)
         let computeSeconds = String(format: "%.1f", result.totalSeconds)
         logger.info(
-            "Cohere \(self.variant.rawValue): \(audioSeconds) s audio in \(computeSeconds) s, language \(languageNamed ? "named" : "detected"), \(grouped.segments.count) segments",
+            "Cohere \(self.variant.rawValue, privacy: .public): \(audioSeconds, privacy: .public) s audio in \(computeSeconds, privacy: .public) s, language \(languageNamed ? "named" : "detected", privacy: .public), \(grouped.segments.count) segments",
         )
         if result.cappedWindows > 0 {
             logger.warning("Cohere: \(result.cappedWindows) window(s) ran out of decode budget; the end of those windows is missing from the transcript")
         }
         if let error = result.alignmentError {
-            logger.warning("Cohere: word alignment incomplete: \(error)")
+            logger.warning("Cohere: word alignment incomplete: \(error, privacy: .public)")
         }
         if grouped.estimated {
             logger.warning("Cohere: no word times, \(grouped.segments.count) segment times estimated from text length")
@@ -406,7 +406,7 @@ extension CohereEngine {
             }
         } catch {
             logger.error(
-                "Cohere \(variant.rawValue) model download failed: \(CohereLoadFailureReason.describe(error)) (<private>)",
+                "Cohere \(variant.rawValue, privacy: .public) model download failed: \(CohereLoadFailureReason.describe(error), privacy: .public) (\(error.localizedDescription, privacy: .private))",
             )
         }
         if loadedVariant == nil {

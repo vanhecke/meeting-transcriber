@@ -185,7 +185,7 @@ extension LiveTranscriptionController {
                 return EouManagers(mic: mic, app: app)
             } catch {
                 logger.warning(
-                    "EOU streaming model load failed, auto-detect captions re-transcribe until the controller is rebuilt: \(error.localizedDescription)",
+                    "EOU streaming model load failed, auto-detect captions re-transcribe until the controller is rebuilt: \(error.localizedDescription, privacy: .public)",
                 )
                 return nil
             }
@@ -233,7 +233,7 @@ extension LiveTranscriptionController {
         let elapsed = Date().timeIntervalSince(recordingStartedAt)
         logger
             .info(
-                "Caption language decision language=\(language) probability=\(probability) attempt=\(self.languageDecision.attempts) elapsed=\(elapsed)s",
+                "Caption language decision language=\(language, privacy: .public) probability=\(probability, privacy: .public) attempt=\(self.languageDecision.attempts, privacy: .public) elapsed=\(elapsed, privacy: .public)s",
             )
     }
 }

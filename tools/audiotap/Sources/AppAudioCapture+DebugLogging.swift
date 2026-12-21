@@ -70,7 +70,7 @@ extension AppAudioCapture {
         guard debugLogging else { return }
         let dBStr = String(format: "%.1f", report.dBFS)
         logger.info(
-            "[debug] App audio RMS (5s): \(dBStr) dBFS, samples=\(report.samples), totalBytes=\(self.debugTotalBytes)",
+            "[debug] App audio RMS (5s): \(dBStr, privacy: .public) dBFS, samples=\(report.samples, privacy: .public), totalBytes=\(self.debugTotalBytes, privacy: .public)",
         )
     }
 }

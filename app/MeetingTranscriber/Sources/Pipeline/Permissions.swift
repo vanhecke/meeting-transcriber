@@ -72,7 +72,7 @@ enum Permissions {
             return granted
         }
         logger.warning(
-            "permission_denied resource=microphone status=\(status.rawValue)",
+            "permission_denied resource=microphone status=\(status.rawValue, privacy: .public)",
         )
         return false
     }

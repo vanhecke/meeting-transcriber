@@ -181,7 +181,7 @@ final class LiveCaptionEchoReference: Sendable {
             }
             if first {
                 logger.notice(
-                    "Live caption echo reference skips unsupported app audio rate=\(buffer.sampleRate) channels=\(buffer.channelCount)",
+                    "Live caption echo reference skips unsupported app audio rate=\(buffer.sampleRate, privacy: .public) channels=\(buffer.channelCount, privacy: .public)",
                 )
             }
             return

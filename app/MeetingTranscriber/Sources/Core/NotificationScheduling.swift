@@ -51,8 +51,8 @@ final class SystemNotificationScheduler: NotificationScheduling, Sendable {
             guard let error else { return }
             self.logger.error(
                 """
-                notification_post_failed id=\(id) \
-                error=\(error.localizedDescription)
+                notification_post_failed id=\(id, privacy: .public) \
+                error=\(error.localizedDescription, privacy: .public)
                 """,
             )
         }
@@ -88,7 +88,7 @@ final class SystemNotificationScheduler: NotificationScheduling, Sendable {
     func requestAuthorization() {
         UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { granted, error in
             if let error {
-                self.logger.error("Notification permission error: \(error.localizedDescription)")
+                self.logger.error("Notification permission error: \(error.localizedDescription, privacy: .public)")
             }
             if !granted {
                 self.logger.warning("Notification permission denied")

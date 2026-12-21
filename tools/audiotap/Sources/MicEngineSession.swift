@@ -201,7 +201,7 @@ final class MicEngineSession: MicEngineSessionProviding {
             // Public is safe only because `logLine` carries no device UID: this
             // line is unconditional and lands in the exported diagnostics. See
             // the note on `logLine`.
-            logger.log(level: pinOutcome.level, "\(line)")
+            logger.log(level: pinOutcome.level, "\(line, privacy: .public)")
         }
 
         // After an accepted pin, `outputFormat` still answers the previous
@@ -280,7 +280,7 @@ final class MicEngineSession: MicEngineSessionProviding {
         do {
             try engine.inputNode.safeInstallTap(onBus: 0, bufferSize: 4096, format: format, block: block)
         } catch {
-            logger.error("Mic: installTap failed (\(error.localizedDescription)) — restart will retry")
+            logger.error("Mic: installTap failed (\(error.localizedDescription, privacy: .public)) — restart will retry")
             throw error
         }
         // inputNode accessed and a tap attached: teardown must remove it even if

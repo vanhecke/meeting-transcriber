@@ -513,7 +513,7 @@ enum PermissionHealthCheck {
         let ax = checkAccessibilityLive()
         let result = overallHealth(screenRecording: sr, microphone: mic, accessibility: ax)
         if !result.isHealthy {
-            logger.warning("Permission health check failed: \(result.logSummary)")
+            logger.warning("Permission health check failed: \(result.logSummary, privacy: .public)")
         }
         return result
     }

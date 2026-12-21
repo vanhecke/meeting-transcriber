@@ -175,7 +175,7 @@ extension PermissionHealthCheck {
             },
         ) else {
             logger.error(
-                "Microphone probe: the engine did not come up within \(probeStartDeadline)s; the probe says nothing about the grant",
+                "Microphone probe: the engine did not come up within \(probeStartDeadline, privacy: .public)s; the probe says nothing about the grant",
             )
             debugLog("probeMicrophone: engine bring-up did not return within \(probeStartDeadline)s")
             return .didNotAnswer
