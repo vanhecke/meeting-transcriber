@@ -123,9 +123,10 @@ final class OpenAIConnectionSectionTests: XCTestCase {
         window.orderFront(nil)
 
         let content = try XCTUnwrap(window.contentView)
-        var scrollView: NSScrollView?
-        pump { scrollView = content.descendants(of: NSScrollView.self).first; return scrollView != nil }
-        let clip = try XCTUnwrap(scrollView, "the grouped Form hosts no NSScrollView").contentView
+        var foundScrollView: NSScrollView?
+        pump { foundScrollView = content.descendants(of: NSScrollView.self).first; return foundScrollView != nil }
+        let scrollView = try XCTUnwrap(foundScrollView, "the grouped Form hosts no NSScrollView")
+        let clip = scrollView.contentView
         pump(timeout: 0.3) { false }
         let before = clip.bounds.origin.y
 
@@ -134,6 +135,30 @@ final class OpenAIConnectionSectionTests: XCTestCase {
 
         XCTAssertNotEqual(clip.bounds.origin.y, before, "opening Advanced should scroll its last row into view")
         XCTAssertFalse(advanced.scrollPending, "a handled scroll does not run again")
+
+        // The 0.3 s glide needs a visible window; a locked or asleep display
+        // jumps. Either way the last Advanced row has to land inside the clip.
+        pump(timeout: 1) { lastAdvancedRowIsVisible(in: scrollView) }
+        XCTAssertTrue(
+            lastAdvancedRowIsVisible(in: scrollView),
+            "opening Advanced should land the last row inside the visible clip",
+        )
+    }
+
+    /// The Top P sampling row is the last Advanced control, and it hosts the
+    /// last `ScrollIntoViewWhenPending` anchor, so that anchor is the one the
+    /// scroll is meant to reveal. SwiftUI accessibility identifiers do not
+    /// land on `NSView`, so the representable's host view is the locator.
+    private func lastAdvancedRowIsVisible(in scrollView: NSScrollView) -> Bool {
+        guard let document = scrollView.documentView else { return false }
+        let anchors = document.descendants(of: NSView.self).filter { view in
+            String(describing: type(of: view)).contains("ScrollIntoViewWhenPending")
+        }
+        guard let row = anchors.last else { return false }
+        let clip = scrollView.contentView
+        let rowRect = clip.convert(row.bounds, from: row)
+        return clip.bounds.insetBy(dx: -0.5, dy: -0.5).intersects(rowRect)
+            && (clip.isFlipped ? rowRect.maxY <= clip.bounds.maxY + 0.5 : rowRect.minY >= clip.bounds.minY - 0.5)
     }
 
     // MARK: - Helpers

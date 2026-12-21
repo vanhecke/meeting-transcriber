@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 /// The selected OpenAI-compatible connection's endpoint and API key, with its
@@ -248,12 +249,28 @@ private struct ScrollIntoViewWhenPending: NSViewRepresentable {
             NSRect(origin: originRevealing(rowRect, in: clip.bounds, flipped: clip.isFlipped), size: clip.bounds.size),
         ).origin
         guard target != clip.bounds.origin else { return }
+        // Animator-driven bounds changes only advance while the window is
+        // on screen. A locked or asleep display leaves the clip at its
+        // start origin, and Reduce Motion asks for the same jump.
+        if shouldJumpScroll(in: row.window) {
+            clip.setBoundsOrigin(target)
+            scrollView.reflectScrolledClipView(clip)
+            return
+        }
         NSAnimationContext.runAnimationGroup { context in
             context.duration = 0.3
             context.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
             clip.animator().setBoundsOrigin(target)
             scrollView.reflectScrolledClipView(clip)
         }
+    }
+
+    /// True when the 0.3 s glide cannot run: no window, a hidden or occluded
+    /// window, or Reduce Motion.
+    private static func shouldJumpScroll(in window: NSWindow?) -> Bool {
+        guard let window else { return true }
+        if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion { return true }
+        return !window.isVisible || !window.occlusionState.contains(.visible)
     }
 
     /// The visible origin moved down only as far as needed for the bottom of
