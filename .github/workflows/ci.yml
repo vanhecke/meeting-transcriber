@@ -284,6 +284,12 @@ jobs:
     name: test (${{ matrix.variant }})
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      # Self-hosted runners share the account home with other jobs and the
+      # dev app. The test steps below take this folder as CFFIXED_USER_HOME;
+      # HOME stays the account's so keychain lookup still works (see the
+      # action). RunnerHomeIsolationTests fails a run that skips this.
+      - uses: ./.github/actions/runner-home
+        id: home
       # 20 min covers SPM + ML cache restore plus the cold-cache pre-warm
       # download; well below the 25 min job timeout so a hung download
       # surfaces as a step failure, not a job-timeout.
@@ -326,6 +332,8 @@ jobs:
       - name: Swift tests
         id: swift-tests
         timeout-minutes: 15
+        env:
+          CFFIXED_USER_HOME: ${{ steps.home.outputs.home }}
         run: cd app/MeetingTranscriber && ../../scripts/ci/test-shards.sh run --shards 3 --skip ModelPreloadTests --coverage --out "$RUNNER_TEMP/test-shards"
       # The shard logs are what `test-shards.sh weights` regenerates the weights
       # file from, and a plan is only balanced for the machine the weights were
@@ -381,6 +389,8 @@ jobs:
         id: mt-cli-tests
         if: matrix.variant == 'homebrew'
         timeout-minutes: 5
+        env:
+          CFFIXED_USER_HOME: ${{ steps.home.outputs.home }}
         run: cd tools/mt-cli && swift test --parallel
       # Skipping on test failure is intentional — we never want a stale
       # coverage snapshot uploaded as if it were green.
