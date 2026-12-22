@@ -51,28 +51,7 @@ struct AppLogger: Sendable {
         logger.error("\(message.text, privacy: .public)")
     }
 
-    func fault(_ message: DiagnosticLogMessage) {
-        emit("fault", message)
-        logger.fault("\(message.text, privacy: .public)")
-    }
-
-    func log(level: OSLogType, _ message: DiagnosticLogMessage) {
-        emit(Self.levelName(level), message)
-        logger.log(level: level, "\(message.text, privacy: .public)")
-    }
-
     private func emit(_ level: String, _ message: DiagnosticLogMessage) {
         store.record(level: level, subsystem: subsystem, category: category, message: message.text)
-    }
-
-    static func levelName(_ level: OSLogType) -> String {
-        switch level {
-        case .debug: "debug"
-        case .info: "info"
-        case .default: "notice"
-        case .error: "error"
-        case .fault: "fault"
-        default: "undefined"
-        }
     }
 }

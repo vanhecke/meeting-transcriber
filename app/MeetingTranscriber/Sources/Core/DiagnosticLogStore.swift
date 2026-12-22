@@ -154,14 +154,6 @@ final class DiagnosticLogStore: @unchecked Sendable {
         }
     }
 
-    /// Test seam: drop memory and close any open file.
-    func resetForTesting() {
-        stopWriting()
-        lock.lock()
-        entries.removeAll()
-        lock.unlock()
-    }
-
     /// Test seam: append raw bytes to the current file, rotating first when
     /// the UTC day has changed. Used by the day-rotation tests that used to
     /// feed the `log stream` pipe.

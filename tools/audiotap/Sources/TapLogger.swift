@@ -73,14 +73,6 @@ struct TapLogMessage: ExpressibleByStringLiteral, ExpressibleByStringInterpolati
         }
 
         mutating func appendInterpolation(
-            _ value: Double,
-            format: OSLogFloatFormatting,
-            privacy: OSLogPrivacy = .auto,
-        ) {
-            text += TapLogRedaction.render(value, format: format, privacy: privacy)
-        }
-
-        mutating func appendInterpolation(
             _ value: Float,
             format: OSLogFloatFormatting,
             privacy: OSLogPrivacy = .auto,
@@ -166,19 +158,9 @@ struct TapLogger: Sendable {
         self.category = category
     }
 
-    func debug(_ message: TapLogMessage) {
-        emit("debug", message)
-        logger.debug("\(message.text, privacy: .public)")
-    }
-
     func info(_ message: TapLogMessage) {
         emit("info", message)
         logger.info("\(message.text, privacy: .public)")
-    }
-
-    func notice(_ message: TapLogMessage) {
-        emit("notice", message)
-        logger.notice("\(message.text, privacy: .public)")
     }
 
     func warning(_ message: TapLogMessage) {
@@ -189,11 +171,6 @@ struct TapLogger: Sendable {
     func error(_ message: TapLogMessage) {
         emit("error", message)
         logger.error("\(message.text, privacy: .public)")
-    }
-
-    func fault(_ message: TapLogMessage) {
-        emit("fault", message)
-        logger.fault("\(message.text, privacy: .public)")
     }
 
     func log(level: OSLogType, _ message: TapLogMessage) {
