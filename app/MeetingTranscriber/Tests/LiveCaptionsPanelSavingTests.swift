@@ -11,8 +11,8 @@ import XCTest
 /// injected geometry, not the host's displays: a second display next to the
 /// main one makes a bar past its edge reachable, so the expected clamps
 /// would change with the machine. The panel itself is still real, so
-/// `screen` is drawn inside the real main display (see `screenInside`) and
-/// the tests are skipped on a runner without one.
+/// `screen` is drawn inside the real main display's visible frame (see
+/// `screenInside`) and the tests are skipped on a runner without one.
 @MainActor
 final class LiveCaptionsPanelSavingTests: XCTestCase { // swiftlint:disable:this type_body_length
     /// Injected events do not change the physical mouse state.
@@ -31,7 +31,7 @@ final class LiveCaptionsPanelSavingTests: XCTestCase { // swiftlint:disable:this
 
     override func setUp() async throws {
         try await super.setUp()
-        screen = try Self.screenInside((NSScreen.main ?? NSScreen.screens.first)?.frame)
+        screen = try Self.screenInside((NSScreen.main ?? NSScreen.screens.first)?.visibleFrame)
     }
 
     override func tearDown() async throws {
@@ -39,22 +39,27 @@ final class LiveCaptionsPanelSavingTests: XCTestCase { // swiftlint:disable:this
         try await super.tearDown()
     }
 
-    /// `display` inset by 8 pt, with a 25 pt menu bar and a 70 pt Dock at
-    /// the bottom synthesised inside it. Every panel position the tests
-    /// expect then lies on a real display, where AppKit's handling of the
-    /// panel (no constraining, flooring to whole points, move
-    /// notifications) was measured, while the expected values still come
-    /// from this geometry alone. The inset also keeps the frame off the
-    /// origin, so a coordinate that ignores `minX`/`minY` cannot pass by
-    /// accident, and the Dock strip makes the parked-over-the-Dock case tell
-    /// its two placements apart on any host.
-    private static func screenInside(_ display: CGRect?) throws -> CaptionScreen {
-        guard let display else { throw XCTSkip("no screen to show the panel on") }
+    /// `visibleFrame` inset by 8 pt, with a 25 pt menu bar and a 70 pt Dock
+    /// at the bottom synthesised inside it. Building inside the host's
+    /// visible frame keeps every fake usable edge inside the real one, so
+    /// AppKit does not clamp a drag that the injected geometry still allows.
+    /// A notched display's menu bar is taller than the 25 pt this helper
+    /// draws, so the fake usable top has to stay inside the real visible
+    /// frame. Every panel position the tests expect then lies on a real
+    /// display, where AppKit's handling of the panel (no
+    /// constraining, flooring to whole points, move notifications) was
+    /// measured, while the expected values still come from this geometry
+    /// alone. The inset also keeps the frame off the origin, so a coordinate
+    /// that ignores `minX`/`minY` cannot pass by accident, and the Dock
+    /// strip makes the parked-over-the-Dock case tell its two placements
+    /// apart on any host.
+    private static func screenInside(_ visibleFrame: CGRect?) throws -> CaptionScreen {
+        guard let visibleFrame else { throw XCTSkip("no screen to show the panel on") }
         // Whole points and an even width, so `midX` and every origin derived
         // from it is a whole point that AppKit leaves where it is put. The
         // inset is small because CI's virtual display is not much larger than
         // what the tests need, and a skipped class there tests nothing.
-        let inset = display.insetBy(dx: 8, dy: 8).integral
+        let inset = visibleFrame.insetBy(dx: 8, dy: 8).integral
         let frame = CGRect(
             x: inset.minX, y: inset.minY,
             width: (inset.width / 2).rounded(.down) * 2, height: inset.height,
@@ -62,7 +67,9 @@ final class LiveCaptionsPanelSavingTests: XCTestCase { // swiftlint:disable:this
         // The tests move a large (920 pt) bar and lift one 300 pt off the
         // bottom of the visible frame, which needs about this much room.
         guard frame.width >= 960, frame.height >= 600 else {
-            throw XCTSkip("main screen \(display.size) too small for the panel tests (960x600 pt after the inset)")
+            throw XCTSkip(
+                "main screen visible frame \(visibleFrame.size) too small for the panel tests (960x600 pt after the inset)",
+            )
         }
         let menuBar: CGFloat = 25
         let dock: CGFloat = 70
