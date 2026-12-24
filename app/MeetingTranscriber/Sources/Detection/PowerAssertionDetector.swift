@@ -2,7 +2,7 @@ import Foundation
 import IOKit.pwr_mgt
 import os.log
 
-private let logger = Logger(subsystem: AppPaths.logSubsystem, category: "PowerAssertionDetector")
+private let logger = AppLogger(subsystem: AppPaths.logSubsystem, category: "PowerAssertionDetector")
 
 /// Detects active meetings via IOKit power assertions.
 ///

@@ -2,7 +2,7 @@ import AudioTapLib
 import Foundation
 import os.log
 
-private let logger = Logger(subsystem: AppPaths.logSubsystem, category: "PipelineQueue")
+private let logger = AppLogger(subsystem: AppPaths.logSubsystem, category: "PipelineQueue")
 
 /// Orphaned-recording recovery for `PipelineQueue`: the staging scan for
 /// recordings no job tracks, and the jobs it creates for them. Its own file

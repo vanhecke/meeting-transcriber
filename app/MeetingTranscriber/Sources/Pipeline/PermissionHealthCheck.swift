@@ -7,7 +7,7 @@ import AudioTapLib
 import CoreGraphics
 import os
 
-private let logger = Logger(subsystem: AppPaths.logSubsystem, category: "PermissionHealthCheck")
+private let logger = AppLogger(subsystem: AppPaths.logSubsystem, category: "PermissionHealthCheck")
 
 enum PermissionStatus: Equatable {
     case healthy

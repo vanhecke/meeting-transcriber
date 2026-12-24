@@ -5,7 +5,7 @@ import AVFoundation
 import os.log
 import SwiftUI
 
-private let logger = Logger(subsystem: AppPaths.logSubsystem, category: "AdvancedSettingsView")
+private let logger = AppLogger(subsystem: AppPaths.logSubsystem, category: "AdvancedSettingsView")
 
 private enum PrivacyPane: String {
     case screenCapture = "Privacy_ScreenCapture"

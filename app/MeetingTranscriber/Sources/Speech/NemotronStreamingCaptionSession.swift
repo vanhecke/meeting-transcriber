@@ -2,7 +2,7 @@ import AudioTapLib
 import Foundation
 import os
 
-private let logger = Logger(subsystem: AppPaths.logSubsystem, category: "NemotronCaptions")
+private let logger = AppLogger(subsystem: AppPaths.logSubsystem, category: "NemotronCaptions")
 
 // MARK: - Seams
 

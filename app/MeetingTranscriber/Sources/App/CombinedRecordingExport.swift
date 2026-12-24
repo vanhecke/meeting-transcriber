@@ -2,7 +2,7 @@ import Foundation
 import Observation
 import os.log
 
-private let logger = Logger(subsystem: AppPaths.logSubsystem, category: "CombinedRecordingExport")
+private let logger = AppLogger(subsystem: AppPaths.logSubsystem, category: "CombinedRecordingExport")
 
 /// The two panels of "Export Combined Recording". A protocol so a test never
 /// builds a real `NSOpenPanel` or `NSSavePanel` (see

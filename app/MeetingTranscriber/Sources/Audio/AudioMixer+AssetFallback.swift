@@ -4,7 +4,7 @@ import CoreMedia
 import Foundation
 import os.log
 
-private let assetFallbackLogger = Logger(subsystem: AppPaths.logSubsystem, category: "AudioMixer")
+private let assetFallbackLogger = AppLogger(subsystem: AppPaths.logSubsystem, category: "AudioMixer")
 
 /// Tier 2 of `AudioMixer.loadAudioAsFloat32`, split out of `AudioMixer.swift`
 /// to keep that file under the `file_length` limit.

@@ -7,7 +7,7 @@ import AudioTapLib
 import Foundation
 import os.log
 
-private let logger = Logger(subsystem: AppPaths.logSubsystem, category: "LiveAudioResampler")
+private let logger = AppLogger(subsystem: AppPaths.logSubsystem, category: "LiveAudioResampler")
 
 /// Streams audio buffers from a `LiveAudioSink` through an `AVAudioConverter`
 /// to produce 16 kHz mono Float32 buffers suitable for `StreamingTranscriber`.

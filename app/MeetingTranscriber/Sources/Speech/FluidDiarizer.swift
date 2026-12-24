@@ -3,7 +3,7 @@ import FluidAudio
 import Foundation
 import os.log
 
-private let logger = Logger(subsystem: AppPaths.logSubsystem, category: "FluidDiarizer")
+private let logger = AppLogger(subsystem: AppPaths.logSubsystem, category: "FluidDiarizer")
 
 protocol OfflineDiarizationProcessing {
     mutating func prepare(speakers: SpeakerCountRange) async throws

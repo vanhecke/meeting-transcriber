@@ -1,7 +1,7 @@
 @preconcurrency import AVFoundation
 import os.log
 
-private let logger = Logger(subsystem: "com.meetingtranscriber.audiotap", category: "MicCapture")
+private let logger = TapLogger(subsystem: "com.meetingtranscriber.audiotap", category: "MicCapture")
 
 /// What one engine start came up with, for whoever adopts the session.
 struct MicEngineStart {

@@ -1,7 +1,7 @@
 import Foundation
 import os
 
-private let logger = Logger(subsystem: AppPaths.logSubsystem, category: "LiveTranscription")
+private let logger = AppLogger(subsystem: AppPaths.logSubsystem, category: "LiveTranscription")
 
 /// Stop-time flush, recording-scoped language probing and initial caption-consumer installation.
 extension LiveTranscriptionController {

@@ -2,7 +2,7 @@ import FluidAudio
 import Foundation
 import os.log
 
-private let logger = Logger(subsystem: AppPaths.logSubsystem, category: "CohereEngine")
+private let logger = AppLogger(subsystem: AppPaths.logSubsystem, category: "CohereEngine")
 
 /// Transcription engine backed by Cohere Transcribe 2.0 (full or Nano) through
 /// FluidAudio's `CoherePipeline`. Opt-in and marked beta, since FluidAudio marks

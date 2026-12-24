@@ -2,7 +2,7 @@ import Foundation
 import os.log
 import UniformTypeIdentifiers
 
-private let logger = Logger(subsystem: AppPaths.logSubsystem, category: "FFmpegHelper")
+private let logger = AppLogger(subsystem: AppPaths.logSubsystem, category: "FFmpegHelper")
 
 /// Detects and invokes ffmpeg CLI for formats not supported by Apple frameworks (MKV, WebM).
 enum FFmpegHelper {

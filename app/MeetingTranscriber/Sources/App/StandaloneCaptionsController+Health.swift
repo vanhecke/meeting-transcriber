@@ -4,7 +4,7 @@ import Foundation
 import Observation
 import os
 
-private let logger = Logger(subsystem: AppPaths.logSubsystem, category: "StandaloneCaptions")
+private let logger = AppLogger(subsystem: AppPaths.logSubsystem, category: "StandaloneCaptions")
 
 /// Reader observation, capture health monitoring, and process/app lookups for
 /// `StandaloneCaptionsController`, kept in a sibling file so the main class

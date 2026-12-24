@@ -1,7 +1,7 @@
 import Foundation
 import os.log
 
-private let logger = Logger(subsystem: AppPaths.logSubsystem, category: "SpeakerMatcher")
+private let logger = AppLogger(subsystem: AppPaths.logSubsystem, category: "SpeakerMatcher")
 
 /// Telling a missing `speakers.json` apart from one that exists but cannot be
 /// used, and reporting whether a change actually reached the disk. The

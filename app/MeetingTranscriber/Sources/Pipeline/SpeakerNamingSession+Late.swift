@@ -2,7 +2,7 @@ import AudioTapLib
 import Foundation
 import os.log
 
-private let logger = Logger(subsystem: AppPaths.logSubsystem, category: "SpeakerNamingSession")
+private let logger = AppLogger(subsystem: AppPaths.logSubsystem, category: "SpeakerNamingSession")
 
 /// Late-confirm and late re-diarization paths — the speaker-naming work that
 /// happens after the pipeline already reached `.speakerNamingPending`. Split

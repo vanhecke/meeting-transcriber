@@ -3,7 +3,7 @@ import AudioTapLib
 import CoreAudio
 import os.log
 
-private let logger = Logger(subsystem: AppPaths.logSubsystem, category: "MicInputDetector")
+private let logger = AppLogger(subsystem: AppPaths.logSubsystem, category: "MicInputDetector")
 
 /// Detects active calls by watching which processes are capturing microphone
 /// input, via the Core Audio process-object API (macOS 14.2+, same API family

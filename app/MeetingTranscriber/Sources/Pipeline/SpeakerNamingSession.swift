@@ -1,7 +1,7 @@
 import Foundation
 import os.log
 
-private let logger = Logger(subsystem: AppPaths.logSubsystem, category: "SpeakerNamingSession")
+private let logger = AppLogger(subsystem: AppPaths.logSubsystem, category: "SpeakerNamingSession")
 
 /// Owns the speaker-naming half of the pipeline: the (possibly late) naming
 /// dialog, its persisted sidecars + recognition forensics, and the late

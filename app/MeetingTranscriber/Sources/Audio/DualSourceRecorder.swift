@@ -6,7 +6,7 @@ import AudioTapLib
 import Foundation
 import os.log
 
-private let logger = Logger(subsystem: AppPaths.logSubsystem, category: "DualSourceRecorder")
+private let logger = AppLogger(subsystem: AppPaths.logSubsystem, category: "DualSourceRecorder")
 
 /// Orchestrates app audio capture (via AudioTapLib) + mic recording, then mixes.
 @MainActor

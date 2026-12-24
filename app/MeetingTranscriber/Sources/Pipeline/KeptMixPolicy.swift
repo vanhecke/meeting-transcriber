@@ -2,7 +2,7 @@
 import Foundation
 import os.log
 
-private let logger = Logger(subsystem: AppPaths.logSubsystem, category: "RecordingCompaction")
+private let logger = AppLogger(subsystem: AppPaths.logSubsystem, category: "RecordingCompaction")
 
 /// Whether a compaction run may try to remove the combined recording
 /// (`_mix`) of a finished two-track recording, with "Keep combined

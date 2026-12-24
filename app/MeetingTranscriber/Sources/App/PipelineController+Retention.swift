@@ -2,7 +2,7 @@ import Foundation
 import Observation
 import os.log
 
-private let logger = Logger(subsystem: AppPaths.logSubsystem, category: "PipelineController+Retention")
+private let logger = AppLogger(subsystem: AppPaths.logSubsystem, category: "PipelineController+Retention")
 
 /// When recording-retention passes run: at launch, hourly, after a queue
 /// rebuild and once any retention or storage-limit setting has settled after a change. A finished job

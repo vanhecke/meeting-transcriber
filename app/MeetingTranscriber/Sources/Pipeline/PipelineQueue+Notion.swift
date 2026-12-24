@@ -1,7 +1,7 @@
 import Foundation
 import os.log
 
-private let logger = Logger(subsystem: AppPaths.logSubsystem, category: "PipelineQueue")
+private let logger = AppLogger(subsystem: AppPaths.logSubsystem, category: "PipelineQueue")
 
 /// One settings read supplies the destination and output policy for an export.
 struct NotionExportConfiguration {

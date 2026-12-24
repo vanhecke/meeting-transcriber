@@ -4,7 +4,7 @@
 import Foundation
 import os.log
 
-private let logger = Logger(subsystem: AppPaths.logSubsystem, category: "WatchLoop")
+private let logger = AppLogger(subsystem: AppPaths.logSubsystem, category: "WatchLoop")
 
 extension WatchLoop {
     /// Stop `recorder` and enqueue what it recorded, with the file work off

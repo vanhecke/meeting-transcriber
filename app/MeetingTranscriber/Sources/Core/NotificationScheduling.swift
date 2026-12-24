@@ -35,7 +35,7 @@ protocol NotificationScheduling: AnyObject, Sendable {
 /// only state is a `Logger`), so its `requestAuthorization` completion — a
 /// `@Sendable` closure — can reference it.
 final class SystemNotificationScheduler: NotificationScheduling, Sendable {
-    private let logger = Logger(subsystem: AppPaths.logSubsystem, category: "NotificationScheduler")
+    private let logger = AppLogger(subsystem: AppPaths.logSubsystem, category: "NotificationScheduler")
 
     /// Completion-handler form, only for the error. The fire-and-forget
     /// overload discards it, so a rejected post looked exactly like a

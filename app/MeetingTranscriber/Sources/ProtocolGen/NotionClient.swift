@@ -1,7 +1,7 @@
 import Foundation
 import os.log
 
-private let logger = Logger(subsystem: "com.meetingtranscriber", category: "NotionClient")
+private let logger = AppLogger(subsystem: "com.meetingtranscriber", category: "NotionClient")
 
 /// Native async Notion API client for creating databases and exporting meeting notes.
 actor NotionClient: NotionExporting {

@@ -1,14 +1,17 @@
 import Foundation
 import OSLog
 
-/// Reads recent unified-log entries for the app's subsystems and writes them
+/// Reads recent diagnostic-log entries for the app's subsystems and writes them
 /// to a shareable `.log` file with a header describing the app build state.
 /// Used by Settings → Advanced → "Export Diagnostics…".
 ///
 /// Source preference: today's `PersistentDiagnosticLog` file when it has an
 /// entry inside the window (it survives longer than OSLogStore retention).
-/// Otherwise fall back to `OSLogStore` (~1h window for `.info`-level entries),
-/// and when that yields nothing either, write a notice saying so.
+/// Otherwise fall back to `OSLogStore` (~1h window for `.info`-level entries)
+/// for a user who can open that store, and when that yields nothing either,
+/// write a notice saying so. On macOS 26 a standard user cannot open
+/// `OSLogStore`, so that fallback cannot supply their export. The persistent
+/// file is the source that has to work for them.
 enum DiagnosticExporter {
     /// Bundle of identity fields stamped into the export header. Keeps the
     /// `export(...)` parameter count manageable.
@@ -115,18 +118,19 @@ enum DiagnosticExporter {
     /// the export holds no recent entry.
     ///
     /// The diagnostic log file is the source only when it has an entry inside
-    /// the window. Its existence proves nothing: the streamer creates today's
-    /// file before `log stream` starts, and `log stream` can give up right
-    /// away (it needs admin rights on some macOS builds), which would leave a
-    /// file with nothing recent in it. Otherwise the export comes from
-    /// `fallback`, filtered to the window here rather than trusting the
-    /// source's own starting position. When that yields nothing either, the
-    /// export still succeeds, with a notice saying whether no entries were
-    /// found or a source failed, and which. For a user whose log store is closed to
-    /// them both sources can fail, and an honest empty export is more useful
-    /// than an error, and unlike a header-only file it cannot pass for a full
-    /// one. Only the sources' reads are classified this way: failing to write
-    /// the export itself throws.
+    /// the window. Its existence proves nothing: the writer creates today's
+    /// file when it starts, and a launch that logged nothing recent would
+    /// leave a file with nothing in the window. Otherwise the export comes
+    /// from `fallback`, filtered to the window here rather than trusting the
+    /// source's own starting position. The default fallback opens
+    /// `OSLogStore`, which a standard user cannot do on macOS 26, so for that
+    /// user the persistent file is the source that has to work. When the
+    /// fallback yields nothing either, the export still succeeds, with a
+    /// notice saying whether no entries were found or a source failed, and
+    /// which. An honest empty export is more useful than an error, and unlike
+    /// a header-only file it cannot pass for a full one. Only the sources'
+    /// reads are classified this way: failing to write the export itself
+    /// throws.
     static func export(
         to outputURL: URL,
         info: HeaderInfo,
@@ -135,6 +139,7 @@ enum DiagnosticExporter {
         fallback: LogSource = .osLogStore,
         now: Date = Date(),
     ) throws -> Int {
+        DiagnosticLogStore.shared.flush()
         let cutoff = now.addingTimeInterval(-windowSeconds)
         let todayFile = logDirectory
             .appendingPathComponent(PersistentDiagnosticLog.logFileName(for: now))
@@ -289,8 +294,11 @@ enum DiagnosticExporter {
     }
 
     /// Reads this process's entries for our subsystems from `OSLogStore`,
-    /// formatted one per line. Used by the App Store build, which has no
-    /// streamer, and whenever the diagnostic log file has nothing recent.
+    /// formatted one per line. Used only when the diagnostic log file has
+    /// nothing recent. On macOS 26 a standard user cannot open `OSLogStore`,
+    /// including `OSLogStore(scope: .currentProcessIdentifier)`, so this
+    /// fallback cannot supply their export. The persistent file is written
+    /// in-process so that export does not depend on it.
     static func osLogStoreLines(since: Date) throws -> [LogLine] {
         let store = try OSLogStore(scope: .currentProcessIdentifier)
         let position = store.position(date: since)

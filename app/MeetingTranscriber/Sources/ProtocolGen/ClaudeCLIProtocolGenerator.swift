@@ -3,7 +3,7 @@
     import Foundation
     import os.log
 
-    private let logger = Logger(subsystem: AppPaths.logSubsystem, category: "ClaudeCLIProtocolGenerator")
+    private let logger = AppLogger(subsystem: AppPaths.logSubsystem, category: "ClaudeCLIProtocolGenerator")
 
     /// Claude CLI implementation that generates protocols via subprocess.
     struct ClaudeCLIProtocolGenerator: ProtocolGenerating {

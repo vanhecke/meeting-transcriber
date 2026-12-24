@@ -22,7 +22,7 @@
 import AppKit
 import os.log
 
-private let logger = Logger(subsystem: AppPaths.logSubsystem, category: "Termination")
+private let logger = AppLogger(subsystem: AppPaths.logSubsystem, category: "Termination")
 
 /// What a quit waits for. `AppState` is the production conformer; the
 /// application delegate holds it once `MeetingTranscriberApp` has set it.

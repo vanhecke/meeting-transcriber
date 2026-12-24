@@ -2,7 +2,7 @@ import FluidAudio
 import Foundation
 import os
 
-private let logger = Logger(subsystem: AppPaths.logSubsystem, category: "NemotronCaptions")
+private let logger = AppLogger(subsystem: AppPaths.logSubsystem, category: "NemotronCaptions")
 
 // Production implementations of the `NemotronStreamingCaptionSession` seams,
 // split into their own file: they wrap FluidAudio's real Nemotron model + the

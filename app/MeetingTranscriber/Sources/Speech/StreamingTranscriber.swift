@@ -2,7 +2,7 @@ import AudioTapLib
 import Foundation
 import os.log
 
-private let logger = Logger(subsystem: AppPaths.logSubsystem, category: "StreamingTranscriber")
+private let logger = AppLogger(subsystem: AppPaths.logSubsystem, category: "StreamingTranscriber")
 
 /// Live transcription for a single audio channel (mic or app).
 ///

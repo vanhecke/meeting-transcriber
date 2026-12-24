@@ -1,7 +1,7 @@
 import AudioTapLib
 import os.log
 
-private let logger = Logger(subsystem: AppPaths.logSubsystem, category: "DualSourceRecorder")
+private let logger = AppLogger(subsystem: AppPaths.logSubsystem, category: "DualSourceRecorder")
 
 /// The raw-array boost's remembered gain (issue #1090): handed to the capture
 /// when a recording starts and updated from it when the recording stops,

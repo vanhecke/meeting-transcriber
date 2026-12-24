@@ -5,7 +5,7 @@ import Foundation
 import os.log
 import WhisperKit
 
-private let logger = Logger(subsystem: AppPaths.logSubsystem, category: "WhisperKitEngine")
+private let logger = AppLogger(subsystem: AppPaths.logSubsystem, category: "WhisperKitEngine")
 
 @MainActor
 @Observable

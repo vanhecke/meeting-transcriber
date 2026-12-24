@@ -3,7 +3,7 @@ import CoreMedia
 import Foundation
 import os.log
 
-private let streamingLogger = Logger(subsystem: AppPaths.logSubsystem, category: "AudioMixer")
+private let streamingLogger = AppLogger(subsystem: AppPaths.logSubsystem, category: "AudioMixer")
 
 extension AudioMixer {
     /// Decode and resample incrementally so long imports never need one buffer for

@@ -3,7 +3,7 @@ import Foundation
 import Observation
 import os.log
 
-private let logger = Logger(subsystem: AppPaths.logSubsystem, category: "PipelineController")
+private let logger = AppLogger(subsystem: AppPaths.logSubsystem, category: "PipelineController")
 
 // MARK: - PipelineController
 

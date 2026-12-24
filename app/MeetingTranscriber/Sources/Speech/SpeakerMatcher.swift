@@ -5,7 +5,7 @@
 import Foundation
 import os.log
 
-private let logger = Logger(subsystem: AppPaths.logSubsystem, category: "SpeakerMatcher")
+private let logger = AppLogger(subsystem: AppPaths.logSubsystem, category: "SpeakerMatcher")
 
 class SpeakerMatcher {
     private let dbPath: URL

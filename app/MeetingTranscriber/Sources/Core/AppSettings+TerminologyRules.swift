@@ -1,7 +1,7 @@
 import Foundation
 import os.log
 
-private let logger = Logger(subsystem: AppPaths.logSubsystem, category: "TerminologyRules")
+private let logger = AppLogger(subsystem: AppPaths.logSubsystem, category: "TerminologyRules")
 
 /// What Settings reports about the terminology rules the next job will apply.
 enum TerminologyRulesStatus: Equatable {

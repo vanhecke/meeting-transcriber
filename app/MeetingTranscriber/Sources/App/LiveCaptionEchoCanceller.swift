@@ -3,7 +3,7 @@ import CLocalVQE
 import Foundation
 import os
 
-private let logger = Logger(subsystem: AppPaths.logSubsystem, category: "LiveTranscription")
+private let logger = AppLogger(subsystem: AppPaths.logSubsystem, category: "LiveTranscription")
 
 protocol LiveCaptionHopCancelling: AnyObject {
     var hopLength: Int { get }

@@ -1,6 +1,5 @@
 #if !APPSTORE
     import Foundation
-    import OSLog
 
     /// One unified-log entry as `GET /log` returns it.
     struct RPCLogEntry: Encodable, Sendable {
@@ -98,7 +97,7 @@
     extension DebugRPCServer {
         /// Hands `visit` the entries from `since` on, oldest first, one at a
         /// time, so the caller decides what to keep. The production reader is
-        /// `osLogStoreReader`; tests inject their own.
+        /// `diagnosticLogReader`; tests inject their own.
         typealias LogReader = @Sendable (_ since: Date, _ visit: (RPCLogEntry) -> Void) throws -> Void
 
         /// `GET /log` handler. Debug only and deliberately not under `/v1`:
@@ -151,38 +150,16 @@
             }
         }
 
-        /// This process's entries in the unified log. Needs a user that can
-        /// read its own log store; where opening or reading the store throws,
-        /// the route answers 503. That was observed once on the self-hosted CI
-        /// runner (non-admin account, under AddressSanitizer, run
-        /// 44952578295); the cause is not isolated. The diagnostics export
-        /// walks the same store with its own reader (`DiagnosticExporter`).
-        nonisolated static let osLogStoreReader: LogReader = { since, visit in
-            let store = try OSLogStore(scope: .currentProcessIdentifier)
-            let predicate = NSPredicate(
-                format: "subsystem == %@ OR subsystem BEGINSWITH %@",
-                AppPaths.logSubsystem, AppPaths.logSubsystem + ".",
-            )
-            for entry in try store.getEntries(at: store.position(date: since), matching: predicate) {
-                // Before `composedMessage`: formatting is the costly part, and
-                // `position(date:)` may not have skipped the older entries.
-                guard let log = entry as? OSLogEntryLog, log.date >= since else { continue }
+        /// This process's entries from the in-process diagnostic store.
+        /// Standard users cannot open `OSLogStore`, so `GET /log` reads the
+        /// lines `AppLogger` recorded. The diagnostics export reads the same
+        /// lines from the persistent file (`DiagnosticExporter`).
+        nonisolated static let diagnosticLogReader: LogReader = { since, visit in
+            for entry in DiagnosticLogStore.shared.snapshot(since: since) {
                 visit(RPCLogEntry(
-                    date: log.date, level: levelName(log.level),
-                    subsystem: log.subsystem, category: log.category, message: log.composedMessage,
+                    date: entry.date, level: entry.level,
+                    subsystem: entry.subsystem, category: entry.category, message: entry.message,
                 ))
-            }
-        }
-
-        nonisolated private static func levelName(_ level: OSLogEntryLog.Level) -> String {
-            switch level {
-            case .debug: "debug"
-            case .info: "info"
-            case .notice: "notice"
-            case .error: "error"
-            case .fault: "fault"
-            case .undefined: "undefined"
-            @unknown default: "undefined"
             }
         }
 

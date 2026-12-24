@@ -2,7 +2,7 @@
     import Foundation
     import os.log
 
-    private let logger = Logger(subsystem: AppPaths.logSubsystem, category: "DebugRPCServer")
+    private let logger = AppLogger(subsystem: AppPaths.logSubsystem, category: "DebugRPCServer")
 
     /// What `POST /v1/upload` needs from the app, wired in
     /// `AppState.buildDebugRPCServer`. Without a `store`, the default, the

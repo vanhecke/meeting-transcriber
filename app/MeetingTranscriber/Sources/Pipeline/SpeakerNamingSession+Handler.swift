@@ -1,7 +1,7 @@
 import Foundation
 import os.log
 
-private let logger = Logger(subsystem: AppPaths.logSubsystem, category: "SpeakerNamingSession")
+private let logger = AppLogger(subsystem: AppPaths.logSubsystem, category: "SpeakerNamingSession")
 
 /// The injected naming handler that stands in for the dialog in tests and
 /// headless runs. Split out of `SpeakerNamingSession+Late.swift` to keep both

@@ -4,7 +4,7 @@ import FluidAudio
 import Foundation
 import os
 
-private let logger = Logger(subsystem: AppPaths.logSubsystem, category: "EouStreamingCaptionSession")
+private let logger = AppLogger(subsystem: AppPaths.logSubsystem, category: "EouStreamingCaptionSession")
 
 /// Narrow seam over FluidAudio's `StreamingEouAsrManager`: the library's
 /// generic `StreamingAsrManager` protocol lacks the EOU callback and

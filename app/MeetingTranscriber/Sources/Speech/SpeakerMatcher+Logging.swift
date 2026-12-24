@@ -1,7 +1,7 @@
 import Foundation
 import os.log
 
-private let logger = Logger(subsystem: AppPaths.logSubsystem, category: "SpeakerMatcher")
+private let logger = AppLogger(subsystem: AppPaths.logSubsystem, category: "SpeakerMatcher")
 
 extension SpeakerMatcher {
     /// Forensic log for a single label match decision. Names are

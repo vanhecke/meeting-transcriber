@@ -6,7 +6,7 @@
     import os.log
     @preconcurrency import ScreenCaptureKit
 
-    private let logger = Logger(subsystem: AppPaths.logSubsystem, category: "DebugRPCServer")
+    private let logger = AppLogger(subsystem: AppPaths.logSubsystem, category: "DebugRPCServer")
 
     /// `GET /screenshot` — PNG capture of the largest allowlisted window, line-cap
     /// split from DebugRPCServer.swift.

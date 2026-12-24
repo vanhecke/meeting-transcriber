@@ -2,7 +2,7 @@ import FluidAudio
 import Foundation
 import os.log
 
-private let embeddingLogger = Logger(subsystem: AppPaths.logSubsystem, category: "FluidDiarizer+Embeddings")
+private let embeddingLogger = AppLogger(subsystem: AppPaths.logSubsystem, category: "FluidDiarizer+Embeddings")
 
 extension FluidDiarizer {
     /// Extract one 256-d centroid per active Sortformer speaker via the

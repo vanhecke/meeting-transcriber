@@ -1,7 +1,7 @@
 import Foundation
 import os.log
 
-private let logger = Logger(subsystem: AppPaths.logSubsystem, category: "MeetingTitleMatcher")
+private let logger = AppLogger(subsystem: AppPaths.logSubsystem, category: "MeetingTitleMatcher")
 
 /// Compiled idle/meeting title semantics for one `AppMeetingPattern`.
 ///

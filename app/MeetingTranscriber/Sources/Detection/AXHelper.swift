@@ -3,7 +3,7 @@
 @preconcurrency import ApplicationServices
 import os.log
 
-private let logger = Logger(subsystem: AppPaths.logSubsystem, category: "AXHelper")
+private let logger = AppLogger(subsystem: AppPaths.logSubsystem, category: "AXHelper")
 
 /// Shared Accessibility API helpers used by ParticipantReader.
 enum AXHelper {

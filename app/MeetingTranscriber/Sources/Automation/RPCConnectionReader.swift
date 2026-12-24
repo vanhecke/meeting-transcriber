@@ -3,7 +3,7 @@
     import Network
     import os.log
 
-    private let logger = Logger(subsystem: AppPaths.logSubsystem, category: "RPCConnectionReader")
+    private let logger = AppLogger(subsystem: AppPaths.logSubsystem, category: "RPCConnectionReader")
 
     /// Connection limits of `DebugRPCServer`. The defaults are the production
     /// values; tests pass smaller ones.

@@ -1,7 +1,7 @@
 import Foundation
 import os.log
 
-private let logger = Logger(subsystem: AppPaths.logSubsystem, category: "ProcessedRecordingsLedger")
+private let logger = AppLogger(subsystem: AppPaths.logSubsystem, category: "ProcessedRecordingsLedger")
 
 /// File-backed ledger of mix-file paths the pipeline is finished with, backing
 /// `PipelineQueue`'s orphan-recovery skip list.

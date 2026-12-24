@@ -1,7 +1,7 @@
 import Foundation
 import os.log
 
-private let logger = Logger(subsystem: AppPaths.logSubsystem, category: "RecordingRetention")
+private let logger = AppLogger(subsystem: AppPaths.logSubsystem, category: "RecordingRetention")
 
 /// Deletes files off the main actor.
 ///
