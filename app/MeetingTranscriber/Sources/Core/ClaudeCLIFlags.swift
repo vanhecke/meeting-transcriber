@@ -72,12 +72,13 @@ package enum ClaudeCLIFlags {
         return Self.ensuringRequiredPlumbing(flags)
     }
 
-    /// Keep `-p -` (print, prompt on stdin) and `--output-format stream-json`.
-    /// The generator writes the prompt to stdin and reads stream-json lines,
-    /// so a custom flag string that drops either of those would hang or
-    /// produce no notes.
+    /// Keep `-p -` (print, prompt on stdin), `--output-format stream-json`,
+    /// and `--verbose`. The generator writes the prompt to stdin and reads
+    /// stream-json lines, so a custom flag string that drops those would
+    /// hang or produce no notes. `--verbose` stays with stream-json because
+    /// that is the invocation the generator has always used.
     private static func ensuringRequiredPlumbing(_ flags: [String]) -> [String] {
-        ensuringStreamJSON(ensuringPrintFromStdin(flags))
+        ensuringVerbose(ensuringStreamJSON(ensuringPrintFromStdin(flags)))
     }
 
     private static func ensuringPrintFromStdin(_ flags: [String]) -> [String] {
@@ -100,11 +101,14 @@ package enum ClaudeCLIFlags {
 
     private static func ensuringStreamJSON(_ flags: [String]) -> [String] {
         var args = flags
-        if let index = args.firstIndex(of: "--output-format") {
-            if index + 1 < args.count {
+        if let index = args.firstIndex(where: { $0 == "--output-format" || $0.hasPrefix("--output-format=") }) {
+            if args[index].hasPrefix("--output-format=") {
+                args[index] = "--output-format"
+                args.insert("stream-json", at: index + 1)
+            } else if index + 1 < args.count, !args[index + 1].hasPrefix("-") {
                 args[index + 1] = "stream-json"
             } else {
-                args.append("stream-json")
+                args.insert("stream-json", at: index + 1)
             }
             return args
         }
@@ -115,6 +119,17 @@ package enum ClaudeCLIFlags {
             0
         }
         args.insert(contentsOf: ["--output-format", "stream-json"], at: min(insertAt, args.count))
+        return args
+    }
+
+    private static func ensuringVerbose(_ flags: [String]) -> [String] {
+        var args = flags
+        guard !args.contains("--verbose") else { return args }
+        if let formatIndex = args.firstIndex(of: "--output-format"), formatIndex + 1 < args.count {
+            args.insert("--verbose", at: formatIndex + 2)
+        } else {
+            args.append("--verbose")
+        }
         return args
     }
 }

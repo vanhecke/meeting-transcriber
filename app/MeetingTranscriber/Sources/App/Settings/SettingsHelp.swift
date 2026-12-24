@@ -168,9 +168,10 @@ enum SettingsHelp {
         Quote an empty value as "". A blank field uses the default. Reset puts \
         the default back.
 
-        The app always reads the prompt from stdin (-p -) and always asks for \
-        stream-json output, so those stay even if they are removed here. \
-        --no-session-persistence is still added when the selected CLI supports it.
+        The app always reads the prompt from stdin (-p -), always asks for \
+        stream-json output, and always passes --verbose, so those stay even if \
+        they are removed here. --no-session-persistence is still added when the \
+        selected CLI supports it.
 
         --tools "" and --strict-mcp-config keep the transcript from reaching \
         tools and MCP servers. On a Mac with a managed enterprise MCP config, \

@@ -44,7 +44,7 @@ final class ClaudeCLIFlagsTests: XCTestCase {
     func testMissingPrintAndStdinMarkerAreRestored() {
         XCTAssertEqual(
             ClaudeCLIFlags.resolvedArguments(from: "--model sonnet"),
-            ["-p", "-", "--output-format", "stream-json", "--model", "sonnet"],
+            ["-p", "-", "--output-format", "stream-json", "--verbose", "--model", "sonnet"],
         )
     }
 
@@ -68,5 +68,22 @@ final class ClaudeCLIFlagsTests: XCTestCase {
         let args = ClaudeCLIFlags.resolvedArguments(from: "-p - --output-format json --model sonnet")
         XCTAssertEqual(args[2], "--output-format")
         XCTAssertEqual(args[3], "stream-json")
+    }
+
+    func testOutputFormatEqualsFormIsNormalizedToStreamJSON() {
+        let args = ClaudeCLIFlags.resolvedArguments(from: "-p - --output-format=text --verbose --model sonnet")
+        XCTAssertEqual(Array(args.prefix(5)), ["-p", "-", "--output-format", "stream-json", "--verbose"])
+        XCTAssertFalse(args.contains("--output-format=text"))
+    }
+
+    func testOutputFormatWithoutAValueDoesNotOverwriteTheNextFlag() {
+        let args = ClaudeCLIFlags.resolvedArguments(from: "-p - --output-format --verbose --model sonnet")
+        XCTAssertEqual(Array(args.prefix(5)), ["-p", "-", "--output-format", "stream-json", "--verbose"])
+        XCTAssertTrue(args.contains("--model"))
+    }
+
+    func testMissingVerboseIsRestored() {
+        let args = ClaudeCLIFlags.resolvedArguments(from: "-p - --output-format stream-json --model sonnet")
+        XCTAssertTrue(args.contains("--verbose"), "arguments were: \(args)")
     }
 }
