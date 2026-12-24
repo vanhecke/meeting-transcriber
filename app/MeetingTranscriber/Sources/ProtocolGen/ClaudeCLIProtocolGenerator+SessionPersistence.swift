@@ -60,6 +60,7 @@ import Core
             }
             let arguments = Self.buildSubprocessArgs(
                 claudeBin: claudeBin, resolvedBin: resolvedBin, noSessionPersistence: answer == .listed,
+                cliFlags: cliFlags,
             )
             return (resolvedBin, arguments, environment)
         }
@@ -78,6 +79,7 @@ import Core
             guard answer == .notListed else { return nil }
             let arguments = Self.buildSubprocessArgs(
                 claudeBin: claudeBin, resolvedBin: failed.resolvedBin, noSessionPersistence: false,
+                cliFlags: cliFlags,
             )
             return (failed.resolvedBin, arguments, failed.environment)
         }
