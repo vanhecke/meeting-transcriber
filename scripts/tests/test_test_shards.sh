@@ -137,7 +137,9 @@ export FAKE_XCTEST="$TMP/bin/xctest"
 export PATH="$TMP/bin:$PATH"
 # Every case runs as a developer's machine with a scratch test home, also when
 # this harness itself runs in CI; the cases about the home set their own.
-unset GITHUB_ACTIONS RUNNER_ENVIRONMENT
+# BASH_ENV is unset too: a non-interactive bash sources it, and a startup file
+# that resets HOME would hide the fake home these cases export.
+unset GITHUB_ACTIONS RUNNER_ENVIRONMENT BASH_ENV ENV
 mkdir -p "$TMP/home"
 export CFFIXED_USER_HOME="$TMP/home"
 
@@ -149,7 +151,9 @@ setup() {
 
 # Later options win in the script, so a test can override --weights.
 run_shards() {
-    bash "$SCRIPT" run --out "$TMP/out" --weights "$TMP/weights.tsv" "$@" > "$TMP/run.log" 2>&1
+    # Keep the HOME this harness exported. A login or BASH_ENV file on the
+    # self-hosted runner would otherwise put the account home back.
+    env -u BASH_ENV -u ENV bash "$SCRIPT" run --out "$TMP/out" --weights "$TMP/weights.tsv" "$@" > "$TMP/run.log" 2>&1
 }
 
 # The run must pass, else its output is shown.
