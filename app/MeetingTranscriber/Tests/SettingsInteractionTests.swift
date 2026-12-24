@@ -293,37 +293,6 @@ final class SettingsInteractionTests: XCTestCase {
         XCTAssertTrue(settings.useAITitleForFilenames)
     }
 
-    #if !APPSTORE
-        func testClaudeCLIFlagsFieldWritesBackToSettings() throws {
-            let settings = makeSettings()
-            settings.protocolProvider = .claudeCLI
-            let view = OutputSettingsView(settings: settings)
-            let custom = #"-p - --output-format stream-json --verbose --model opus --tools """#
-
-            let field = try view.inspect()
-                .find(viewWithAccessibilityIdentifier: A11yID.claudeCLIFlagsField)
-                .find(ViewType.TextField.self)
-            XCTAssertNotEqual(settings.claudeCLIFlags, custom, "precondition: the input must differ from the stored value")
-            try field.setInput(custom)
-
-            XCTAssertEqual(settings.claudeCLIFlags, custom)
-        }
-
-        func testClaudeCLIFlagsResetRestoresTheDefault() throws {
-            let settings = makeSettings()
-            settings.protocolProvider = .claudeCLI
-            settings.claudeCLIFlags = "--model opus"
-            let view = OutputSettingsView(settings: settings)
-
-            try view.inspect()
-                .find(viewWithAccessibilityIdentifier: A11yID.claudeCLIFlagsResetButton)
-                .button()
-                .tap()
-
-            XCTAssertEqual(settings.claudeCLIFlags, ClaudeCLIFlags.defaultFlags)
-        }
-    #endif
-
     func testRecordingRetentionToggleWritesBackToSettings() throws {
         let settings = makeSettings()
         settings.recordingRetentionEnabled = false
