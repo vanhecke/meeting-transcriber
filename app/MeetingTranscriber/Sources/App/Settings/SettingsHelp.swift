@@ -1,4 +1,5 @@
 import AudioTapLib
+import Core
 import Foundation
 
 /// Short, plain-English explanations for settings options, surfaced via ``HelpBadge``.
@@ -156,6 +157,25 @@ enum SettingsHelp {
 
         The API key is optional: leave it empty to use your "claude login" session. \
         Set one only if that session can't stay signed in.
+        """
+
+    static let claudeCLIFlags =
+        """
+        Flags passed to the Claude CLI after the binary name. The default is:
+
+        \(ClaudeCLIFlags.defaultFlags)
+
+        Quote an empty value as "". A blank field uses the default. Reset puts \
+        the default back.
+
+        The app always reads the prompt from stdin (-p -), always asks for \
+        stream-json output, and always passes --verbose, so those stay even if \
+        they are removed here. --no-session-persistence is still added when the \
+        selected CLI supports it.
+
+        --tools "" and --strict-mcp-config keep the transcript from reaching \
+        tools and MCP servers. On a Mac with a managed enterprise MCP config, \
+        remove --strict-mcp-config.
         """
 
     static let noProvider =
