@@ -1,8 +1,11 @@
+import Audio
+import Core
 import Foundation
 import Observation
 import os.log
+import Pipeline
 
-private let logger = AppLogger(subsystem: AppPaths.logSubsystem, category: "CombinedRecordingExport")
+private let logger = Core.AppLogger(subsystem: AppPaths.logSubsystem, category: "CombinedRecordingExport")
 
 /// The two panels of "Export Combined Recording". A protocol so a test never
 /// builds a real `NSOpenPanel` or `NSSavePanel` (see

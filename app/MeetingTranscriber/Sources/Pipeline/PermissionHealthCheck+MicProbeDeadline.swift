@@ -12,10 +12,11 @@
 // probe on the same number, in the async shape the probe needs.
 import AudioTapLib
 @preconcurrency import AVFoundation
+import Core
 import Foundation
 import os
 
-private let logger = AppLogger(subsystem: AppPaths.logSubsystem, category: "PermissionHealthCheck")
+private let logger = Core.AppLogger(subsystem: AppPaths.logSubsystem, category: "PermissionHealthCheck")
 
 /// What the live microphone probe learned, as far as it got.
 enum MicProbeOutcome: Equatable, Sendable {

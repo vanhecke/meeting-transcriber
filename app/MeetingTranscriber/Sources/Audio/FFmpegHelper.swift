@@ -1,11 +1,12 @@
+import Core
 import Foundation
 import os.log
 import UniformTypeIdentifiers
 
-private let logger = AppLogger(subsystem: AppPaths.logSubsystem, category: "FFmpegHelper")
+private let logger = Core.AppLogger(subsystem: AppPaths.logSubsystem, category: "FFmpegHelper")
 
 /// Detects and invokes ffmpeg CLI for formats not supported by Apple frameworks (MKV, WebM).
-enum FFmpegHelper {
+package enum FFmpegHelper {
     /// Search paths for the ffmpeg binary.
     private static let searchPaths = [
         "/opt/homebrew/bin",
@@ -44,7 +45,7 @@ enum FFmpegHelper {
     }
 
     /// Whether ffmpeg is available on this system.
-    static var isAvailable: Bool {
+    package static var isAvailable: Bool {
         ffmpegPath != nil
     }
 

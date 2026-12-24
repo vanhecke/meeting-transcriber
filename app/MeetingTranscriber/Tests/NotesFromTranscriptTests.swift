@@ -1,4 +1,9 @@
+@testable import Automation
+@testable import Core
 @testable import MeetingTranscriber
+@testable import Pipeline
+@testable import ProtocolGen
+@testable import SpeechProcessing
 import ViewInspector
 import XCTest
 
@@ -350,7 +355,7 @@ final class NotesFromTranscriptTests: XCTestCase {
             let url = try transcript("20261030_0900_standup")
             var actions = MeetingNotesActions()
             actions.generate = { queue.enqueueNotes(fromTranscripts: $0) }
-            let server = DebugRPCServer(port: 0, token: "t", snapshot: { .empty }, meetingNotes: actions)
+            let server = DebugRPCServer(port: 0, token: "t", snapshot: { try RPCStateSnapshot.empty.jsonData() }, meetingNotes: actions)
             func post(_ body: String) async -> HTTPResponse {
                 await server.route(HTTPRequest(
                     method: "POST", path: "/v1/jobs/notes/generate",
@@ -366,7 +371,7 @@ final class NotesFromTranscriptTests: XCTestCase {
             let empty = await post(#"{"paths":[]}"#)
             XCTAssertEqual(empty.status, 400)
 
-            let refusing = DebugRPCServer(port: 0, token: "t") { .empty }
+            let refusing = DebugRPCServer(port: 0, token: "t") { try RPCStateSnapshot.empty.jsonData() }
             let refused = await refusing.route(HTTPRequest(
                 method: "POST", path: "/v1/jobs/notes/generate",
                 headers: ["authorization": "Bearer t"], body: Data(#"{"paths":["\#(url.path)"]}"#.utf8),

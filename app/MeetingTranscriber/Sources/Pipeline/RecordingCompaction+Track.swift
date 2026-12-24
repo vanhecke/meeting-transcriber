@@ -1,7 +1,8 @@
+import Core
 import Foundation
 import os.log
 
-private let logger = AppLogger(subsystem: AppPaths.logSubsystem, category: "RecordingCompaction")
+private let logger = Core.AppLogger(subsystem: AppPaths.logSubsystem, category: "RecordingCompaction")
 
 /// One track of an entry: its copy encoded, verified, committed under its
 /// final name and the WAV removed last (`RecordingCompaction`'s per-track

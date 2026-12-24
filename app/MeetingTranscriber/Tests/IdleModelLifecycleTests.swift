@@ -1,6 +1,8 @@
 import FluidAudio
 @testable import MeetingTranscriber
 import Observation
+@testable import Pipeline
+@testable import SpeechProcessing
 import WhisperKit
 import XCTest
 

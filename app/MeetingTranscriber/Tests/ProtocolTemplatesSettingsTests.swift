@@ -1,4 +1,6 @@
+@testable import Core
 @testable import MeetingTranscriber
+@testable import ProtocolGen
 import ViewInspector
 import XCTest
 

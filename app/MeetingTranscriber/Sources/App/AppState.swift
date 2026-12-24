@@ -1,7 +1,14 @@
 import AppKit
+import Audio
+import Automation
+import Core
+import Detection
 import Foundation
 import Observation
 import os.log
+import Pipeline
+import ProtocolGen
+import SpeechProcessing
 import UserNotifications
 
 // MARK: - AppState
@@ -211,6 +218,8 @@ final class AppState {
             queue: { [weak self] in self?.pipeline.queue },
             isRecording: { [weak self] in self?.keepsEngineForCaptions == true },
             captionsUseEngine: { [weak self] in self?.liveTranscription.captionsUseEngine == true },
+            isCapturingForCaptions: { [weak self] in self?.capturesForCaptions == true },
+            awaitsRecordingJob: { [weak self] in self?.watching.mayStillEnqueueStoppedRecording == true },
         )
 
         #if !APPSTORE
@@ -236,7 +245,7 @@ final class AppState {
         do {
             persistentLogStreamer = try PersistentDiagnosticLog.startForToday(in: directory)
         } catch {
-            AppLogger(subsystem: AppPaths.logSubsystem, category: "AppState")
+            Core.AppLogger(subsystem: AppPaths.logSubsystem, category: "AppState")
                 .error("persistent_log_writer_failed_to_start error=\(error.localizedDescription, privacy: .public)")
             persistentLogStreamer = nil
         }
@@ -282,8 +291,8 @@ final class AppState {
             tokenFile: URL?,
             port: UInt16 = DebugRPCServer.defaultPort,
         ) -> DebugRPCServer {
-            let snapshot: () -> RPCStateSnapshot = { [weak self] in
-                self?.rpcStateSnapshot() ?? RPCStateSnapshot.empty
+            let snapshot: () throws -> Data = { [weak self] in
+                try (self?.rpcStateSnapshot() ?? RPCStateSnapshot.empty).jsonData()
             }
             let skipNaming: () -> Void = { [weak self] in
                 Task { @MainActor in
@@ -347,6 +356,7 @@ final class AppState {
                 enqueueFile: enqueueFile,
                 enqueueFiles: enqueueFilesRPC,
                 enqueueReturningIDs: enqueueReturningIDs,
+                finishedJobs: { [weak self] in self?.pipeline.finishedJobs() ?? [] },
                 jobStatus: jobStatus,
                 namingStatus: naming.status,
                 confirmNaming: naming.confirm,
@@ -356,6 +366,8 @@ final class AppState {
                 watchControl: watch.control,
                 recordStatus: record.status,
                 recordControl: record.control,
+                micMute: { [weak self] action in self?.handleMicMute(action) ?? .unavailable },
+                captions: captionsRPCActions(),
                 meetingNotes: meetingNotesRPCActions(),
                 uploads: uploadRPCActions(),
             )

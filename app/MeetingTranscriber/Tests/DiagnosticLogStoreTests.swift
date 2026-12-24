@@ -1,5 +1,7 @@
 @testable import AudioTapLib
+@testable import Core
 @testable import MeetingTranscriber
+import os.log
 import XCTest
 
 final class DiagnosticLogStoreTests: XCTestCase {
@@ -71,7 +73,7 @@ final class DiagnosticLogStoreTests: XCTestCase {
 
     func testAppLoggerRecordsPrivateMarkerWithoutTheSecret() {
         let store = DiagnosticLogStore()
-        let logger = AppLogger(
+        let logger = Core.AppLogger(
             subsystem: AppPaths.logSubsystem, category: "DiagnosticLogStoreTests", store: store,
         )
         logger.error("visible <private>")
@@ -81,7 +83,7 @@ final class DiagnosticLogStoreTests: XCTestCase {
 
     func testUnannotatedStringIsPrivateAndPublicStringStaysVisible() {
         let store = DiagnosticLogStore()
-        let logger = AppLogger(
+        let logger = Core.AppLogger(
             subsystem: AppPaths.logSubsystem, category: "DiagnosticLogStoreTests", store: store,
         )
         let secret = "meeting-title-secret"

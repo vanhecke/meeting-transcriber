@@ -1,5 +1,9 @@
+@testable import Audio
 import AudioTapLib
+@testable import Core
 @testable import MeetingTranscriber
+@testable import Pipeline
+@testable import SpeechProcessing
 import XCTest
 
 /// A re-run moves its job to `.diarizing` before it returns, so it has to be

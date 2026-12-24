@@ -1,6 +1,12 @@
+@testable import Audio
+@testable import Core
+
 // swiftlint:disable file_length
 @testable import MeetingTranscriber
 import os
+@testable import Pipeline
+@testable import ProtocolGen
+@testable import SpeechProcessing
 import XCTest
 
 @MainActor

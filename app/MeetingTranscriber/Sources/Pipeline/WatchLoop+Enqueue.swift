@@ -1,10 +1,13 @@
+import Audio
+import Core
+
 // Where a recording goes once it has stopped: the pipeline queue, or the
 // record-only output folder. Split out of `WatchLoop.swift` to keep that file
 // under the line cap; nothing here touches the loop's private state.
 import Foundation
 import os.log
 
-private let logger = AppLogger(subsystem: AppPaths.logSubsystem, category: "WatchLoop")
+private let logger = Core.AppLogger(subsystem: AppPaths.logSubsystem, category: "WatchLoop")
 
 extension WatchLoop {
     /// Stop `recorder` and enqueue what it recorded, with the file work off

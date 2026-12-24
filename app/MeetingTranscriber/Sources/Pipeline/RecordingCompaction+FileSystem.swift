@@ -1,7 +1,9 @@
+import Audio
+import Core
 import Foundation
 import os.log
 
-private let logger = AppLogger(subsystem: AppPaths.logSubsystem, category: "RecordingCompaction")
+private let logger = Core.AppLogger(subsystem: AppPaths.logSubsystem, category: "RecordingCompaction")
 
 /// The live file-system steps of a compaction run and the sweep of leftover
 /// partial copies.

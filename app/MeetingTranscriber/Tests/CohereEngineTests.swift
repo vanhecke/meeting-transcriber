@@ -1,6 +1,10 @@
+@testable import Audio
 import AudioTapLib
+@testable import Core
 import FluidAudio
 @testable import MeetingTranscriber
+@testable import Pipeline
+@testable import SpeechProcessing
 import XCTest
 
 /// `CohereEngine` without a model: the CoreML load and the decode are

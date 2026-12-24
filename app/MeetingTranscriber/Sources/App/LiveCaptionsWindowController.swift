@@ -1,8 +1,9 @@
 import AppKit
+import Core
 import os
 import SwiftUI
 
-private let logger = AppLogger(subsystem: AppPaths.logSubsystem, category: "LiveCaptionsWindowController")
+private let logger = Core.AppLogger(subsystem: AppPaths.logSubsystem, category: "LiveCaptionsWindowController")
 
 /// Borderless, click-through, status-bar-level NSPanel that hosts the live
 /// caption-bar overlay. By default sits above regular app windows and
@@ -53,9 +54,18 @@ final class LiveCaptionsWindowController {
     private var moveObserver: (any NSObjectProtocol)?
 
     /// Where the panel origin is persisted. Production passes nothing and
-    /// gets `.standard`; tests inject a suite so they never touch the real
+    /// gets `.standard`; tests inject their own so they never touch the real
     /// saved position.
     private let defaults: UserDefaults
+
+    /// The saved origin, or nil when none was ever saved. Read from `defaults`
+    /// once, at init, and owned here from then on: this controller is the only
+    /// writer of the key, and a `UserDefaults` read right after a second write
+    /// can still return the previous value (seen on a CI machine), which would
+    /// open the bar where the system had put it instead of where it was
+    /// dropped. No screen check: `apply` re-centres it whether or not that
+    /// screen is attached right now.
+    private var savedOrigin: CGPoint?
 
     private static let bottomMargin: CGFloat = 60
 
@@ -94,6 +104,7 @@ final class LiveCaptionsWindowController {
         self.state = state
         self.size = size
         self.defaults = defaults
+        savedOrigin = Self.storedOrigin(in: defaults)
         self.buttonPressed = buttonPressed
         self.mouseLocation = mouseLocation
         self.screens = screens
@@ -151,7 +162,7 @@ final class LiveCaptionsWindowController {
         dragTranslation = nil
         droppedOrigin = nil
         state.setSize(size)
-        if let saved = storedOrigin() {
+        if let saved = savedOrigin {
             persistOrigin(Self.resizedFrame(NSRect(origin: saved, size: previous.panelSize), to: size).origin)
         }
         if let panel {
@@ -227,7 +238,7 @@ final class LiveCaptionsWindowController {
     /// the panel is reused across recordings. The move this `setFrame` posts
     /// is not saved (see `place`).
     private func positionAtSavedOrDefault(_ panel: NSPanel) {
-        let saved = storedOrigin().flatMap { stored in
+        let saved = savedOrigin.flatMap { stored in
             CaptionBarPlacement.restoredOrigin(stored, size: size, screens: screens())
         }
         place(panel, at: saved ?? defaultBottomCentreOrigin())
@@ -248,16 +259,15 @@ final class LiveCaptionsWindowController {
         )
     }
 
-    /// The saved origin, or nil when none was ever persisted. No screen check:
-    /// `apply` re-centres it whether or not that screen is attached right now.
-    private func storedOrigin() -> CGPoint? {
-        guard let dict = defaults.dictionary(forKey: Self.originDefaultsKey),
+    private static func storedOrigin(in defaults: UserDefaults) -> CGPoint? {
+        guard let dict = defaults.dictionary(forKey: originDefaultsKey),
               let x = dict["x"] as? Double, let y = dict["y"] as? Double
         else { return nil }
         return CGPoint(x: x, y: y)
     }
 
     private func persistOrigin(_ origin: CGPoint) {
+        savedOrigin = origin
         defaults.set(
             ["x": origin.x, "y": origin.y],
             forKey: Self.originDefaultsKey,
@@ -372,11 +382,17 @@ final class LiveCaptionsWindowController {
         dragTranslation?.lastOrigin = panel.frame.origin
     }
 
-    /// Holds where the drag left the panel and, when the system already moved
-    /// it before this mouse-up was handled, puts it back at once.
+    /// Saves and holds where the drag left the panel and, when the system
+    /// already moved it before this mouse-up was handled, puts it back at once.
+    /// Saved wherever the panel stands now: a system move handled while the
+    /// button still read down was saved as the drag's, and may be reverted by
+    /// now. The drop itself, not the restored origin, so a screen that is
+    /// smaller or gone for a moment does not overwrite the user's choice;
+    /// until it is back, `show()` clamps the drop or uses the default position.
     private func endDrag(_ panel: NSPanel) {
         dragSession.mouseUp()
         if let dropped = dragTranslation?.lastOrigin {
+            persistOrigin(dropped)
             holdDroppedOrigin(dropped)
             if panel.frame.origin != dropped { undoRelocation(of: panel, to: dropped) }
         }
@@ -384,16 +400,12 @@ final class LiveCaptionsWindowController {
     }
 
     /// Puts a panel the system moved after a drop back where the drag left
-    /// it, through `restoredOrigin` so a screen that has gone is not reused,
-    /// and saves the drop itself: a system move handled while the button
-    /// still read down was saved as the drag's. The drop, not the restored
-    /// origin, so a screen that is smaller for a moment does not overwrite
-    /// the user's choice; `show()` clamps it again if it still has to.
+    /// it, through `restoredOrigin` so a screen that has gone is not reused.
+    /// Saves nothing: `endDrag` saved the drop.
     private func undoRelocation(of panel: NSPanel, to dropped: CGPoint) {
         guard let origin = CaptionBarPlacement.restoredOrigin(dropped, size: size, screens: screens()),
               origin != panel.frame.origin else { return }
         place(panel, at: origin)
-        persistOrigin(dropped)
     }
 
     private func holdDroppedOrigin(_ origin: CGPoint) {

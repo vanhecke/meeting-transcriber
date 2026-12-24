@@ -1,9 +1,12 @@
+import Audio
 import AudioTapLib
 import CLocalVQE
+import Core
 import Foundation
 import os
+import SpeechProcessing
 
-private let logger = AppLogger(subsystem: AppPaths.logSubsystem, category: "LiveTranscription")
+private let logger = Core.AppLogger(subsystem: AppPaths.logSubsystem, category: "LiveTranscription")
 
 protocol LiveCaptionHopCancelling: AnyObject {
     var hopLength: Int { get }

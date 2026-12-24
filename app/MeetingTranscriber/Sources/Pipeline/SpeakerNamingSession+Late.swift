@@ -1,8 +1,11 @@
+import Audio
 import AudioTapLib
+import Core
 import Foundation
 import os.log
+import SpeechProcessing
 
-private let logger = AppLogger(subsystem: AppPaths.logSubsystem, category: "SpeakerNamingSession")
+private let logger = Core.AppLogger(subsystem: AppPaths.logSubsystem, category: "SpeakerNamingSession")
 
 /// Late-confirm and late re-diarization paths — the speaker-naming work that
 /// happens after the pipeline already reached `.speakerNamingPending`. Split

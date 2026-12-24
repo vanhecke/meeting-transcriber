@@ -1,5 +1,8 @@
+@testable import Audio
 import AVFoundation
 @testable import MeetingTranscriber
+@testable import Pipeline
+@testable import SpeechProcessing
 import XCTest
 
 /// Runs an imported file through the real pipeline (resample, Parakeet,

@@ -1,6 +1,8 @@
+@testable import Audio
 import AudioTapLib
 import FluidAudio
 @testable import MeetingTranscriber
+@testable import SpeechProcessing
 import XCTest
 
 /// Empirical resolution of a code-review concern: the production session

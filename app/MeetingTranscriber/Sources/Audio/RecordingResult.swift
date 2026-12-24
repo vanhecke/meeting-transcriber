@@ -2,17 +2,40 @@ import AudioTapLib
 import Foundation
 
 /// Result of a recording session.
-struct RecordingResult {
-    let mixPath: URL
-    let appPath: URL?
-    let micPath: URL?
-    let micDelay: TimeInterval
+package struct RecordingResult {
+    package let mixPath: URL
+    package let appPath: URL?
+    package let micPath: URL?
+    package let micDelay: TimeInterval
     /// Wall-clock time recording started, captured directly in `start()`.
     /// Not derived from `systemUptime` (which doesn't advance during sleep, so
     /// a meeting spanning a sleep would skew the anchor): this is exact.
-    let recordingStartDate: Date
+    package let recordingStartDate: Date
+    /// Wall-clock time the capture was stopped, before the tracks are read back
+    /// and mixed. Never before `recordingStartDate`: a clock stepped back during
+    /// the recording (NTP correcting a fast one) would otherwise hand a consumer
+    /// of the sidecar a negative duration.
+    package let recordingStopDate: Date
     /// The stretches of the mic track the user muted, in seconds of that track.
-    var micMuteIntervals: [MicMuteInterval] = []
+    package internal(set) var micMuteIntervals: [MicMuteInterval]
+
+    init(
+        mixPath: URL,
+        appPath: URL?,
+        micPath: URL?,
+        micDelay: TimeInterval,
+        recordingStartDate: Date,
+        recordingStopDate: Date,
+        micMuteIntervals: [MicMuteInterval] = [],
+    ) {
+        self.mixPath = mixPath
+        self.appPath = appPath
+        self.micPath = micPath
+        self.micDelay = micDelay
+        self.recordingStartDate = recordingStartDate
+        self.recordingStopDate = max(recordingStopDate, recordingStartDate)
+        self.micMuteIntervals = micMuteIntervals
+    }
 }
 
 /// The format `buildRecording` should expect the app track to arrive in, passed

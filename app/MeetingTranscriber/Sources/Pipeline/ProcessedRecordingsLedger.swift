@@ -1,7 +1,9 @@
+import Audio
+import Core
 import Foundation
 import os.log
 
-private let logger = AppLogger(subsystem: AppPaths.logSubsystem, category: "ProcessedRecordingsLedger")
+private let logger = Core.AppLogger(subsystem: AppPaths.logSubsystem, category: "ProcessedRecordingsLedger")
 
 /// File-backed ledger of mix-file paths the pipeline is finished with, backing
 /// `PipelineQueue`'s orphan-recovery skip list.
@@ -24,7 +26,7 @@ private let logger = AppLogger(subsystem: AppPaths.logSubsystem, category: "Proc
 /// A value type with no back-references into queue state, so it needs no
 /// delegate. It self-ensures `logDir` before writes (creating it only when
 /// absent) rather than sharing the queue's cached `logDirCreated` flag.
-struct ProcessedRecordingsLedger {
+package struct ProcessedRecordingsLedger {
     let logDir: URL
 
     var path: URL {

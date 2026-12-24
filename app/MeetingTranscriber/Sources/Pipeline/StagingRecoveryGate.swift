@@ -1,3 +1,6 @@
+import Audio
+import Core
+
 // One staging recovery at a time in this process, each judging file ages from
 // when it was asked for.
 //
@@ -21,7 +24,7 @@
 import Foundation
 import os.log
 
-enum StagingRecoveryGate {
+package enum StagingRecoveryGate {
     private static let queue = DispatchQueue(label: "com.meetingtranscriber.staging-recovery", qos: .utility)
 
     /// The staging recovery production runs on each queue build: create the
@@ -35,7 +38,7 @@ enum StagingRecoveryGate {
     /// mix too, and the orphan scan would never queue it. Inside the gate, so
     /// an overlapping recovery cannot re-mix between this one's check for a
     /// ledger and its listing of the folder.
-    static func recover(
+    package static func recover(
         in staging: URL,
         seeding ledger: ProcessedRecordingsLedger,
         requestedAt: Date = Date(),
@@ -63,4 +66,4 @@ enum StagingRecoveryGate {
     }
 }
 
-private let logger = AppLogger(subsystem: AppPaths.logSubsystem, category: "StagingRecovery")
+private let logger = Core.AppLogger(subsystem: AppPaths.logSubsystem, category: "StagingRecovery")

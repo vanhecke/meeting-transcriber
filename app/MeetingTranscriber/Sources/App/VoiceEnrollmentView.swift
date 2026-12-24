@@ -1,4 +1,8 @@
 import AppKit
+import Audio
+import Core
+import Pipeline
+import SpeechProcessing
 import SwiftUI
 import UniformTypeIdentifiers
 

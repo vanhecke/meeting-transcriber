@@ -1,4 +1,8 @@
+@testable import Audio
+@testable import Core
+@testable import Detection
 @testable import MeetingTranscriber
+@testable import Pipeline
 import XCTest
 
 /// Tests for `WatchLoop.waitForMeetingEnd`'s async timing paths. Driven

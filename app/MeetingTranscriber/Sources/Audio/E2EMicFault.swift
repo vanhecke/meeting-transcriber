@@ -1,3 +1,5 @@
+import Core
+
 #if E2E_FAULT_INJECTION
     import AudioTapLib
     import Foundation
@@ -44,7 +46,7 @@
                 return .withholdingBuffers(after: deliverySecondsBeforeStall)
 
             case let other?:
-                AppLogger(subsystem: AppPaths.logSubsystem, category: "E2EMicFault").error(
+                Core.AppLogger(subsystem: AppPaths.logSubsystem, category: "E2EMicFault").error(
                     "[debug-fault] unknown \(environmentKey, privacy: .public)=\(other, privacy: .public), injecting no fault",
                 )
                 return nil

@@ -1,6 +1,8 @@
+@testable import Audio
 import AudioTapLib
 @testable import MeetingTranscriber
 import os
+@testable import SpeechProcessing
 import XCTest
 
 @MainActor

@@ -1,4 +1,7 @@
+@testable import Core
 @testable import MeetingTranscriber
+@testable import Pipeline
+@testable import SpeechProcessing
 import UserNotifications
 import ViewInspector
 import XCTest

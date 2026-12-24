@@ -1,5 +1,10 @@
+@testable import Audio
 import AudioTapLib
+@testable import Core
 @testable import MeetingTranscriber
+@testable import Pipeline
+@testable import ProtocolGen
+@testable import SpeechProcessing
 import XCTest
 
 // The shared harness for driving `SpeakerNamingSession` directly against a mock

@@ -1,4 +1,6 @@
+import Audio
 import AudioTapLib
+import Core
 
 /// The notification copy `ChannelHealthController` posts: title, body and
 /// Focus behaviour for each capture fault, and the body for a recording that
@@ -281,10 +283,11 @@ extension ChannelHealthController {
     /// app-audio channel is restarted only by a change of output device.
     ///
     /// A first start that timed out (issue #778, `startTimedOut`) gets its own
-    /// copy, because nothing was restarted. What is recorded is only that the
-    /// call did not return within the deadline, not that it is still out: a
-    /// later return does not update the flag. So the copy says what was
-    /// observed: no answer within the deadline, the recording going on
+    /// copy, because no running capture was restarted. It is posted once the
+    /// microphone is given up (issue #1092): the call did not come back in
+    /// time, or it did and the one recovery failed or waited in vain for the
+    /// app track. The flag does not say which, so the copy says what was
+    /// observed in all of them: no answer within the deadline, the recording going on
     /// without the microphone, and the app not responding for as long as it
     /// waited. No remedy: that restarting the app clears the call is not
     /// measured, and the next recording may simply work. No claim about CPU or

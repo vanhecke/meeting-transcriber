@@ -1,11 +1,12 @@
 @preconcurrency import AVFoundation
+import Core
 import os.log
 
-private let frameReadsLogger = AppLogger(subsystem: AppPaths.logSubsystem, category: "AudioMixer")
+private let frameReadsLogger = Core.AppLogger(subsystem: AppPaths.logSubsystem, category: "AudioMixer")
 
 /// Reading a span of an `AVAudioFile` a chunk at a time, split out of
 /// `AudioMixer.swift` to keep that file under the `file_length` limit.
-extension AudioMixer {
+package extension AudioMixer {
     /// Frames one read of `readFrames` asks for.
     private static let readChunkFrames = 65536
 

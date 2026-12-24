@@ -1,13 +1,17 @@
+// swiftlint:disable file_length - at the 600-line cap before `import Core` was added for the
+// module cut; splitting the file is a move, which belongs in a change of its own.
+import Core
+
 #if !APPSTORE
     import Foundation
     import Network
     import os.log
 
-    private let logger = AppLogger(subsystem: AppPaths.logSubsystem, category: "RPCConnectionReader")
+    private let logger = Core.AppLogger(subsystem: AppPaths.logSubsystem, category: "RPCConnectionReader")
 
     /// Connection limits of `DebugRPCServer`. The defaults are the production
     /// values; tests pass smaller ones.
-    struct RPCConnectionLimits {
+    package struct RPCConnectionLimits {
         /// Bytes a refused request may still push before the connection is
         /// closed with them unread. Draining lets the client finish writing and
         /// read the status; closing earlier with unread bytes makes the kernel

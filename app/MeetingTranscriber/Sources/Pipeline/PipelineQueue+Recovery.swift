@@ -1,7 +1,11 @@
+// swiftlint:disable file_length - at the 600-line cap before `import Core` was added for the
+// module cut; splitting the file is a move, which belongs in a change of its own.
+import Audio
+import Core
 import Foundation
 import os.log
 
-private let logger = AppLogger(subsystem: AppPaths.logSubsystem, category: "PipelineQueue")
+private let logger = Core.AppLogger(subsystem: AppPaths.logSubsystem, category: "PipelineQueue")
 
 /// Snapshot restore for `PipelineQueue`, split out of `PipelineQueue.swift` so
 /// the primary class body drops under the `type_body_length` lint cap. Orphan
@@ -33,7 +37,7 @@ extension PipelineQueue {
     /// reaches into a folder whose security scope died with the old queue.
     /// Failed jobs are kept, because the restore keeps them and a retry is
     /// what cleans up after them.
-    func adoptJobs(of replaced: PipelineQueue) {
+    package func adoptJobs(of replaced: PipelineQueue) {
         // A write the replaced queue still owes is left to land. Both queues
         // write through the one `PipelineSnapshotStore` for this file, so it
         // lands before anything this queue saves, and what it holds is the
@@ -98,7 +102,7 @@ extension PipelineQueue {
     /// Load pipeline queue from the JSON snapshot written by `saveSnapshot()`.
     /// Resets in-progress jobs to `.waiting`, discards `.done` jobs, and drops
     /// jobs whose `mixPath` no longer exists on disk.
-    func loadSnapshot() {
+    package func loadSnapshot() {
         var loaded: [PipelineJob]
         do {
             // A state saved but not yet on disk is the newer one: a queue that
@@ -294,7 +298,7 @@ extension PipelineQueue {
             try await generateProtocol(
                 jobID: job.id, transcript: transcript, title: job.meetingTitle,
                 protocolsDir: transcriptPath.deletingLastPathComponent(),
-                speakerNames: job.notionExportSpeakerNames ?? [],
+                speakerNames: job.notesSpeakerNames ?? job.notionExportSpeakerNames ?? [],
                 // It was interrupted generating a protocol, so it owes one.
                 transcriptIsTheOutputWithoutAProvider: false,
             )
@@ -505,7 +509,7 @@ extension PipelineQueue {
     ///   there is one, and a retried job that is then cancelled leaves without
     ///   a new record, so the old error would be served for it again.
     @discardableResult
-    func retryJob(id: UUID) -> Bool {
+    package func retryJob(id: UUID) -> Bool {
         guard canRetryJob(id: id), let index = jobs.firstIndex(where: { $0.id == id }) else { return false }
         guard Self.sourceAudioExists(for: jobs[index]) else {
             noteRetryAudioMissing(at: index)
@@ -544,7 +548,7 @@ extension PipelineQueue {
     ///
     /// Never for a job that owns an upload: its file was deleted when it
     /// failed (`deleteUploadIfUnused`), so a retry could only report it gone.
-    func canRetryJob(id: UUID) -> Bool {
+    package func canRetryJob(id: UUID) -> Bool {
         guard let job = jobs.first(where: { $0.id == id }), job.state == .error,
               Self.sourceAudio(for: job) != nil, uploadedAudio(of: job) == nil else { return false }
         return !audioIsHeldElsewhere(for: job)

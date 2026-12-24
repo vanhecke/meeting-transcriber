@@ -1,12 +1,14 @@
 // `@preconcurrency import ScreenCaptureKit`: SCShareableContent isn't
 // Sendable on macos-26 SDK; call sites are @MainActor so it's safe.
+import Core
+
 #if !APPSTORE
     import AppKit
     import Foundation
     import os.log
     @preconcurrency import ScreenCaptureKit
 
-    private let logger = AppLogger(subsystem: AppPaths.logSubsystem, category: "DebugRPCServer")
+    private let logger = Core.AppLogger(subsystem: AppPaths.logSubsystem, category: "DebugRPCServer")
 
     /// `GET /screenshot` — PNG capture of the largest allowlisted window, line-cap
     /// split from DebugRPCServer.swift.

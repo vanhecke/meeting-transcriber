@@ -1,9 +1,15 @@
+import Audio
+import Core
+
 // swiftlint:disable file_length
 import Foundation
 import Observation
 import os.log
+import Pipeline
+import ProtocolGen
+import SpeechProcessing
 
-private let logger = AppLogger(subsystem: AppPaths.logSubsystem, category: "PipelineController")
+private let logger = Core.AppLogger(subsystem: AppPaths.logSubsystem, category: "PipelineController")
 
 // MARK: - PipelineController
 
@@ -359,6 +365,7 @@ final class PipelineController {
                     includeFullTranscriptInProtocol: settings.includeFullTranscriptInProtocol,
                     saveRawTranscriptSeparately: settings.saveRawTranscriptSeparately,
                     useAITitleForFilenames: settings.useAITitleForFilenames,
+                    addFrontmatterToNotes: settings.addFrontmatterToNotes,
                 )
             },
             // The setting as chosen, also when its file is gone: the run then
@@ -573,6 +580,24 @@ final class PipelineController {
             return JobStatusDTO(job: job)
         }
         return terminalJobStore.lookup(jobID: id)
+    }
+
+    /// Finished jobs available for discovery, including queued jobs whose store
+    /// records were evicted. Prefer the queue as with the single-job lookup.
+    func finishedJobs() -> [JobStatusDTO] {
+        let liveJobs = Dictionary(queue.jobs.map { ($0.id.uuidString, $0) }) { first, _ in first }
+        let records = terminalJobStore.records
+        let storedIDs = Set(records.map(\.jobID))
+        let stored = records.compactMap { record -> JobStatusDTO? in
+            guard let job = liveJobs[record.jobID] else { return record }
+            return job.state.isTerminal ? JobStatusDTO(job: job) : nil
+        }
+        let finishedInQueue = queue.jobs
+            .filter { $0.state.isTerminal && !storedIDs.contains($0.id.uuidString) }
+            .map(JobStatusDTO.init(job:))
+        // Timestamps are normalized UTC strings with fixed precision. A stable
+        // sort keeps undated store records ahead of undated queue-only jobs.
+        return (stored + finishedInQueue).sorted { ($0.finishedAt ?? "") > ($1.finishedAt ?? "") }
     }
 
     // MARK: - Speaker naming (automation API)

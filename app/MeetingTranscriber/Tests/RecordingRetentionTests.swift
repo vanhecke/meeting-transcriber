@@ -1,5 +1,9 @@
+@testable import Audio
+@testable import Core
+
 // swiftlint:disable file_length
 @testable import MeetingTranscriber
+@testable import Pipeline
 import XCTest
 
 /// The registry and the cleaner that acts on it, against real files in a

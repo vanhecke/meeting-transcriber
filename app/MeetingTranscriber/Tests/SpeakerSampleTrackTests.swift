@@ -1,4 +1,6 @@
 @testable import MeetingTranscriber
+@testable import Pipeline
+@testable import SpeechProcessing
 import XCTest
 
 /// A speaker's sample in the naming dialog plays from their own track, not

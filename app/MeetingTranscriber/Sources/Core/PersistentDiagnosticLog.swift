@@ -15,10 +15,10 @@ private let logger = AppLogger(
 /// The writer used to be a `log stream` subprocess. macOS 26 refuses that
 /// command, and `OSLogStore`, to a standard (non-admin) user, so the store
 /// now records lines in-process as they are logged.
-enum PersistentDiagnosticLog {
+package enum PersistentDiagnosticLog {
     /// `~/Library/Logs/MeetingTranscriber/` — Apple convention, picked up
     /// by Console.app's "Log Reports" tab and not auto-cleaned by macOS.
-    static var logDirectory: URL {
+    package static var logDirectory: URL {
         let logs = FileManager.default
             .urls(for: .libraryDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("Logs", isDirectory: true)
@@ -100,7 +100,7 @@ enum PersistentDiagnosticLog {
     /// Convenience: open today's log file as the store target. Returns the
     /// running streamer so the caller can stop it on app shutdown.
     @discardableResult
-    static func startForToday(in directory: URL = logDirectory) throws -> Streamer {
+    package static func startForToday(in directory: URL = logDirectory) throws -> Streamer {
         let streamer = Streamer(logDirectory: directory)
         try streamer.start()
         return streamer
@@ -118,7 +118,7 @@ enum PersistentDiagnosticLog {
         ///
         /// SIGTERM is enough: `log stream` exits cleanly on it. Best-effort: a
         /// `ps` failure is logged and ignored.
-        static func reapOrphans() async {
+        package static func reapOrphans() async {
             let victims = await orphanPids(processTable: snapshotProcessTable(), ownPid: getpid())
             for pid in victims {
                 logger.info("reaping orphaned log stream pid=\(pid, privacy: .public)")
@@ -203,7 +203,7 @@ enum PersistentDiagnosticLog {
     /// Delete diagnostic-log files older than `retentionDays`. Non-matching files
     /// (anything not `diagnostics-YYYY-MM-DD.log`) are left alone. Safe to call
     /// multiple times; idempotent. Silently no-ops if the directory is missing.
-    static func cleanup(
+    package static func cleanup(
         in directory: URL = logDirectory,
         retentionDays: Int = defaultRetentionDays,
     ) {
@@ -230,20 +230,20 @@ enum PersistentDiagnosticLog {
     ///
     /// `@unchecked Sendable` because `AppState` holds it across isolation
     /// domains; start/stop/append are serialised by the store's lock.
-    final class Streamer: @unchecked Sendable {
+    package final class Streamer: @unchecked Sendable {
         private let logDirectory: URL
         private let store: DiagnosticLogStore
         private var _isRunning = false
         private let lock = NSLock()
 
         /// Thread-safe view of the running flag.
-        var isRunning: Bool {
+        package var isRunning: Bool {
             lock.lock()
             defer { lock.unlock() }
             return _isRunning
         }
 
-        init(
+        package init(
             logDirectory: URL = PersistentDiagnosticLog.logDirectory,
             store: DiagnosticLogStore = .shared,
         ) {
@@ -251,7 +251,7 @@ enum PersistentDiagnosticLog {
             self.store = store
         }
 
-        func start() throws {
+        package func start() throws {
             lock.lock()
             defer { lock.unlock() }
             guard !_isRunning else { return }
@@ -266,7 +266,7 @@ enum PersistentDiagnosticLog {
             store.appendRaw(data)
         }
 
-        func stop() {
+        package func stop() {
             lock.lock()
             defer { lock.unlock() }
             guard _isRunning else { return }

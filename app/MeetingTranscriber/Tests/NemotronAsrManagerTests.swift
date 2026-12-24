@@ -1,5 +1,7 @@
+@testable import Core
 @testable import MeetingTranscriber
 import os
+@testable import SpeechProcessing
 import XCTest
 
 final class NemotronAsrManagerTests: XCTestCase {
@@ -182,6 +184,6 @@ final class NemotronAsrManagerTests: XCTestCase {
     private static func managerSource(file: StaticString = #filePath) -> URL {
         URL(fileURLWithPath: "\(file)")
             .deletingLastPathComponent().deletingLastPathComponent()
-            .appendingPathComponent("Sources/Speech/NemotronAsrManager.swift")
+            .appendingPathComponent("Sources/SpeechProcessing/NemotronAsrManager.swift")
     }
 }

@@ -1,5 +1,8 @@
+@testable import Core
+@testable import Detection
 import Foundation
 @testable import MeetingTranscriber
+@testable import Pipeline
 
 /// A meeting for tests that need one but do not care what it is.
 func makeTestMeeting(pid: pid_t = 4242) -> DetectedMeeting {

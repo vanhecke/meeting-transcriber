@@ -1,8 +1,10 @@
+import Audio
 import AudioTapLib
+import Core
 import Foundation
 import os.log
 
-private let logger = AppLogger(subsystem: AppPaths.logSubsystem, category: "PipelineQueue")
+private let logger = Core.AppLogger(subsystem: AppPaths.logSubsystem, category: "PipelineQueue")
 
 /// Orphaned-recording recovery for `PipelineQueue`: the staging scan for
 /// recordings no job tracks, and the jobs it creates for them. Its own file
@@ -31,7 +33,7 @@ extension PipelineQueue {
     /// detached task — startup callers don't block the UI on a potentially
     /// slow filesystem (e.g. iCloud-backed recordings dir). Mutations to
     /// `jobs` and the snapshot still happen on the main actor.
-    func recoverOrphanedRecordings(
+    package func recoverOrphanedRecordings(
         recordingsDir: URL,
         maxAge: TimeInterval = 86400,
     ) async {

@@ -1,5 +1,8 @@
+@testable import Audio
 import AudioTapLib
 @testable import MeetingTranscriber
+@testable import Pipeline
+@testable import SpeechProcessing
 import XCTest
 
 /// The recording sidecar (`<stem>_recording.json`) of a dual-source recording

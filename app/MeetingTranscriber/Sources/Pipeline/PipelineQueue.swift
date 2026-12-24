@@ -1,16 +1,32 @@
+import Audio
+import Core
+
 // swiftlint:disable file_length
 import Foundation
 import os.log
+import ProtocolGen
+import SpeechProcessing
 
-private let logger = AppLogger(subsystem: AppPaths.logSubsystem, category: "PipelineQueue")
+private let logger = Core.AppLogger(subsystem: AppPaths.logSubsystem, category: "PipelineQueue")
 
 /// Output policy captured when a job enters the queue. Capturing it per job
 /// means a Settings change applies to the next recording without changing the
 /// privacy semantics of a recording that is already being processed.
-struct TranscriptOutputOptions {
+package struct TranscriptOutputOptions {
     let includeFullTranscriptInProtocol: Bool
     let saveRawTranscriptSeparately: Bool
     let useAITitleForFilenames: Bool
+    let addFrontmatterToNotes: Bool
+
+    package init(
+        includeFullTranscriptInProtocol: Bool, saveRawTranscriptSeparately: Bool, useAITitleForFilenames: Bool,
+        addFrontmatterToNotes: Bool = false,
+    ) {
+        self.includeFullTranscriptInProtocol = includeFullTranscriptInProtocol
+        self.saveRawTranscriptSeparately = saveRawTranscriptSeparately
+        self.useAITitleForFilenames = useAITitleForFilenames
+        self.addFrontmatterToNotes = addFrontmatterToNotes
+    }
 }
 
 /// Raw diarization output for one run of the diarize loop. `combined` is the
@@ -28,29 +44,29 @@ struct DiarizationRun {
 @MainActor
 @Observable
 // swiftlint:disable:next attributes type_body_length
-class PipelineQueue {
+package class PipelineQueue {
     /// Internal setter (not `private(set)`) because the stage and recovery
     /// extension methods in sibling files (PipelineQueue+Stages.swift,
     /// PipelineQueue+Recovery.swift) mutate jobs across the file boundary:
     /// in-place field updates, snapshot restore (whole-array assign), and
     /// recovery appends.
-    var jobs: [PipelineJob] = []
+    package internal(set) var jobs: [PipelineJob] = []
     @ObservationIgnored private var menuTrackingDepth = 0
     @ObservationIgnored private var expiredCompletedJobIDs: Set<UUID> = []
     @ObservationIgnored private var completedJobRemovalTokens: [UUID: UUID] = [:]
     /// Fires for every finished export, first attempt or retry, with the short
     /// failure cause or nil on success.
-    @ObservationIgnored var onNotionExportFinished: ((PipelineJob, String?) -> Void)?
+    @ObservationIgnored package var onNotionExportFinished: ((PipelineJob, String?) -> Void)?
     @ObservationIgnored var pendingNotionExports: [UUID: PendingNotionExport] = [:]
     @ObservationIgnored var notionExportTasks: [UUID: NotionExportRun] = [:]
-    /// Internal (not private) because `loadSnapshot` in PipelineQueue+Recovery.swift
-    /// reads it to locate the snapshot file.
-    let logDir: URL
+    /// Where the snapshot file lives. Not private: `loadSnapshot` in
+    /// PipelineQueue+Recovery.swift and `PipelineController` read it too.
+    package let logDir: URL
 
     /// File-backed skip list of already-processed recordings, consulted by
     /// `recoverOrphanedRecordings` so completed jobs aren't re-queued as
     /// orphans on the next launch.
-    let processedLedger: ProcessedRecordingsLedger
+    package let processedLedger: ProcessedRecordingsLedger
 
     /// Append-only JSONL log of job state transitions (`pipeline_log.jsonl`).
     /// Self-ensures its own dir, so it doesn't share the queue's cached
@@ -67,7 +83,7 @@ class PipelineQueue {
     var protocolResumeDispositions: [UUID: ProtocolResumeDisposition] = [:]
 
     // Dependencies for processing
-    let engine: (any TranscribingEngine)?
+    package let engine: (any TranscribingEngine)?
     let diarizationFactory: (() -> any DiarizationProvider)?
     /// Optional mode-overriding factory used by `lateDiarization` when the
     /// user picks a different mode in the re-run UI. `nil` = mode override
@@ -75,7 +91,7 @@ class PipelineQueue {
     /// (current global setting). Production wires both via `AppState`.
     let diarizationFactoryWithMode: ((DiarizerMode) -> any DiarizationProvider)?
     let protocolGeneratorFactory: (() -> (any ProtocolGenerating)?)?
-    let outputDir: URL?
+    package let outputDir: URL?
     /// Opens and closes security-scoped access on `outputDir`. Injectable so a
     /// test can record where and when the scope is held; see `SecurityScopeAccess`.
     let securityScope: SecurityScopeAccess
@@ -97,7 +113,7 @@ class PipelineQueue {
     /// Where `DualSourceRecorder` writes, i.e. the audio this app produced and
     /// may therefore relocate. Injectable so a test can exercise the hand-off
     /// without writing into the real user directory; see `AudioPersistencePolicy`.
-    let stagingDir: URL
+    package let stagingDir: URL
     let diarizeEnabled: Bool
 
     /// How long a job may wait for its names before `cleanupStalePending()`
@@ -179,7 +195,7 @@ class PipelineQueue {
     let vadConfig: VADConfig?
     /// nil disables JSONL logging. AppState injects a real instance for production;
     /// tests leave it nil unless they explicitly want to assert on the log.
-    let recognitionStatsLog: RecognitionStatsLog?
+    package let recognitionStatsLog: RecognitionStatsLog?
     /// Explicit canonical spelling rules, applied after the ASR engine returns
     /// text. Kept separate from decoder vocabulary because decoder hints are
     /// probabilistic while representation rules are deterministic.
@@ -187,7 +203,7 @@ class PipelineQueue {
 
     /// nil disables per-stage timing capture. AppState injects a real instance;
     /// tests leave it nil unless asserting on the log.
-    let stageTimingLog: StageTimingLog?
+    package let stageTimingLog: StageTimingLog?
 
     let completedJobLifetime: TimeInterval
 
@@ -208,12 +224,12 @@ class PipelineQueue {
     /// setting says it is due; see `PipelineQueue+Retention.swift`. Shared
     /// across queue rebuilds. nil (default) disables it; production injects
     /// one, tests opt in.
-    let recordingRetention: RecordingRetention?
+    package let recordingRetention: RecordingRetention?
 
     /// Converts a finished job's kept tracks to FLAC when the setting asks for
     /// it; see `PipelineQueue+Retention.swift`. Shared across queue rebuilds
     /// and with `recordingRetention`'s registry. nil (default) disables it.
-    let recordingCompaction: RecordingCompaction?
+    package let recordingCompaction: RecordingCompaction?
 
     /// Moves one artifact during the AI-title rename. Injectable so a test can
     /// make a move, or the move undoing it, fail; production moves the file.
@@ -224,14 +240,14 @@ class PipelineQueue {
 
     /// Builds the mix of an app and a mic track into a file, with the mic
     /// delay: `AudioMixer.mix` at the pipeline's rate.
-    typealias MixTracks = @Sendable (_ app: URL, _ mic: URL, _ output: URL, _ micDelay: TimeInterval) throws -> Void
+    package typealias MixTracks = @Sendable (_ app: URL, _ mic: URL, _ output: URL, _ micDelay: TimeInterval) throws -> Void
 
     /// Builds the mix of a two-track job that has none (an import of the
     /// pair). Injectable so a test can see where it runs.
     let mixTracks: MixTracks
 
     /// The production `mixTracks`.
-    nonisolated static let liveMixTracks: MixTracks = { app, mic, output, delay in
+    package nonisolated static let liveMixTracks: MixTracks = { app, mic, output, delay in
         try AudioMixer.mix(
             appAudioPath: app, micAudioPath: mic, outputPath: output, micDelay: delay,
             sampleRate: AudioConstants.targetSampleRate,
@@ -240,17 +256,17 @@ class PipelineQueue {
 
     /// Cached batch FluidVAD — reused across queued jobs. EngineController
     /// releases it at idle when `unloadModelsWhenIdle` is enabled.
-    /// Internal (not private) because `preprocessWithVAD` in
-    /// PipelineQueue+Stages.swift reads and writes it.
-    var vad: FluidVAD?
+    /// Not private: `preprocessWithVAD` in PipelineQueue+Stages.swift reads
+    /// and writes it, too.
+    package var vad: FluidVAD?
 
     /// Internal setter (not `private(set)`) because `processNext` in
     /// PipelineQueue+Stages.swift clears this flag across the file boundary.
-    var isProcessing = false
+    package internal(set) var isProcessing = false
 
     /// Durable drain signal: an observer may miss a busy→idle transition that
     /// fits in one actor turn. Internal setter for PipelineQueue+Stages.
-    var lastDrainID: UUID?
+    package internal(set) var lastDrainID: UUID?
 
     /// Historical average wall-clock seconds per (stage, engine, diarizer-mode)
     /// config (last 30 days), used by the menu to show "live vs. typical".
@@ -299,17 +315,17 @@ class PipelineQueue {
     @ObservationIgnored var lastRecordingRelocation: Task<Void, Never>?
 
     /// Called when a job completes (success or error) — for notifications
-    var onJobStateChange: ((PipelineJob, JobState, JobState) -> Void)?
+    package var onJobStateChange: ((PipelineJob, JobState, JobState) -> Void)?
 
     /// Called when confirming a job's speakers left names out of the speaker
     /// DB because their voice sample was unusable (NaN/Inf embedding), at
     /// most once per name and job — for notifications.
-    var onUnusableVoices: ((PipelineJob, [String]) -> Void)?
+    package var onUnusableVoices: ((PipelineJob, [String]) -> Void)?
     /// Called instead of opening the naming window when auto-open is off
     /// (`AppSettings.autoOpenSpeakerNaming`): with the meeting that just
     /// started waiting for names, or on launch with all that were already
     /// waiting — for notifications.
-    var onSpeakerNamesWaiting: (([PipelineJob]) -> Void)?
+    package var onSpeakerNamesWaiting: (([PipelineJob]) -> Void)?
     /// Names `onUnusableVoices` already reported, per job. A job can be
     /// confirmed more than once (late naming, re-runs): the same name needs
     /// telling once, a newly affected one still does.
@@ -327,7 +343,7 @@ class PipelineQueue {
     /// RAM cache of naming data, owned by `naming`. Forwarded (get + set) so the
     /// direct-dict reads at `PipelineController` / `AppState+RPC` and the tests
     /// keep working AND keep observing the session's storage.
-    var speakerNamingDataByJob: [UUID: SpeakerNamingData] {
+    package internal(set) var speakerNamingDataByJob: [UUID: SpeakerNamingData] {
         get { naming.speakerNamingDataByJob }
         set { naming.speakerNamingDataByJob = newValue }
     }
@@ -341,7 +357,7 @@ class PipelineQueue {
     }
 
     /// Naming data of the first job awaiting naming, nil when there is none.
-    var pendingSpeakerNaming: SpeakerNamingData? {
+    package var pendingSpeakerNaming: SpeakerNamingData? {
         speakerNamingData(forJobID: nil)
     }
 
@@ -358,31 +374,31 @@ class PipelineQueue {
     /// `.diarizing`, and the window reopens when another job reaches naming),
     /// and showing that job again would offer a dialog whose answers the
     /// session no longer takes.
-    func namingJobID(preferring preferred: UUID?) -> UUID? {
+    package func namingJobID(preferring preferred: UUID?) -> UUID? {
         let pending = pendingSpeakerNamingJobs
         if let preferred, pending.contains(where: { $0.id == preferred }) { return preferred }
         return pending.first?.id
     }
 
     /// Why the job's last re-run came back with nothing, for the dialog.
-    func lateRerunFailure(forJobID jobID: UUID) -> SpeakerNamingRefusal? {
+    package func lateRerunFailure(forJobID jobID: UUID) -> SpeakerNamingRefusal? {
         naming.lateRerunFailures[jobID]
     }
 
     /// Naming data for the job `namingJobID(preferring:)` picks.
-    func speakerNamingData(forJobID jobID: UUID?) -> SpeakerNamingData? {
+    package func speakerNamingData(forJobID jobID: UUID?) -> SpeakerNamingData? {
         namingJobID(preferring: jobID).flatMap { speakerNamingDataByJob[$0] }
     }
 
     /// Diarizer mode used to produce the current `speakerNamingDataByJob`
     /// entry for the given job. `nil` for legacy jobs persisted before the
     /// field existed — callers fall back to the current global setting.
-    func usedDiarizerMode(forJobID jobID: UUID) -> DiarizerMode? {
+    package func usedDiarizerMode(forJobID jobID: UUID) -> DiarizerMode? {
         jobs.first { $0.id == jobID }?.usedDiarizerMode
     }
 
     /// Jobs in speakerNamingPending state.
-    var pendingSpeakerNamingJobs: [PipelineJob] {
+    package var pendingSpeakerNamingJobs: [PipelineJob] {
         jobs.filter { $0.state == .speakerNamingPending }
     }
 
@@ -391,7 +407,7 @@ class PipelineQueue {
     /// always handles "late" completion — the pipeline never blocks on naming.
     /// Returns why the answer was not taken, nil when it was.
     @discardableResult
-    func completeSpeakerNaming(
+    package func completeSpeakerNaming(
         jobID: UUID, result: SpeakerNamingResult, source: RecognitionSource = .dialog,
     ) -> SpeakerNamingRefusal? {
         naming.completeSpeakerNaming(jobID: jobID, result: result, source: source)
@@ -431,7 +447,7 @@ class PipelineQueue {
     /// default of the app's own folder put every caller that left it out into
     /// the installed app's queue and history. Production passes
     /// `AppPaths.ipcDir` through `PipelineController.QueueEnvironment.production`.
-    init(
+    package init(
         logDir: URL,
         stagingDir: URL = AppPaths.recordingsDir,
         speakerMatcherFactory: @escaping () -> SpeakerMatcher = PipelineQueue.throwawayMatcherFactory(),
@@ -512,9 +528,9 @@ class PipelineQueue {
     // mutates the on-disk DB (recognition outcomes, rename, delete,
     // merge). UI reads `knownSpeakerNames` directly with zero I/O.
 
-    private(set) var knownSpeakerNames: [String] = []
+    package private(set) var knownSpeakerNames: [String] = []
 
-    func refreshKnownSpeakerNames() {
+    package func refreshKnownSpeakerNames() {
         let next = speakerMatcherFactory().allSpeakerNames()
         // Compare-before-assign: @Observable fires SwiftUI invalidations on
         // every set, even when the value is identical. The factory + decode
@@ -565,7 +581,7 @@ class PipelineQueue {
     /// transcript either, so it never reads "Transcript Saved", and a failure
     /// of it does not add "The transcript is saved". That covers a transcript
     /// that could not be read, which only a notes-only run can meet.
-    static func doneNotification(for job: PipelineJob, announceNotesFailure: Bool) -> (title: String, body: String) {
+    package static func doneNotification(for job: PipelineJob, announceNotesFailure: Bool) -> (title: String, body: String) {
         if job.generatesNotesOnly == true, !job.hasSavedProtocol, job.notesFailure == nil || !announceNotesFailure {
             let reason = job.notesFailure?.summary ?? "Notes already exist next to the transcript, so nothing was written"
             return ("Meeting Notes Not Saved", announceNotesFailure ? "\"\(job.meetingTitle)\": \(reason)." : job.meetingTitle)
@@ -579,7 +595,7 @@ class PipelineQueue {
     }
 
     /// Notification text for `onUnusableVoices`.
-    static func unusableVoicesMessage(_ names: [String], in job: PipelineJob) -> String {
+    package static func unusableVoicesMessage(_ names: [String], in job: PipelineJob) -> String {
         "No usable voice sample for \(names.joined(separator: ", ")) in \"\(job.meetingTitle)\": too short "
             + "or too quiet to remember, so it will not be recognised next time. The transcript keeps the name."
     }
@@ -600,7 +616,7 @@ class PipelineQueue {
     }
 
     /// Notification text for `onSpeakerNamesWaiting`.
-    static func speakerNamesWaitingMessage(_ jobs: [PipelineJob]) -> String {
+    package static func speakerNamesWaitingMessage(_ jobs: [PipelineJob]) -> String {
         let what = jobs.count == 1
             ? "\"\(jobs[0].meetingTitle)\" is waiting for speaker names."
             : "\(jobs.count) meetings are waiting for speaker names."
@@ -608,7 +624,7 @@ class PipelineQueue {
     }
 
     /// Full init with all processing dependencies.
-    init(
+    package init(
         engine: any TranscribingEngine,
         diarizationFactory: @escaping () -> any DiarizationProvider,
         diarizationFactoryWithMode: ((DiarizerMode) -> any DiarizationProvider)? = nil,
@@ -723,19 +739,19 @@ class PipelineQueue {
         }
     }
 
-    var activeJobs: [PipelineJob] {
+    package var activeJobs: [PipelineJob] {
         jobs.filter { [.transcribing, .diarizing, .generatingProtocol].contains($0.state) }
     }
 
-    var pendingJobs: [PipelineJob] {
+    package var pendingJobs: [PipelineJob] {
         jobs.filter { $0.state == .waiting }
     }
 
-    var completedJobs: [PipelineJob] {
+    package var completedJobs: [PipelineJob] {
         jobs.filter { $0.state == .done }
     }
 
-    func enqueue(_ inputJob: PipelineJob) {
+    package func enqueue(_ inputJob: PipelineJob) {
         var job = inputJob
         stampTranscriptOutputOptions(on: &job)
         jobs.append(job)
@@ -759,6 +775,8 @@ class PipelineQueue {
                 ?? fallbackTranscriptOutputOptions.saveRawTranscriptSeparately,
             useAITitleForFilenames: job.useAITitleForFilenames
                 ?? fallbackTranscriptOutputOptions.useAITitleForFilenames,
+            addFrontmatterToNotes: job.addFrontmatterToNotes
+                ?? fallbackTranscriptOutputOptions.addFrontmatterToNotes,
         )
     }
 
@@ -777,6 +795,9 @@ class PipelineQueue {
         }
         if job.useAITitleForFilenames == nil {
             job.useAITitleForFilenames = outputOptions.useAITitleForFilenames
+        }
+        if job.addFrontmatterToNotes == nil {
+            job.addFrontmatterToNotes = outputOptions.addFrontmatterToNotes
         }
         if job.protocolTemplate == nil {
             job.protocolTemplate = defaultProtocolTemplateProvider()
@@ -843,7 +864,7 @@ class PipelineQueue {
         allSidecarDirs(of: job).reversed()
     }
 
-    func removeJob(id: UUID) {
+    package func removeJob(id: UUID) {
         // An export-only retry still needs its job to retain a created page's
         // ID if the remote request completes after the menu closes.
         guard !jobs.contains(where: { $0.id == id && $0.state == .done && $0.notionExportStatus == .inProgress }) else { return }
@@ -891,11 +912,11 @@ class PipelineQueue {
         naming.cancelLateWork(jobID: id)
     }
 
-    func beginMenuTracking() {
+    package func beginMenuTracking() {
         menuTrackingDepth += 1
     }
 
-    func endMenuTracking() {
+    package func endMenuTracking() {
         guard menuTrackingDepth > 0 else { return }
         menuTrackingDepth -= 1
         guard menuTrackingDepth == 0 else { return }
@@ -938,7 +959,7 @@ class PipelineQueue {
     /// The ledger mark above does not wait for that move: orphan recovery
     /// enqueues and processes an unmarked recording, so one still in staging
     /// while the move runs, or after it failed, has to be marked already.
-    func cancelJob(id: UUID) {
+    package func cancelJob(id: UUID) {
         guard let job = job(withID: id), job.state != .done, job.state != .error else { return }
         relocateRecordingOfCancelledJob(job)
         removeJob(id: id)
@@ -975,6 +996,7 @@ class PipelineQueue {
                 jobs[index].warnings.append(warning)
             }
         }
+        if newState.isTerminal { jobs[index].recordFinishTime() }
         recordStageTransition(from: oldState, to: newState, jobID: id)
         eventLog.append(jobID: id, event: "state_change", from: oldState, to: newState)
         saveSnapshot()
@@ -986,7 +1008,7 @@ class PipelineQueue {
         if newState == .speakerNamingPending {
             deleteUploadIfUnused(of: jobs[index])
         }
-        if newState == .done || newState == .error {
+        if newState.isTerminal {
             releaseSourceAudio(of: jobs[index])
             recordTerminalJob(jobs[index])
         }
@@ -1154,7 +1176,7 @@ class PipelineQueue {
     /// another job, so they must not reset or stop a shared elapsed counter.
     /// Ignoring the stage-start dictionary keeps clock reads out of SwiftUI
     /// observation; the native menu updater owns the changing text.
-    func elapsedSeconds(forJobID id: UUID, at instant: ContinuousClock.Instant = ContinuousClock.now) -> TimeInterval {
+    package func elapsedSeconds(forJobID id: UUID, at instant: ContinuousClock.Instant = ContinuousClock.now) -> TimeInterval {
         guard let start = stageStartByJob[id] else { return 0 }
         return (instant - start).inSeconds
     }
@@ -1270,7 +1292,7 @@ class PipelineQueue {
     /// built the same way `logStageTiming` stamps events (engine + the job's
     /// diarizer mode), so the menu compares like-with-like. nil until that exact
     /// config has logged data.
-    func averageSeconds(forJobID jobID: UUID, stage: StageKind) -> Double? {
+    package func averageSeconds(forJobID jobID: UUID, stage: StageKind) -> Double? {
         let config = StageConfig(
             stage: stage, engine: activeEngineTag,
             diarizerMode: usedDiarizerMode(forJobID: jobID)?.rawValue,
@@ -1360,7 +1382,7 @@ class PipelineQueue {
     /// writes the snapshot or takes on recovered recordings.
     private(set) var isRetired = false
 
-    func retire() {
+    package func retire() {
         isRetired = true
     }
 
@@ -1368,7 +1390,7 @@ class PipelineQueue {
     /// whichever queue saved it, including writes saved while this waited.
     /// The quit path waits through it (`PipelineController.awaitSnapshotFlushes`),
     /// and tests asserting on the file use it too.
-    func awaitSnapshotFlush() async {
+    package func awaitSnapshotFlush() async {
         await PipelineSnapshotStore.flush(logDir)
     }
 
@@ -1376,7 +1398,7 @@ class PipelineQueue {
     /// yet, whichever queue saved it. The quit path reads it to decide whether
     /// there is anything to wait for; tests read it to assert the writer
     /// drains and clears itself.
-    var isSnapshotWorkerActive: Bool {
+    package var isSnapshotWorkerActive: Bool {
         PipelineSnapshotStore.existing(for: logDir) != nil
     }
 }

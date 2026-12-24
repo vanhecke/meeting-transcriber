@@ -1,5 +1,8 @@
+@testable import Audio
+@testable import Core
 @testable import MeetingTranscriber
 import os
+@testable import Pipeline
 import XCTest
 
 /// What a kill at each step of the compactor leaves, taken from the real run:

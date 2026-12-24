@@ -4,7 +4,7 @@ import Foundation
 /// Abstraction for recording, enabling mock injection in tests. Class-bound:
 /// `ChannelHealthController` tells recorders apart by identity.
 @MainActor
-protocol RecordingProvider: AnyObject {
+package protocol RecordingProvider: AnyObject {
     func start(source: RecordingSource, micDeviceUID: String?, debugLogging: Bool) throws
     func stop() throws -> RecordingResult
 
@@ -35,9 +35,11 @@ protocol RecordingProvider: AnyObject {
     var appCaptureGaveUp: Bool { get }
     var micCaptureGaveUp: Bool { get }
 
-    /// True when the microphone's give-up was a first start that did not
-    /// return within its deadline (issue #778), not a failed restart. Only
-    /// the notice's wording depends on it. Default false.
+    /// True when the microphone's first start did not return within its
+    /// deadline (issue #778) and it has not recovered since (issue #1092). Not
+    /// a give-up by itself: with one, it says the give-up was that start's,
+    /// not a failed restart's, which only the notice's wording depends on.
+    /// Default false.
     var micCaptureStartTimedOut: Bool { get }
 
     /// True once the opt-in silent-track watchdog stopped rebuilding the app
@@ -202,7 +204,12 @@ extension RecordingProvider {
 /// value by `DualSourceRecorder` for its stopped session and by
 /// `ChannelHealthController` for the recording last watched, so the two are
 /// set and cleared together.
-struct LastRecordingCapture: Equatable {
-    var micGaveUp = false
-    var events = CaptureEventLogSnapshot.empty
+package struct LastRecordingCapture: Equatable {
+    package let micGaveUp: Bool
+    package let events: CaptureEventLogSnapshot
+
+    package init(micGaveUp: Bool = false, events: CaptureEventLogSnapshot = .empty) {
+        self.micGaveUp = micGaveUp
+        self.events = events
+    }
 }

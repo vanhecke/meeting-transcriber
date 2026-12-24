@@ -10,7 +10,7 @@ import os.log
 /// Lines arrive fully built and contain nothing private by construction (the
 /// builders only put in channel names, fault kinds, ages, levels, ids and
 /// system enum values), so the production sink writes them `.public`.
-protocol DiagnosticsLogging: Sendable {
+package protocol DiagnosticsLogging: Sendable {
     func notice(_ line: String)
     func warning(_ line: String)
 }
@@ -23,18 +23,18 @@ protocol DiagnosticsLogging: Sendable {
 /// the fact, for a user who can open the unified log. The app's own export
 /// reads the persistent file `AppLogger` writes, which does not need that
 /// access.
-struct OSLogDiagnostics: DiagnosticsLogging {
+package struct OSLogDiagnostics: DiagnosticsLogging {
     private let logger: AppLogger
 
-    init(category: String) {
+    package init(category: String) {
         logger = AppLogger(subsystem: AppPaths.logSubsystem, category: category)
     }
 
-    func notice(_ line: String) {
+    package func notice(_ line: String) {
         logger.notice("\(line, privacy: .public)")
     }
 
-    func warning(_ line: String) {
+    package func warning(_ line: String) {
         logger.warning("\(line, privacy: .public)")
     }
 }

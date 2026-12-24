@@ -1,7 +1,8 @@
+import Core
 import Foundation
 import os.log
 
-private let logger = AppLogger(subsystem: AppPaths.logSubsystem, category: "RecordingCompaction")
+private let logger = Core.AppLogger(subsystem: AppPaths.logSubsystem, category: "RecordingCompaction")
 
 /// The mix-drop part of a compaction run ("Keep combined recording" off):
 /// a two-track recording's combined file is removed only after

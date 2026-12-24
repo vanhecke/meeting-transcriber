@@ -1,4 +1,6 @@
 @testable import MeetingTranscriber
+@testable import Pipeline
+@testable import SpeechProcessing
 import XCTest
 
 /// `PipelineController.enqueueUpload`, the queue side of an upload ID: one

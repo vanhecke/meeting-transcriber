@@ -8,39 +8,39 @@ import os.log
 /// visible, matching `OSLogPrivacy.auto`. `privacy: .public` keeps a value
 /// visible. Anything else is stored and written to the unified log as
 /// `<private>`.
-struct DiagnosticLogMessage: ExpressibleByStringLiteral, ExpressibleByStringInterpolation, Sendable {
+package struct DiagnosticLogMessage: ExpressibleByStringLiteral, ExpressibleByStringInterpolation, Sendable {
     /// The line with private interpolations replaced by `<private>`.
-    let text: String
+    package let text: String
 
-    init(stringLiteral value: String) {
+    package init(stringLiteral value: String) {
         text = value
     }
 
-    init(stringInterpolation: StringInterpolation) {
+    package init(stringInterpolation: StringInterpolation) {
         text = stringInterpolation.text
     }
 
     /// A line that is already rendered and contains nothing private.
-    init(_ text: String) {
+    package init(_ text: String) {
         self.text = text
     }
 
-    struct StringInterpolation: StringInterpolationProtocol {
+    package struct StringInterpolation: StringInterpolationProtocol {
         var text = ""
 
-        init(literalCapacity: Int, interpolationCount: Int) {
+        package init(literalCapacity: Int, interpolationCount: Int) {
             text.reserveCapacity(literalCapacity + interpolationCount * 8)
         }
 
-        mutating func appendLiteral(_ literal: String) {
+        package mutating func appendLiteral(_ literal: String) {
             text += literal
         }
 
-        mutating func appendInterpolation(_ value: some Any, privacy: OSLogPrivacy = .auto) {
+        package mutating func appendInterpolation(_ value: some Any, privacy: OSLogPrivacy = .auto) {
             text += DiagnosticLogRedaction.render(value, privacy: privacy)
         }
 
-        mutating func appendInterpolation(
+        package mutating func appendInterpolation(
             _ value: Double,
             format: OSLogFloatFormatting,
             privacy: OSLogPrivacy = .auto,
@@ -48,7 +48,7 @@ struct DiagnosticLogMessage: ExpressibleByStringLiteral, ExpressibleByStringInte
             text += DiagnosticLogRedaction.render(value, format: format, privacy: privacy)
         }
 
-        mutating func appendInterpolation(
+        package mutating func appendInterpolation(
             _ value: Float,
             format: OSLogFloatFormatting,
             privacy: OSLogPrivacy = .auto,

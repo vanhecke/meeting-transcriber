@@ -2,10 +2,12 @@ import AppKit
 import ApplicationServices
 import AudioTapLib
 import AVFoundation
+import Core
 import os.log
+import Pipeline
 import SwiftUI
 
-private let logger = AppLogger(subsystem: AppPaths.logSubsystem, category: "AdvancedSettingsView")
+private let logger = Core.AppLogger(subsystem: AppPaths.logSubsystem, category: "AdvancedSettingsView")
 
 private enum PrivacyPane: String {
     case screenCapture = "Privacy_ScreenCapture"

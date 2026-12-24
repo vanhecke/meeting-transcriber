@@ -1,3 +1,6 @@
+import Core
+import Pipeline
+import SpeechProcessing
 import SwiftUI
 
 /// Identifiable wrapper letting the Known Voices sheet use `.sheet(item:)`.

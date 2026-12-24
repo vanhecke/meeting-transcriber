@@ -1,4 +1,6 @@
 import AppKit
+import Core
+import SpeechProcessing
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -141,11 +143,7 @@ struct TranscriptionSettingsView: View {
     @ViewBuilder
     private var parakeetOrCohereRows: some View { // swiftlint:disable:this attributes
         if settings.transcriptionEngine == .parakeet {
-            Picker("Language", selection: $settings.parakeetLanguage) {
-                ForEach(PickerLanguages.parakeet, id: \.code) { lang in
-                    Text(lang.label).tag(lang.code)
-                }
-            }
+            ParakeetPickers(settings: settings, engine: parakeetEngine)
         } else if settings.transcriptionEngine == .cohere {
             CohereSettingsRows(settings: settings)
         }

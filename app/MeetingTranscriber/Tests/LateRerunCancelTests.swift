@@ -1,4 +1,7 @@
+@testable import Audio
 @testable import MeetingTranscriber
+@testable import Pipeline
+@testable import SpeechProcessing
 import XCTest
 
 /// Cancelling a job whose speaker re-diarization runs late (the naming dialog's

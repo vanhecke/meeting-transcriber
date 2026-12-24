@@ -1,6 +1,9 @@
+@testable import Audio
 import AudioTapLib
+@testable import Core
 @testable import MeetingTranscriber
 import os
+@testable import SpeechProcessing
 import XCTest
 
 /// A hidden caption bar with no transcript file open leaves nothing reading the

@@ -1,5 +1,9 @@
+@testable import Audio
 import AudioTapLib
+@testable import Core
 @testable import MeetingTranscriber
+@testable import Pipeline
+@testable import SpeechProcessing
 import XCTest
 
 /// A reimport carries the sidecar's mute times only with a mic track. Without

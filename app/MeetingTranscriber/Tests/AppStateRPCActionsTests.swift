@@ -1,5 +1,11 @@
+@testable import Audio
+@testable import Core
+
 #if !APPSTORE
+    @testable import Automation
     @testable import MeetingTranscriber
+    @testable import Pipeline
+    @testable import SpeechProcessing
     import XCTest
 
     /// Direct coverage for `AppState.makeSpeakerDBActions()` closures.

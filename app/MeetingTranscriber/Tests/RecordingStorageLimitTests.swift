@@ -1,4 +1,7 @@
+@testable import Core
 @testable import MeetingTranscriber
+@testable import Pipeline
+@testable import SpeechProcessing
 import XCTest
 
 /// The storage limit: the pure step and selection, then the cleaner's size

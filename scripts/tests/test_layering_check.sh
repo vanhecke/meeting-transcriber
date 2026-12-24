@@ -10,6 +10,7 @@
 #   - a sideways use the layer graph does not allow        -> exit 1
 #   - a Swift file directly in Sources or in another folder -> exit 1
 #   - a package import the layer may not use               -> exit 1
+#   - an import of a layer the layer may not use           -> exit 1
 #   - a type declared inside an indented `#if` block        -> still counted
 #   - a name inside a string interpolation                 -> still counted
 #   - an import with an access modifier or attribute       -> still checked
@@ -57,7 +58,7 @@ base_tree() {
     fresh
     put Core/Settings.swift 'struct Settings {}'
     put Audio/Recorder.swift 'final class Recorder { let s = Settings() }'
-    put Speech/Engine.swift 'struct Engine { let r: Recorder }'
+    put SpeechProcessing/Engine.swift 'struct Engine { let r: Recorder }'
     put Detection/Detector.swift 'struct Detector { let s: Settings }'
     put ProtocolGen/Generator.swift 'struct Generator { let s: Settings }'
     put Pipeline/Queue.swift 'final class Queue { var e: Engine?; var d: Detector?; var g: Generator? }'
@@ -99,8 +100,8 @@ test_sideways_use_fails() {
 
 test_extension_of_higher_type_fails() {
     base_tree
-    put Speech/Engine+Queue.swift 'extension Queue { func drain() {} }'
-    expect_fail "Speech/Engine+Queue.swift"
+    put SpeechProcessing/Engine+Queue.swift 'extension Queue { func drain() {} }'
+    expect_fail "SpeechProcessing/Engine+Queue.swift"
 }
 
 test_file_directly_in_sources_fails() {
@@ -120,6 +121,50 @@ test_package_import_fails() {
     put Core/Model.swift 'import FluidAudio
 struct Model {}'
     expect_fail "Core/Model.swift"
+}
+
+test_speechprocessing_imports_only_its_packages() {
+    base_tree
+    put SpeechProcessing/Asr.swift 'import AudioTapLib
+import FluidAudio
+import WhisperKit
+struct Asr {}'
+    expect_pass || return 1
+    put SpeechProcessing/Echo.swift 'import CLocalVQE
+struct Echo {}'
+    expect_fail "SpeechProcessing/Echo.swift"
+}
+
+test_pipeline_imports_only_its_packages() {
+    base_tree
+    put Pipeline/Stage.swift 'import AudioTapLib
+import FluidAudio
+import WhisperKit
+struct Stage {}'
+    expect_pass || return 1
+    put Pipeline/Echo.swift 'import CLocalVQE
+struct Echo {}'
+    expect_fail "Pipeline/Echo.swift"
+}
+
+test_automation_imports_no_package() {
+    base_tree
+    put Automation/Events.swift '#if !APPSTORE
+    import AudioTapLib
+    struct Events {}
+#endif'
+    expect_fail "Automation/Events.swift"
+}
+
+test_layer_import_follows_the_graph() {
+    base_tree
+    put SpeechProcessing/Allowed.swift 'import Audio
+import Core
+struct Allowed {}'
+    expect_pass || return 1
+    put SpeechProcessing/Sideways.swift '@testable import Detection
+struct Sideways {}'
+    expect_fail "SpeechProcessing/Sideways.swift"
 }
 
 test_detection_may_import_audiotaplib() {
@@ -159,8 +204,8 @@ test_string_interpolation_is_counted() {
 test_global_function_is_counted() {
     base_tree
     put App/Helpers.swift 'func appOnlyHelper() -> Int { 1 }'
-    put Speech/Uses.swift 'let speechValue = appOnlyHelper()'
-    expect_fail "Speech/Uses.swift"
+    put SpeechProcessing/Uses.swift 'let speechValue = appOnlyHelper()'
+    expect_fail "SpeechProcessing/Uses.swift"
 }
 
 test_import_with_modifier_is_checked() {
@@ -383,6 +428,10 @@ run_test test_extension_of_higher_type_fails
 run_test test_file_directly_in_sources_fails
 run_test test_file_in_unknown_folder_fails
 run_test test_package_import_fails
+run_test test_speechprocessing_imports_only_its_packages
+run_test test_pipeline_imports_only_its_packages
+run_test test_automation_imports_no_package
+run_test test_layer_import_follows_the_graph
 run_test test_detection_may_import_audiotaplib
 run_test test_indented_if_declaration_is_counted
 run_test test_comments_and_string_text_are_ignored

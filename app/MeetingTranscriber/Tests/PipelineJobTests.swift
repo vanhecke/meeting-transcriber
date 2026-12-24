@@ -1,4 +1,6 @@
 @testable import MeetingTranscriber
+@testable import Pipeline
+@testable import ProtocolGen
 import XCTest
 
 final class PipelineJobTests: XCTestCase {

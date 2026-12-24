@@ -69,20 +69,17 @@ extension MicCaptureHandler {
             }
             startSeams.afterFirstStartReport()
             outcome.withLock { $0 = result }
-            if action == .rejectStale {
+            if action == .rejectStale || action == .rejectStaleAndRecover {
                 // Given up while it was out. Nothing reads this engine any
                 // more, so it releases what it brought up itself.
                 logger.info("Mic: discarding a first start that returned after its deadline")
                 engine.session.teardown()
-                // If it created the recording's file, it may have done so after
-                // the deadline, when the cleanup of the failed start had
-                // already looked for it: a header-only file nothing reads and
-                // nothing would collect, so it goes. A file it did not create
-                // was there before the start and is not this attempt's to
-                // remove. (`outputURL` is internal rather than private for this.)
-                if createdOutputFile {
-                    outputFile = nil
-                    if let outputURL { try? FileManager.default.removeItem(at: outputURL) }
+                if createdOutputFile { removeOutputFileOfStaleAttempt() }
+                // Only now, with its engine released and its file gone, so the
+                // recovery starts from where a recording without a microphone
+                // stands (issue #1092).
+                if action == .rejectStaleAndRecover {
+                    DispatchQueue.main.async { [weak self] in self?.launchFirstStartRecoveryWhenAllowed() }
                 }
             }
         }
@@ -93,8 +90,9 @@ extension MicCaptureHandler {
                 // its mutex. The thread stays in it for as long as the call
                 // takes, which may be until the app quits.
                 logger.error(
-                    "Mic: the first start did not return within \(RestartArbiter.attemptTimeout, privacy: .public)s, continuing without the microphone",
+                    "Mic: the first start did not return within \(RestartArbiter.attemptTimeout, privacy: .public)s, continuing without the microphone until it does",
                 )
+                armLateReturnWindow(generation: generation)
                 throw MicCaptureError.firstStartTimedOut
             }
             // It reported back in the instant the wait gave up. The rest of its
@@ -129,6 +127,11 @@ final class MicStartSeams: @unchecked Sendable {
     /// On the restart queue, after the attempt was allowed to create the
     /// output file and before it does.
     var beforeOutputFile: @Sendable () -> Void = {}
+    /// Restricts the file just created to its owner; a test makes it throw.
+    var restrictToOwner: @Sendable (URL) throws -> Void = { url in
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+    }
+
     /// On the restart queue, after the first start reported back to the
     /// arbiter and before its outcome is stored.
     var afterFirstStartReport: @Sendable () -> Void = {}

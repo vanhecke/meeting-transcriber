@@ -1,6 +1,8 @@
 import AppKit
+@testable import Core
 @testable import MeetingTranscriber
 import os
+@testable import Pipeline
 import XCTest
 
 /// What AppKit waits for between a quit request and the process exit.

@@ -1,5 +1,7 @@
+import Core
 import Foundation
 import Observation
+import Pipeline
 import UserNotifications
 
 // MARK: - PermissionsController
@@ -104,6 +106,24 @@ final class PermissionsController {
             return
         }
         await checkFlight.run { [self] in await runCheck(probeHealthyMicrophone: !skipHealthyMicProbe) }
+    }
+
+    /// What macOS answered a start that asked for the microphone just now, which
+    /// is newer than the last check. Returns whether it is a refusal that was
+    /// not known yet. Posts nothing: the start that asked says what it means for
+    /// it, and the next check finds the problem already known.
+    ///
+    /// A grant only takes back a denial: access allowed in System Settings
+    /// counts at once, also for a start that does not activate the app. A
+    /// microphone found broken stays broken, since the grant says nothing about
+    /// that. Without a result yet there is nothing to correct; the check that
+    /// brings one reads the answer itself.
+    func noteMicrophoneAnswer(granted: Bool) -> Bool {
+        guard let health else { return !granted }
+        guard granted == (health.microphone == .denied) else { return false }
+        self.health = health.withMicrophone(granted ? .healthy : .denied)
+        PermissionHealthCheck.debugLog("[PermissionHealthCheck] microphone \(granted ? "allowed" : "refused") at a start")
+        return !granted
     }
 
     private func runCheck(probeHealthyMicrophone: Bool) async {

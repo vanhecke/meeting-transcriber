@@ -1,4 +1,8 @@
+@testable import Core
 @testable import MeetingTranscriber
+@testable import Pipeline
+@testable import ProtocolGen
+@testable import SpeechProcessing
 import XCTest
 
 /// How the queue a `PipelineController` builds gets its meeting-notes

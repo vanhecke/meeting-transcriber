@@ -1,10 +1,12 @@
 import AppKit
+import Audio
 import AudioTapLib
+import Core
 import Foundation
 import Observation
 import os
 
-private let logger = AppLogger(subsystem: AppPaths.logSubsystem, category: "StandaloneCaptions")
+private let logger = Core.AppLogger(subsystem: AppPaths.logSubsystem, category: "StandaloneCaptions")
 
 /// Reader observation, capture health monitoring, and process/app lookups for
 /// `StandaloneCaptionsController`, kept in a sibling file so the main class
@@ -22,7 +24,7 @@ extension StandaloneCaptionsController {
                 if self.captionsAvailable() {
                     self.clearFailure(ifAny: [Self.unavailableMessage, Self.turnedOffMessage])
                 } else if self.isEnabled {
-                    self.fail(Self.turnedOffMessage)
+                    self.fail(Self.turnedOffMessage, remedy: .change)
                     self.reconcile()
                 }
                 self.observeAvailability()
@@ -72,7 +74,7 @@ extension StandaloneCaptionsController {
     /// Reads terminal app/mic give-up and raw-array flags from `session`.
     func evaluateSessionHealth(_ session: any AudioCapturing, includeMic: Bool) {
         if session.appCaptureGaveUp {
-            fail(Self.appGaveUpMessage)
+            fail(Self.appGaveUpMessage, remedy: .retry)
             reconcile()
             return
         }

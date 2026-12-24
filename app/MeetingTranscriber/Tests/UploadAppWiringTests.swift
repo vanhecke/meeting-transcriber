@@ -1,5 +1,9 @@
+@testable import Core
+
 #if !APPSTORE
+    @testable import Automation
     @testable import MeetingTranscriber
+    @testable import Pipeline
     import XCTest
 
     /// `AppState.buildDebugRPCServer` hands the server the pipeline

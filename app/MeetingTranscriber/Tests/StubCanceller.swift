@@ -1,5 +1,8 @@
+@testable import Audio
 import Foundation
 @testable import MeetingTranscriber
+@testable import Pipeline
+@testable import SpeechProcessing
 
 /// Stands in for the echo canceller's model in every test that drives the
 /// cancellation stage. Shared so there is one place that knows what report

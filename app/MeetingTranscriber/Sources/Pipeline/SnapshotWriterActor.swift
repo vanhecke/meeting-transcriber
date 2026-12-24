@@ -1,7 +1,8 @@
+import Core
 import Foundation
 import os.log
 
-private let logger = AppLogger(subsystem: AppPaths.logSubsystem, category: "SnapshotWriter")
+private let logger = Core.AppLogger(subsystem: AppPaths.logSubsystem, category: "SnapshotWriter")
 
 /// Owns the pipeline-queue snapshot write so a stalled `replaceItemAt`
 /// (Spotlight `mds_stores` rename deadlock on macOS 26) blocks only this

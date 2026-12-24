@@ -1,5 +1,7 @@
+@testable import Audio
 import AudioTapLib
 @testable import MeetingTranscriber
+@testable import Pipeline
 import XCTest
 
 /// The in-progress marker's whole life: written before capture opens, dropped
@@ -209,6 +211,27 @@ final class DualSourceRecorderLifecycleTests: XCTestCase {
         XCTAssertEqual(recording.micPath, micURL)
         XCTAssertFalse(recorder.isRecording)
         XCTAssertEqual(try markerStems(in: dir), [])
+    }
+
+    /// The stop date is the moment the capture was told to stop. Taken any
+    /// later it would count reading back and mixing the tracks as recorded time.
+    /// Both stops: one is the protocol's plain one, the other is what every
+    /// recording of the app goes through.
+    func testTheStopDateIsTakenBeforeTheTracksAreMixed() async throws {
+        for offMain in [false, true] {
+            let dir = try makeTempDirectory(prefix: "lifecycle_stop_date")
+            let (recorder, session) = makeRecorder(dir: dir)
+            let micURL = try startMicOnly(recorder: recorder, session: session)
+            try AudioMixer.saveWAV(samples: [Float](repeating: 0.2, count: 16000), sampleRate: 16000, url: micURL)
+            session.micTrack = micURL
+
+            let beforeStop = Date()
+            let recording = offMain ? try await recorder.stopOffMain() : try recorder.stop()
+
+            let captureStopped = try XCTUnwrap(session.stopCalledAt)
+            XCTAssertGreaterThanOrEqual(recording.recordingStopDate, beforeStop, "offMain: \(offMain)")
+            XCTAssertLessThanOrEqual(recording.recordingStopDate, captureStopped, "offMain: \(offMain)")
+        }
     }
 
     /// `stopOffMain` is only worth having if the file work really leaves the

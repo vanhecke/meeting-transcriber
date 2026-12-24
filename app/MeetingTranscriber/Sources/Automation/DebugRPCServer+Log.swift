@@ -1,8 +1,10 @@
+import Core
+
 #if !APPSTORE
     import Foundation
 
     /// One unified-log entry as `GET /log` returns it.
-    struct RPCLogEntry: Encodable, Sendable {
+    package struct RPCLogEntry: Encodable, Sendable {
         let date: Date
         /// `info`, `notice`, `error`, `fault` or `undefined`; `debug` only
         /// when debug logging was enabled for the process (a logging profile
@@ -98,7 +100,7 @@
         /// Hands `visit` the entries from `since` on, oldest first, one at a
         /// time, so the caller decides what to keep. The production reader is
         /// `diagnosticLogReader`; tests inject their own.
-        typealias LogReader = @Sendable (_ since: Date, _ visit: (RPCLogEntry) -> Void) throws -> Void
+        package typealias LogReader = @Sendable (_ since: Date, _ visit: (RPCLogEntry) -> Void) throws -> Void
 
         /// `GET /log` handler. Debug only and deliberately not under `/v1`:
         /// log lines can carry meeting titles and participant names, so they
@@ -152,7 +154,7 @@
 
         /// This process's entries from the in-process diagnostic store.
         /// Standard users cannot open `OSLogStore`, so `GET /log` reads the
-        /// lines `AppLogger` recorded. The diagnostics export reads the same
+        /// lines `Core.AppLogger` recorded. The diagnostics export reads the same
         /// lines from the persistent file (`DiagnosticExporter`).
         nonisolated static let diagnosticLogReader: LogReader = { since, visit in
             for entry in DiagnosticLogStore.shared.snapshot(since: since) {

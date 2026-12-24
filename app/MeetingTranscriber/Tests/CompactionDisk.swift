@@ -1,6 +1,8 @@
+@testable import Audio
 import Foundation
 @testable import MeetingTranscriber
 import os
+@testable import Pipeline
 import XCTest
 
 /// Holds a step of the compactor until the test opens it, so a test can act

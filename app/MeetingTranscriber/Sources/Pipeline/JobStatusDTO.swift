@@ -1,27 +1,31 @@
 import Foundation
+import SpeechProcessing
 
 /// A job's status plus its result paths, for either a live (in-flight) job or a
-/// finished job already reaped from the queue. Served by `GET /v1/jobs/<id>` and
+/// finished job already reaped from the queue. Served by the `/v1/jobs` reads and
 /// persisted in `TerminalJobStore` (the wire shape and the stored shape are the
 /// same; if they ever need to diverge, split then).
-struct JobStatusDTO: Codable, Equatable {
-    let jobID: String
-    let state: JobState
+package struct JobStatusDTO: Codable, Equatable {
+    package let jobID: String
+    package let state: JobState
     let meetingTitle: String
-    let transcriptPath: String?
+    package let transcriptPath: String?
     let protocolPath: String?
     /// Absent when no export was attempted, including export switched on but
     /// not configured, which the job's warnings explain.
     let export: JobExportDTO?
     let error: String?
     let warnings: [String]
+    /// UTC ISO 8601. Absent for legacy records with no recorded finish time.
+    package let finishedAt: String?
     /// Absent when the job was not dual-source, or when no honest verdict was
     /// possible (a silent track, or less than one analysis window).
     let echo: EchoDetectionDTO?
 
-    /// Spelled out rather than left to the memberwise init so `echo` can default
-    /// to nil: it is an addition to an existing wire shape, and every caller
-    /// that predates it means exactly "no verdict".
+    /// Spelled out rather than left to the memberwise init so `echo` and
+    /// `finishedAt` can default to nil: both are additions to an existing wire
+    /// shape, and every caller that predates them means exactly "no verdict"
+    /// and "no recorded finish time".
     init(
         jobID: String,
         state: JobState,
@@ -32,6 +36,7 @@ struct JobStatusDTO: Codable, Equatable {
         warnings: [String],
         echo: EchoDetectionDTO? = nil,
         export: JobExportDTO? = nil,
+        finishedAt: String? = nil,
     ) {
         self.jobID = jobID
         self.state = state
@@ -42,12 +47,13 @@ struct JobStatusDTO: Codable, Equatable {
         self.warnings = warnings
         self.echo = echo
         self.export = export
+        self.finishedAt = finishedAt
     }
 }
 
 /// Where a job's protocol was exported. Destination-neutral on the wire so a
 /// second destination is not a breaking change to `/v1`.
-struct JobExportDTO: Codable, Equatable {
+package struct JobExportDTO: Codable, Equatable {
     let destination: String
     let status: String
     /// Present as soon as the page exists, so a partial export can be retried.
@@ -62,7 +68,7 @@ struct JobExportDTO: Codable, Equatable {
         self.url = url
     }
 
-    init?(job: PipelineJob) {
+    package init?(job: PipelineJob) {
         guard let status = job.notionExportStatus else { return nil }
         self.init(
             status: status.rawValue,
@@ -76,7 +82,7 @@ struct JobExportDTO: Codable, Equatable {
     }
 }
 
-extension JobStatusDTO {
+package extension JobStatusDTO {
     /// Map a live pipeline job to its status shape (URL paths flattened to
     /// strings). Single source of the job→status mapping, shared by the live
     /// `GET /v1/jobs/<id>` lookup and the terminal-record persistence.
@@ -91,6 +97,7 @@ extension JobStatusDTO {
             warnings: job.warnings,
             echo: job.echo,
             export: JobExportDTO(job: job),
+            finishedAt: job.finishedAt,
         )
     }
 }

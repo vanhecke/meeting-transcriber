@@ -1,9 +1,13 @@
+import Audio
 import AudioTapLib
 import Combine
+import Core
 import os.log
+import Pipeline
+import SpeechProcessing
 import SwiftUI
 
-private let logger = AppLogger(subsystem: AppPaths.logSubsystem, category: "Launch")
+private let logger = Core.AppLogger(subsystem: AppPaths.logSubsystem, category: "Launch")
 
 extension Notification.Name {
     static let autoWatchStart = Notification.Name("autoWatchStart")

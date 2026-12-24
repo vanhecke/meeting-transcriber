@@ -1,3 +1,4 @@
+import Core
 import Foundation
 import Observation
 
@@ -114,7 +115,7 @@ final class UpdateChecker {
     var lastError: String?
 
     /// The Homebrew cask this app was installed from, `nil` for a DMG install.
-    let installedCask: String?
+    let installedCask: HomebrewCask?
 
     private let provider: any UpdateProviding
     private let currentVersion: (Int, Int, Int)
@@ -124,7 +125,7 @@ final class UpdateChecker {
     /// `installedCask` defaults to `nil` rather than probing the Caskroom, so a
     /// test never depends on whether the machine running it has the cask
     /// installed. The app passes `UpdateInstallRoute.installedCask()`.
-    init(provider: any UpdateProviding = GitHubReleaseProvider(), installedCask: String? = nil) {
+    init(provider: any UpdateProviding = GitHubReleaseProvider(), installedCask: HomebrewCask? = nil) {
         self.provider = provider
         self.installedCask = installedCask
         let version =

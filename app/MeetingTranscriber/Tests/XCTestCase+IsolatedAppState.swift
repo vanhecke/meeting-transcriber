@@ -1,4 +1,7 @@
+@testable import Core
 @testable import MeetingTranscriber
+@testable import Pipeline
+@testable import SpeechProcessing
 import XCTest
 
 /// `AppState`, `AppSettings` and `PipelineController` over this test's own

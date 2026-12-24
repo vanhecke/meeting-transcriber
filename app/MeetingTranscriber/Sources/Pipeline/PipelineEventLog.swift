@@ -1,7 +1,8 @@
+import Core
 import Foundation
 import os.log
 
-private let logger = AppLogger(subsystem: AppPaths.logSubsystem, category: "PipelineEventLog")
+private let logger = Core.AppLogger(subsystem: AppPaths.logSubsystem, category: "PipelineEventLog")
 
 /// Append-only JSONL log of `PipelineQueue` job state transitions, one JSON
 /// object per line in `pipeline_log.jsonl` (in `logDir`).

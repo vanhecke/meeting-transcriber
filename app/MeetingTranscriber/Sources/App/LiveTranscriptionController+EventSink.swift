@@ -1,7 +1,9 @@
+import Core
 import Foundation
 import os
+import SpeechProcessing
 
-private let logger = AppLogger(subsystem: AppPaths.logSubsystem, category: "LiveTranscription")
+private let logger = Core.AppLogger(subsystem: AppPaths.logSubsystem, category: "LiveTranscription")
 
 /// The event sink every caption pipeline delivers its partials and finals through.
 extension LiveTranscriptionController {

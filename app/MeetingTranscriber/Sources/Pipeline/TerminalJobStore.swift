@@ -1,7 +1,8 @@
+import Core
 import Foundation
 import os.log
 
-private let logger = AppLogger(subsystem: AppPaths.logSubsystem, category: "TerminalJobStore")
+private let logger = Core.AppLogger(subsystem: AppPaths.logSubsystem, category: "TerminalJobStore")
 
 /// File-backed store of recent finished-job statuses, keyed by jobID with a
 /// bounded FIFO so it can't grow without limit.
@@ -16,12 +17,12 @@ private let logger = AppLogger(subsystem: AppPaths.logSubsystem, category: "Term
 /// Writes are atomic (staging file + `replaceItemAt`, mirroring
 /// `PipelineSnapshot`) and owner-only; reads happen on `init`.
 @MainActor
-final class TerminalJobStore {
+package final class TerminalJobStore {
     private let path: URL
     private let cap: Int
-    private(set) var records: [JobStatusDTO]
+    package private(set) var records: [JobStatusDTO]
 
-    init(path: URL, cap: Int = 200) {
+    package init(path: URL, cap: Int = 200) {
         self.path = path
         self.cap = cap
         self.records = Self.load(from: path)
@@ -57,7 +58,7 @@ final class TerminalJobStore {
         save()
     }
 
-    func lookup(jobID: UUID) -> JobStatusDTO? {
+    package func lookup(jobID: UUID) -> JobStatusDTO? {
         records.last { $0.jobID == jobID.uuidString }
     }
 

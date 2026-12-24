@@ -1,5 +1,7 @@
 #if !APPSTORE
+    @testable import Automation
     @testable import MeetingTranscriber
+    @testable import Pipeline
     import XCTest
 
     /// `uploadID` in `POST /v1/transcribe` and `uploadIDs` in `POST /v1/jobs`,
@@ -41,7 +43,7 @@
             }
             actions.wait = wait ?? { [weak self] id, _ in .timedOut(self?.jobs[id].map(JobStatusDTO.init(job:))) }
             let jobStatus: (UUID) -> JobStatusDTO? = { [weak self] id in self?.jobs[id].map(JobStatusDTO.init(job:)) }
-            return DebugRPCServer(port: 0, token: Self.token, snapshot: { .empty }, jobStatus: jobStatus, uploads: actions)
+            return DebugRPCServer(port: 0, token: Self.token, snapshot: { try RPCStateSnapshot.empty.jsonData() }, jobStatus: jobStatus, uploads: actions)
         }
 
         /// A stored, unused upload in `server`'s store; returns its ID.
@@ -81,7 +83,7 @@
             var transcribedPaths: [URL] = []
             var debugImports: [URL] = []
             let server = DebugRPCServer(
-                port: 0, token: Self.token, snapshot: { .empty },
+                port: 0, token: Self.token, snapshot: { try RPCStateSnapshot.empty.jsonData() },
                 enqueueFile: { url in
                     debugImports.append(url)
                     return true

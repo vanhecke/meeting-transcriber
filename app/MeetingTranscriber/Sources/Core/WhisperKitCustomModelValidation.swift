@@ -1,8 +1,8 @@
 /// The state of the custom WhisperKit model fields, with the line Settings shows
 /// under them. Held by `AppSettings.whisperKitCustomModelValidation`, not
 /// persisted; computed by `refreshWhisperKitCustomModelValidation()` in
-/// `AppSettings+WhisperKitModel.swift`.
-enum WhisperKitCustomModelValidation: Equatable {
+/// `AppSettings+WhisperKitCustomModel.swift`.
+package enum WhisperKitCustomModelValidation: Equatable {
     case notConfigured
     case invalidRepository
     case invalidVariant
@@ -10,7 +10,7 @@ enum WhisperKitCustomModelValidation: Equatable {
     case folder(WhisperKitModelError)
     case folderReady
 
-    var message: String {
+    package var message: String {
         switch self {
         case .notConfigured:
             "Enter a Hugging Face repository and variant, or choose a model folder. Until then the stock model is used."

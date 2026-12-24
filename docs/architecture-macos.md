@@ -86,36 +86,74 @@ State writes to `AppPaths.dataDir`; IPC + queue snapshots to `ipcDir`.
 
 ### Source layout
 
-The app is one SwiftPM target, with its sources filed by layer in
-`app/MeetingTranscriber/Sources/<Layer>/`. The tables below are grouped by topic
-and name each file without its layer folder; `find app/MeetingTranscriber/Sources
--name <file>` finds it.
+The app's sources are filed by layer in `app/MeetingTranscriber/Sources/<Layer>/`.
+Every layer but `App` is a SwiftPM library target of its own. The other six depend
+on `Core`, `SpeechProcessing` on `Audio` too, `Pipeline` on all five before it and
+`Automation` on all six. `App` is the executable target, which depends on all
+seven, and so does the one test target. The tables below are grouped by topic and
+name each file without its layer folder;
+`find app/MeetingTranscriber/Sources -name <file>` finds it.
 
 | Layer | Holds | May use |
 |-------|-------|---------|
 | `Core` | `AppSettings` and the value types it stores, `AppPaths`, logging and diagnostics, notification plumbing (`AppNotifying`), concurrency helpers, the meeting app patterns | nothing |
 | `Audio` | Capture (`DualSourceRecorder`), mixing, echo cancellation, channel health, recording files and sidecars | Core |
-| `Speech` | ASR engines, diarization and VAD, speaker matching, live caption sessions, the echo verdict | Core, Audio |
+| `SpeechProcessing` | ASR engines, diarization and VAD, speaker matching, live caption sessions, the echo verdict | Core, Audio |
 | `Detection` | Meeting detectors and the browser-meeting consent prompt | Core |
 | `ProtocolGen` | Meeting-notes generation (Claude CLI, OpenAI-compatible), templates, Notion | Core |
 | `Pipeline` | `PipelineQueue` and its stages, jobs and snapshots, speaker naming, the watch loop, permission health, recording retention | the five above |
 | `Automation` | The debug RPC server and the `/v1` API, all `#if !APPSTORE` | all but App |
-| `App` | `@main`, `AppState` and the controllers, every view including `Settings/` | everything |
+| `App` | `@main`, `AppState` and the controllers, every view including `Settings/`, the `/state` snapshot | everything |
 
-Packages are limited the same way: WhisperKit and FluidAudio from Speech up,
-AudioTapLib and CLocalVQE from Audio up, and Detection may import AudioTapLib for
-Core Audio process objects. `scripts/ci/layering-check` enforces both in the lint
-job. It matches names, not symbols, so it cannot see a call to a member that an
-extension in a higher layer adds, nor tell which of several overloads a call
-picks (it fails when any of them is in a layer the file may not use). It reads
-file scope from indentation, so it relies on the SwiftFormat layout the same job
-enforces, and reads each declaration from its first line, so it misses one
-split across lines (keyword and name on different lines, say); the script
-header lists its limits. Type-checking each layer together with only the layers
-below it finds the member calls: today these are the calls in `AppSettings` into
-the WhisperKit and Cohere settings extensions in Speech, which the module cut has
-to resolve; the compiler enforces the rest once a layer is its own module. A new
-file goes in the lowest layer whose code it
+`SpeechProcessing` is not called `Speech` because macOS ships a framework of that
+name. A module of our own called `Speech` would shadow it: the app could never
+import Apple's, and neither could a dependency built after ours (swift-custom-dump,
+which swift-snapshot-testing brings along, has a target that does).
+
+Packages are limited the same way: WhisperKit and FluidAudio in SpeechProcessing,
+Pipeline and App, AudioTapLib in those and in Audio, CLocalVQE in Audio and App.
+Detection may import AudioTapLib for Core Audio process objects; Core, ProtocolGen
+and Automation import none.
+`scripts/ci/layering-check` enforces both in the lint job. It matches names, not
+symbols, so it cannot see a call to a member that an extension in a higher layer
+adds, nor tell which of several overloads a call picks (it fails when any of them
+is in a layer the file may not use). It reads file scope from indentation, so it
+relies on the SwiftFormat layout the same job enforces, and reads each declaration
+from its first line, so it misses one split across lines (keyword and name on
+different lines, say); the script header lists its limits.
+
+The compiler enforces the graph, member calls included: `Core` depends on no other
+layer, `Audio` only on `Core` (and the AudioTapLib and CLocalVQE packages),
+`SpeechProcessing` only on `Core` and `Audio` (and WhisperKit, FluidAudio and AudioTapLib),
+`Detection` only on `Core` (and AudioTapLib), `ProtocolGen` only on `Core`,
+`Pipeline` on those five (and WhisperKit, FluidAudio and AudioTapLib) and
+`Automation` on those six. A name from any other app layer does
+not resolve there, so such a call does not build.
+`AppSettings` needs two answers from the engines (`SpeechSettingsSupport`); they
+come in through its `init`. `layering-check` still runs over every layer. It is the
+only guard for where a file is filed, and it also keeps the layers free of package
+imports they may not use: SwiftPM does not reliably reject an import of a package
+the target does not declare. The same goes for an import of another layer's module,
+which the check rejects as well.
+
+`Automation` is a target in the App Store build too, where every file in it is empty
+(`#if !APPSTORE`) and so is the module: the flag comes in through `-Xswiftc`, which
+the manifest cannot see. The app may import it there; there is nothing in it to use.
+
+What another layer uses from one of the seven libraries is declared `package`,
+never `public`: one package, no API promise. A new declaration in any of them that a file outside
+its module names must be `package` (for a type, also the members and the
+initializer that file uses; a memberwise or implicit initializer is internal, so
+it needs an explicit `package init`). So must a `package` type's witness of a
+protocol requirement, whether the protocol is a `package` one of the module or a
+system one such as `LocalizedError`, and a type that a `package` member's
+signature names. One that only tests use stays internal: the tests reach it
+through `@testable import`. Every file outside the module that names one of its
+declarations imports that module (`import Core`, `import Audio`,
+`import SpeechProcessing`, `import Detection`, `import ProtocolGen`, `import Pipeline`,
+`import Automation`), and every test file that does has the `@testable` form.
+
+A new file goes in the lowest layer whose code it
 needs. When that would be a layer it may not use, the type it needs usually
 belongs lower, or the part that needs it belongs higher.
 
@@ -187,12 +225,16 @@ belongs lower, or the part that needs it belongs higher.
 | `AppSettings+Computed.swift` | Values derived from stored `AppSettings` toggles, split out to keep `AppSettings.swift` under the line cap |
 | `AppSettings+OutputDirectory.swift` | Everything derived from `customOutputDirBookmark`, split out to keep `AppSettings.swift` under the line cap |
 | `AppSettings+Vocabulary.swift` | Custom-vocabulary file selection, sandbox bookmark resolution, and validation state — shared by both ASR engines |
+| `AppSettings+WhisperKitCustomModel.swift` | Editing, stale-bookmark repair and validation of the custom WhisperKit model fields |
+| `AppSettings+CohereLanguage.swift` | Cohere's language selection (`.detect` / `.language` / `.unsupported`) and the language derived on first launch |
+| `SpeechSettingsSupport.swift` | The WhisperKit folder check and Cohere's language list, which `AppSettings` validates with; passed into its `init` by the engine layer, so no settings object exists without them |
 | `AppSettings+OpenAIConnections.swift` | Add, select, rename and delete saved OpenAI-compatible connections |
 | `AppSettings+TerminologyRules.swift` | Optional terminology-rules file: selection, bookmark, per-job read and the Settings status; the text area remains the default source |
 | `LegacyDefaultsMigration.swift` | One-shot carry-over of settings from the pre-rename bundle identifier, since `UserDefaults` is scoped per identifier |
 | `LoginItemController.swift` | Launch at login via `SMAppService.mainApp`, behind `LoginItemRegistering` so tests use a fake; the status is read from macOS and never stored in `AppSettings` |
 | `UpdateChecker.swift` | Checks GitHub releases for newer versions, drives the menu bar update badge |
-| `UpdateInstallRoute.swift` | Routes an available update to the right install path: a Homebrew-managed cask vs. a manually dragged `.app` |
+| `UpdateInstallRoute.swift` | Routes an available update to the right install path: a Homebrew cask (stable or beta from our tap, or one from the official homebrew/cask, told apart by the tap in Homebrew's install receipt) vs. a manually dragged `.app` |
+| `Settings/ParakeetPickers.swift` | Parakeet rows of Settings → Transcription (model, whether a switch still waits, and language), shown while Parakeet is the engine |
 | `Settings/PickerLanguages.swift` | Language picker entries for the WhisperKit, Parakeet and Cohere language selectors |
 | `LiveCaptionsState.swift` | `@Observable` live-captions state (per-channel hypotheses + finalised utterances) |
 | `LiveCaptionChannel.swift` | Which capture source a caption came from; the raw values are the `/state` wire format |
@@ -228,7 +270,7 @@ belongs lower, or the part that needs it belongs higher.
 | `BrowserConsentReadiness.swift` | Whether a browser-meeting consent prompt can actually reach the user — polls `NotificationVisibility` since the prompt is itself a notification and a broken notification channel can't report its own brokenness |
 | `ConsentPromptCoordinator.swift` | Coordinates an async yes/no recording-consent prompt: register pending decision by id, resolve once via answer or timeout |
 | `WatchLoop+Consent.swift` | Browser-meeting consent gate, split out of `WatchLoop`; only patterns with `requiresRecordingConsent` reach it |
-| `WatchLoop+MicMute.swift` | Toggles the active recording's mic mute, split out of `WatchLoop` |
+| `WatchLoop+MicMute.swift` | Sets the active recording's mic mute for `/v1/mic-mute` and toggles it for the menu bar and hotkey. Handles mute carry-over between recordings |
 | `WatchLoop+Quit.swift` | What an empty stop means while quitting, the part of a quit `WatchLoop` answers for without its private state |
 | `UnfinishedWork.swift` | Tasks a quit waits for (a watch task finishing its recording, a manual stop), shared by the loops of one `WatchingController` |
 | `WatchLoop+Enqueue.swift` | Where a stopped recording goes (pipeline queue or record-only folder), with the mix and the record-only move off the main actor |
@@ -263,15 +305,20 @@ belongs lower, or the part that needs it belongs higher.
 | `WhisperKitLoadFailureReason.swift` | The one sentence a failed WhisperKit model load is reported with, in Settings and in the job's error text |
 | `LegacyWhisperModelInventory.swift` | A WhisperKit variant folder an earlier build left in `Documents/huggingface`; backs the Settings → Transcription Storage cleanup |
 | `AppSettings+WhisperKitModel.swift` | The WhisperKit model the settings ask for: a variant and where it comes from |
+| `AppSettings+SpeechSupport.swift` | `SpeechSettingsSupport.live` (the engines' real checks) and the `AppSettings` init every caller above the settings layer uses, which passes it |
 | `WhisperKitCustomModelValidation.swift` | State of the custom WhisperKit model fields and the line Settings shows for it, held (not persisted) by `AppSettings` |
-| `ParakeetEngine.swift` | NVIDIA Parakeet TDT v3 via FluidAudio (25 EU languages, ~50 MB, ~10× faster) |
+| `ParakeetEngine.swift` | NVIDIA Parakeet TDT v3 (or its Ultra post-training) via FluidAudio (25 EU languages, ~480 MB, Ultra ~630 MB, ~10× faster) |
+| `ParakeetModelSource.swift` | The FluidAudio calls that look for, download and load a Parakeet checkpoint, each handed the version, and the setting → version mapping |
+| `ParakeetModelSetting.swift` | The Parakeet checkpoint setting (v3 / Ultra), kept free of FluidAudio types |
+| `ParakeetCheckpointSwitch.swift` | Holds a Parakeet checkpoint switch until running decodes end; `EngineController` holds it for whole jobs, recordings and captions |
 | `ParakeetTokenGrouping.swift` | Pure token-grouping logic extracted from `ParakeetEngine` (testable) |
+| `ParakeetRescoredTokens.swift` | Writes the CTC vocabulary replacements FluidAudio reports into the token timings, so they reach the segments `ParakeetTokenGrouping` builds |
 | `CohereEngine.swift` | Cohere Transcribe 2.0 via FluidAudio (14 languages, opt-in, Beta): download, load and release like Parakeet, `transcribeLong` with silent windows skipped |
 | `CohereLoadFailureReason.swift` | The path-free sentence a failed Cohere model load or download is reported with in Settings, the job error and the log |
 | `CohereModelVariant.swift` | The two Cohere checkpoints (Nano INT8, full FP16) with their Settings labels and measured hints |
 | `CohereModelVariant+FluidAudio.swift` | The FluidAudio checkpoint behind each Cohere variant, apart so the stored variant needs no FluidAudio |
 | `CohereWordGrouping.swift` | Pure grouping of Cohere word times into transcript segments, with the decoded text as the source of truth and a defined fallback when alignment is missing |
-| `AppSettings+Cohere.swift` | Cohere's language selection (`.detect` / `.language` / `.unsupported`) and the language derived on first launch |
+| `AppSettings+Cohere.swift` | Which language codes Cohere supports, from FluidAudio's list |
 | `ParakeetVocabularyConfiguration.swift` | Identity of one Parakeet CTC vocabulary configuration (path + bookmark + file revision) and its preparation lifecycle |
 | `VocabularyFileAccess.swift` | Resolves persisted sandbox access for the shared custom-vocabulary/terminology files, brackets reads with the matching security scope |
 | `TerminologyNormalizer.swift` | Opt-in post-ASR canonical-spelling rules (`Canonical => variant \| variant`), engine-independent |
@@ -282,6 +329,7 @@ belongs lower, or the part that needs it belongs higher.
 | `PipelineQueue.swift` | Decouples recording from post-processing, sequential job pipeline |
 | `PipelineQueue+Stages.swift` | Per-stage job processing (transcribe → diarize → naming → protocol), split out of `PipelineQueue` (line-cap) |
 | `ArtifactRenamePlan.swift` | Plans the rename of one job's on-disk artifacts from one stem to another (the "use the AI title for filenames" feature); pure, so the decisions are tested without a queue |
+| `MeetingNotesFrontmatter.swift` | The YAML block "Add YAML frontmatter" puts above the local notes: builds it from the job and strips it again for a Notion retry |
 | `PipelineQueue+Notion.swift` | Optional Notion export step and page tracking for protocol retries and re-exports |
 | `NotionClient.swift` | Notion API client: page create and re-export, schema checks, request batching within Notion's limits, 429 backoff |
 | `NotionModels.swift` | Request and response types for the Notion API |
@@ -351,6 +399,7 @@ belongs lower, or the part that needs it belongs higher.
 | `SerialWorkQueue.swift` | Main-actor jobs run one after another; the coordinator queues a recording's caption reset there when it starts without waiting for standalone captions' flush |
 | `StandaloneCaptionsController.swift` | Live captions without a recording: a live-only capture of one chosen app, handed to a recording and back (see `architecture/transcription.md`) |
 | `StandaloneCaptionsController+Health.swift` | Reader observation, session give-up / raw-array health polling, and app-PID/name lookups for `StandaloneCaptionsController` (type-body cap) |
+| `StandaloneCaptionsController+RPC.swift` | `/v1/captions` control action + `CaptionsStatusDTO` status snapshot for `StandaloneCaptionsController` (type-body cap) |
 | `StandaloneCaptionsMenuItem.swift` | The menu's standalone-captions item and status line, from plain values |
 | `Settings/CaptionModeSettings.swift` | Settings → Captions "Show captions" picker: Off, During recordings (`liveTranscriptionEnabled`) or Always (standalone captions, the runtime toggle the menu also has) |
 | `Settings/StandaloneCaptionsSourceSettings.swift` | Settings → Captions "Live captions source" section: what standalone captions hear (source app, microphone) |
@@ -386,6 +435,8 @@ belongs lower, or the part that needs it belongs higher.
 | `WatchingController+Quit.swift` | The watching side of a quit (see `TerminationFlush`): stop watching and hand any in-progress recording to the pipeline before the snapshot flushes |
 | `WatchStatusDTO.swift` | Wire shape for `GET`/`POST /v1/watch` — the meeting-watching lifecycle as a small, stable projection |
 | `RecordStatusDTO.swift` | Wire shape for `GET`/`POST /v1/record` — the microphone-recording lifecycle, same audience as `WatchStatusDTO` (Stream Deck key, Shortcut, shell script) |
+| `MicMuteStatusDTO.swift` | Request action and status for `GET`/`POST /v1/mic-mute`, including whether the recording can be muted |
+| `CaptionsStatusDTO.swift` | Request action, outcome and status for `GET`/`POST /v1/captions`, also `/state`'s `liveCaptions.standalone` |
 | `WavHeaderRepair.swift` | Repairs unfinalized WAV files from crash-interrupted recordings (RIFF/data chunk size fix) |
 | `FluidDiarizer.swift` | On-device speaker diarization via FluidAudio CoreML/ANE |
 | `FluidDiarizer+SortformerEmbeddings.swift` | Post-hoc WeSpeaker embedding extraction for the Sortformer and Nemotron 3 modes — overlap-excluded masks feed `SpeakerMatcher` (DiariZen-style hybrid) |
@@ -468,6 +519,8 @@ belongs lower, or the part that needs it belongs higher.
 | `tools/audiotap/Sources/MicCaptureHandler.swift` | AVAudioEngine → WAV |
 | `tools/audiotap/Sources/MicCaptureHandler+Restart.swift` | Mic-side device-change restart path: off-main-queue, generation-tagged, deadline-bounded attempts (issue #588; same pattern as `AppAudioCapture+Restart`) |
 | `tools/audiotap/Sources/MicCaptureHandler+FirstStart.swift` | The first engine start under a deadline (issue #778), since bringing up an engine can loop inside AVFAudio and never return |
+| `tools/audiotap/Sources/MicCaptureHandler+Recovery.swift` | Recovery of a first start that missed its deadline and then came back (issue #1092): one new attempt on a fresh engine, once the app tap in place has delivered |
+| `tools/audiotap/Sources/MicCaptureHandler+OutputFile.swift` | Creation of the microphone's WAV, owner-only before anything is published, and removal of one only a stale attempt created |
 | `tools/audiotap/Sources/MicCaptureHandler+Mute.swift` | Silences/restores the track from the next buffer on without reopening the input, which is what can wedge a Bluetooth headset (issues #693, #588) |
 | `tools/audiotap/Sources/MicCaptureHandler+Progress.swift` | Whether the microphone capture is getting anywhere, main-queue only like `session` |
 | `tools/audiotap/Sources/MicCaptureHandler+DebugFault.swift` | Debug fault injection for the e2e lanes (issues #379, #724/#706), split from `MicCaptureHandler` (line cap); inert unless the fault-injection build enables it |
@@ -540,7 +593,7 @@ belongs lower, or the part that needs it belongs higher.
 | `NotificationVisibility.swift` | What the notification centre will actually *do* with a posted notification (alert style, Time Sensitive, scheduled delivery) — authorisation alone can read `.authorized` while the prompt never shows |
 | `ParticipantReader.swift` | Teams participant extraction via Accessibility API |
 | `DebugRPCServer.swift` | Embedded HTTP RPC server core (routing, auth) for shell-driven inspection. `#if !APPSTORE`, opt-in via Settings → Advanced → Local Automation API or `MEETINGTRANSCRIBER_DEBUG_RPC=1`. Bearer-token + Origin reject; binds 127.0.0.1 only. Endpoint handlers split into companion files below (line-cap) |
-| `DebugRPCServer+V1.swift` | `/v1` versioned automation API routing + response envelopes (`POST /v1/transcribe`, `/v1/jobs`, naming, `/v1/watch`, `/v1/record`) |
+| `DebugRPCServer+V1.swift` | `/v1` versioned automation API routing + response envelopes (`POST /v1/transcribe`, `/v1/jobs`, naming, `/v1/watch`, `/v1/record`, `/v1/mic-mute`, `/v1/captions`) |
 | `DebugRPCServer+Metrics.swift` | `GET /metrics` handler — cumulative CPU/RAM/instruction counters via `proc_pid_rusage` |
 | `DebugRPCServer+Screenshot.swift` | `GET /screenshot` handler (PNG of the largest visible window via ScreenCaptureKit) |
 | `DebugRPCServer+UITree.swift` | `GET /ui/tree` handler — read-only accessibility tree of an allowlisted window |
@@ -549,19 +602,20 @@ belongs lower, or the part that needs it belongs higher.
 | `DebugRPCServer+AXElement.swift` | Shared self-pid `AXUIElement` tree walk backing `/ui/tree` and `/ui/press` |
 | `DebugRPCServer+Log.swift` | `GET /log` handler: the app's own recent log entries from `DiagnosticLogStore`, read off the main actor, one read at a time |
 | `DebugRPCServer+MeetingNotes.swift` | `POST /v1/jobs/<id>/notes/retry`, `POST /v1/jobs/notes/retry` and `POST /v1/jobs/notes/generate`, wired through `MeetingNotesActions` |
+| `CaptionsRPCActions.swift` | What the `/v1/captions` routes do, wired to `StandaloneCaptionsController` in `AppState+RPC.swift` |
 | `SpeakerDBActions.swift` | Outcome and closure types of the speaker-DB `/action/*` routes (line-cap split from `DebugRPCServer.swift`) |
 | `KeyboardInjection.swift` | Types text into the app's own UI via posted key events (not an AX set-value, which wouldn't fire a SwiftUI `TextField` binding) — backs `POST /ui/type` |
 | `MouseInjection.swift` | Clicks a point in the app's own UI via posted mouse events (real hit-testing, unlike some `kAXPressAction` controls that report success without effect) — backs `POST /ui/press` `"via":"click"` |
 | `HTTPRequest.swift` | Minimal HTTP/1.1 request parsing for `DebugRPCServer` (pure value type, line-cap split) |
 | `HTTPResponse.swift` | Minimal HTTP/1.1 response serialization for `DebugRPCServer` (pure value type, line-cap split) |
 | `RPCResourceMetrics.swift` | JSON-serializable resource-usage snapshot of the running process, backs `GET /metrics` |
-| `JobStatusDTO.swift` | Wire + persisted shape for `GET /v1/jobs/<id>` (live or terminal job status, result paths, and optional Notion page details) |
+| `JobStatusDTO.swift` | Wire + persisted shape for `GET /v1/jobs` and `GET /v1/jobs/<id>` (live or terminal job status, result paths, finish time, and optional Notion page details) |
 | `EchoDetectionDTO.swift` | The echo verdict in machine-readable form and what was done about it, on `JobStatusDTO.echo` and the persisted job |
 | `NamingStatusDTO.swift` | Wire shape for `GET /v1/jobs/<id>/naming` — per-speaker auto-name suggestion + speaking time + participants |
 | `IdempotencyStore.swift` | Bounded FIFO map of `Idempotency-Key` → created job IDs for the `/v1` enqueue routes |
 | `TerminalJobStore.swift` | File-backed store of recent finished-job statuses (survives queue reaping + app restart) |
 | `AppSettings+RPC.swift` | Builds the read-only settings projection for the debug RPC `/state` endpoint |
-| `AppState+RPC.swift` | Builds `RPCStateSnapshot` from live `AppState` for the `/state` endpoint (`#if !APPSTORE`) |
+| `AppState+RPC.swift` | Builds `RPCStateSnapshot` from live `AppState` for the `/state` endpoint; the server gets it encoded, as `Data`, and knows none of its fields (`#if !APPSTORE`) |
 | `RPCStateSnapshot.swift` | JSON-serializable RPC state snapshot type (`#if !APPSTORE`) |
 | `RPCStateSnapshot+ChannelHealth.swift` | Its `channelHealth` object: capture faults, levels, signal ages, stall and give-up counts (`#if !APPSTORE`) |
 | `RPCStateSnapshot+CaptureEvents.swift` | One entry of `channelHealth.events`, the recording's capture event log flattened for JSON (`#if !APPSTORE`) |
@@ -616,7 +670,7 @@ PipelineQueue: waiting → transcribing → [diarizing] → generatingProtocol �
 | **Protocol** | <img src="menu-bar-protocol.gif" width="60"> | `PipelineJob.state == .generatingProtocol` (lines appear sequentially) | `BadgeKind.processing` |
 | **Live captions** | | Standalone live captions capturing, no recording (static bars, two subtitle lines in the corner); outranks a queued job | `BadgeKind.captioning` |
 
-The icon is rendered as a SwiftUI `Image` template (auto-tinted by AppKit for light/dark mode) **unless** an overlay applies — overlays force non-template rendering to keep the colored badge intact.
+The icon is rendered as a SwiftUI `Image` template (auto-tinted by AppKit for light/dark mode) **unless** an overlay applies: overlays force non-template rendering to keep the colored badge intact. The error badge is non-template for the same reason. AppKit does not tint a non-template image, so its bars are drawn black or white by the image's drawing handler, from the appearance it is drawn in. That is the menu bar's own appearance, which can be dark while the app is light.
 
 ### Permission problem badge
 
@@ -706,11 +760,11 @@ Full design rationale (why the two remedies can't compose, the model provisionin
 
 `TranscribingEngine` protocol abstracts ASR backends. `AppSettings.transcriptionEngine` selects the active engine.
 
-| | WhisperKit | Parakeet TDT v3 | Cohere Transcribe 2.0 (Beta) |
+| | WhisperKit | Parakeet TDT v3 / Ultra | Cohere Transcribe 2.0 (Beta) |
 |---|---|---|---|
 | **Languages** | 99+ | 25 European | 14 |
-| **Model size** | ~800 MB–1.5 GB | ~50 MB | Nano ~0.56 GB, full ~4.1 GB |
-| **Speed** | ~10–20× RTF (M4 Pro) | ~110× RTF (M4 Pro) | Nano ~55×, full ~21× RTF (M3 Max, one run) |
+| **Model size** | ~800 MB–1.5 GB | v3 ~480 MB, Ultra ~630 MB | Nano ~0.56 GB, full ~4.1 GB |
+| **Speed** | ~10–20× RTF (M4 Pro) | v3 ~110× RTF (M4 Pro) | Nano ~55×, full ~21× RTF (M3 Max, one run) |
 | **Language selection** | Manual or auto-detect | Auto-detect only | Manual (14) or auto-detect |
 | **Timestamps** | Per-segment | Per-token | Per-word (alignment heads) |
 | **macOS** | 14+ | 14+ | 14+ |
@@ -725,7 +779,7 @@ Full design rationale (why the two remedies can't compose, the model provisionin
 
 ### Parakeet Engine
 
-- **Model:** NVIDIA Parakeet TDT v3 via FluidAudio (CoreML/ANE)
+- **Model:** NVIDIA Parakeet TDT v3 via FluidAudio (CoreML/ANE), or Parakeet Ultra (`AppSettings.parakeetModel`, see `docs/architecture/transcription.md`)
 - **Pre-loading:** Model downloaded and loaded at app launch (when selected)
 - **Token grouping:** `groupTokensIntoSegments` groups per-token timings into sentence-level segments (split on `. ! ?` or 20 tokens)
 
@@ -873,6 +927,11 @@ is taken only if none of its artifacts exist, otherwise `_<shortID>` is
 appended, and nothing is overwritten. If any move fails, the ones already done
 are undone and the job keeps its old stem and paths.
 
+`AppSettings.addFrontmatterToNotes` (off by default, captured per job the same
+way) starts the local notes file with a YAML block of what the app knows about
+the meeting; what it leaves out and what Notion gets are in
+[pipeline.md](architecture/pipeline.md).
+
 The prompt is the job's meeting-notes template (built-in, or a Markdown file managed in Settings → Output); the rules, the title, the fallback warning and the migration of `protocol_prompt.md` are in [pipeline.md](architecture/pipeline.md).
 
 `AppSettings.protocolLanguage` (default `"German"`) is substituted into the prompt as `{LANGUAGE}`. Every template can also use `{MEETING_DATE}` (`YYYY-MM-DD`) and `{MEETING_TIME}` (`HH:mm`), derived from the captured recording start time. Imports and recovery jobs resolve those time placeholders to `Unknown` rather than their enqueue or processing time. Only recordings with a captured start receive the authoritative meeting-metadata block, so existing templates receive reliable temporal context without needing to add the placeholders.
@@ -998,7 +1057,7 @@ AppSettings (UserDefaults)
 | LiveCaptionsGate.strategy | Pure static function — call directly with any input combination, no controller needed |
 | AppNotifying | `notifier` parameter in `AppState.init` (`SilentNotifier` default, `RecordingNotifier` in tests) |
 | BadgeKind.compute | Pure static function — call directly with any input combination, no WatchLoop needed |
-| DebugRPCServer | Out-of-process inspection via HTTP. Debug endpoints: `GET /state /healthz /metrics /screenshot`, `POST /action/openSettings /action/closeSettings`. Versioned automation API under `/v1` (`POST /v1/transcribe`, `POST /v1/jobs`, `GET /v1/jobs/<id>`, `GET`/`POST /v1/jobs/<id>/naming`, `POST /v1/jobs/<id>/naming/skip`, `POST /v1/jobs/<id>/notes/retry`, `POST /v1/jobs/notes/retry`, `POST /v1/jobs/notes/generate`, `GET`/`POST /v1/watch`, `GET`/`POST /v1/record`); see `docs/automation-api.md`. `#if !APPSTORE`; started by the Settings toggle or the env flag. `boundPort` exposes OS-assigned port for in-process integration tests. `tools/mt-cli/` is the matching inspection CLI. `scripts/test_rpc.sh` is a live smoketest (build + launch + drive + assert). |
+| DebugRPCServer | Out-of-process inspection via HTTP. Debug endpoints: `GET /state /healthz /metrics /screenshot`, `POST /action/openSettings /action/closeSettings`. Versioned automation API under `/v1` (`POST /v1/transcribe`, `POST /v1/jobs`, `GET /v1/jobs`, `GET /v1/jobs/<id>`, `GET`/`POST /v1/jobs/<id>/naming`, `POST /v1/jobs/<id>/naming/skip`, `POST /v1/jobs/<id>/notes/retry`, `POST /v1/jobs/notes/retry`, `POST /v1/jobs/notes/generate`, `GET`/`POST /v1/watch`, `GET`/`POST /v1/record`, `GET`/`POST /v1/mic-mute`); see `docs/automation-api.md`. `#if !APPSTORE`; started by the Settings toggle or the env flag. `boundPort` exposes OS-assigned port for in-process integration tests. `tools/mt-cli/` is the matching inspection CLI. `scripts/test_rpc.sh` is a live smoketest (build + launch + drive + assert). |
 
 ---
 
@@ -1071,5 +1130,5 @@ The overlay lives over the *currently active* animation (idle, recording, transc
 7. **5s cooldown** — Prevents re-detecting same meeting after handling
 8. **FluidAudio on-device diarization** — Replaces Python pyannote subprocess, no external dependencies
 9. **Dual-track diarization** — App and mic tracks diarized separately, avoiding echo/cross-talk interference
-10. **Embedded debug RPC + automation API** — In-process HTTP server (`DebugRPCServer`) exposes state, resource metrics (`GET /metrics`), screenshot, and scene actions for shell-driven inspection and integration tests, plus a versioned `/v1` automation API (headless transcribe + job/naming control, plus idempotent `/v1/watch` and `/v1/record` control surfaces behind Stream Deck/hotkey control; reference in `docs/automation-api.md`). Off by default, opt-in via the `Settings → Advanced → Local Automation API` toggle or the `MEETINGTRANSCRIBER_DEBUG_RPC=1` env var, excluded from App Store builds via `#if !APPSTORE`. Action endpoints route through existing `Notification.Name` observers in `MeetingTranscriberApp`, so RPC-driven flows mirror real menu-bar paths.
+10. **Embedded debug RPC + automation API** — In-process HTTP server (`DebugRPCServer`) exposes state, resource metrics (`GET /metrics`), screenshot, and scene actions for shell-driven inspection and integration tests, plus a versioned `/v1` automation API (headless transcribe + job/naming control, plus `/v1/watch` and `/v1/record` for Stream Deck/hotkey control and `/v1/mic-mute` for the active recording's microphone; reference in `docs/automation-api.md`). Off by default, opt-in via the `Settings → Advanced → Local Automation API` toggle or the `MEETINGTRANSCRIBER_DEBUG_RPC=1` env var, excluded from App Store builds via `#if !APPSTORE`. Action endpoints route through existing `Notification.Name` observers in `MeetingTranscriberApp`, so RPC-driven flows mirror real menu-bar paths.
 11. **No expensive work in SwiftUI hot paths** — view bodies, computed properties read by the body, and per-render closures must not call disk I/O, JSON decode, factory constructors, regex compilation, or other non-trivial work. SwiftUI re-renders on every `@State`/`@Observable` change and fans out aggressively, so what looks cheap once becomes a CPU pin fast. Push heavy values up: store as `@State`, inject as a stored property, or surface via an `@Observable` model. Caches that mirror the underlying source (e.g. `PipelineQueue.knownSpeakerNames` mirroring the speakers DB) must wire invalidation from every mutation site in the same PR — see issue #155 → PR #158 → PR #159 for the cautionary tale.
