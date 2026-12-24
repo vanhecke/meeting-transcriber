@@ -137,9 +137,7 @@ export FAKE_XCTEST="$TMP/bin/xctest"
 export PATH="$TMP/bin:$PATH"
 # Every case runs as a developer's machine with a scratch test home, also when
 # this harness itself runs in CI; the cases about the home set their own.
-# BASH_ENV is unset too: a non-interactive bash sources it, and a startup file
-# that resets HOME would hide the fake home these cases export.
-unset GITHUB_ACTIONS RUNNER_ENVIRONMENT BASH_ENV ENV
+unset GITHUB_ACTIONS RUNNER_ENVIRONMENT
 mkdir -p "$TMP/home"
 export CFFIXED_USER_HOME="$TMP/home"
 
@@ -151,9 +149,9 @@ setup() {
 
 # Later options win in the script, so a test can override --weights.
 run_shards() {
-    # Keep the HOME this harness exported. A login or BASH_ENV file on the
-    # self-hosted runner would otherwise put the account home back.
-    env -u BASH_ENV -u ENV bash "$SCRIPT" run --out "$TMP/out" --weights "$TMP/weights.tsv" "$@" > "$TMP/run.log" 2>&1
+    # /bin/bash, not `bash`: a self-hosted runner can put a wrapper earlier on
+    # PATH that resets HOME, and the account-home cases export a fake one.
+    /bin/bash "$SCRIPT" run --out "$TMP/out" --weights "$TMP/weights.tsv" "$@" > "$TMP/run.log" 2>&1
 }
 
 # The run must pass, else its output is shown.
@@ -291,7 +289,12 @@ test_no_coverage_merge_without_the_flag() {
 
 # No shard may have started: the refusal protects the data only if it comes first.
 expect_home_refused() { # <message part>
-    expect_fail "the tests would use the account's own home" --shards 2 || return 1
+    if run_shards --shards 2; then
+        echo "passed although the tests would use the account's own home"
+        echo "HOME=$HOME CFFIXED_USER_HOME=${CFFIXED_USER_HOME-} bash=$(command -v bash)"
+        cat "$TMP/run.log"
+        return 1
+    fi
     log_has "$1" || return 1
     log_has 'CONTRIBUTING.md, Running the tests' || return 1
     [ ! -e "$FAKE_CALLS/specs" ] || { echo "a shard ran before the refusal"; return 1; }
