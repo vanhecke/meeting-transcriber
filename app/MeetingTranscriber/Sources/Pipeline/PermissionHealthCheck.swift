@@ -2,14 +2,16 @@
 // types lack Sendable annotations — same gaps as Permissions.swift /
 // AudioMixer.swift; preemptively guarded.
 @preconcurrency import ApplicationServices
+import Audio
 import AudioTapLib
 @preconcurrency import AVFoundation
+import Core
 import CoreGraphics
 import os
 
-private let logger = AppLogger(subsystem: AppPaths.logSubsystem, category: "PermissionHealthCheck")
+private let logger = Core.AppLogger(subsystem: AppPaths.logSubsystem, category: "PermissionHealthCheck")
 
-enum PermissionStatus: Equatable {
+package enum PermissionStatus: Equatable {
     case healthy
     case denied
     case broken
@@ -19,7 +21,7 @@ enum PermissionStatus: Equatable {
     case notApplicable
 }
 
-enum PermissionProblem: Equatable {
+package enum PermissionProblem: Equatable {
     case screenRecordingDenied
     case screenRecordingBroken
     case microphoneDenied
@@ -108,10 +110,10 @@ enum PermissionProblem: Equatable {
     }
 }
 
-struct HealthCheckResult: Equatable {
-    let screenRecording: PermissionStatus
-    let microphone: PermissionStatus
-    let accessibility: PermissionStatus
+package struct HealthCheckResult: Equatable {
+    package let screenRecording: PermissionStatus
+    package let microphone: PermissionStatus
+    package let accessibility: PermissionStatus
 
     init(
         screenRecording: PermissionStatus,
@@ -123,7 +125,12 @@ struct HealthCheckResult: Equatable {
         self.accessibility = accessibility
     }
 
-    var problems: [PermissionProblem] {
+    /// The same result with a newer verdict on the microphone.
+    package func withMicrophone(_ status: PermissionStatus) -> Self {
+        Self(screenRecording: screenRecording, microphone: status, accessibility: accessibility)
+    }
+
+    package var problems: [PermissionProblem] {
         var result: [PermissionProblem] = []
         switch screenRecording {
         case .denied: result.append(.screenRecordingDenied)
@@ -143,7 +150,7 @@ struct HealthCheckResult: Equatable {
         return result
     }
 
-    var isHealthy: Bool {
+    package var isHealthy: Bool {
         problems.isEmpty
     }
 
@@ -155,7 +162,7 @@ struct HealthCheckResult: Equatable {
     /// their verdict: a denied optional permission is reported by one and ignored
     /// by the other, which is the whole point and also means the badge still calls
     /// it an error while a recording proceeds.
-    func recordingBlockers(for source: RecordingSource) -> [PermissionProblem] {
+    package func recordingBlockers(for source: RecordingSource) -> [PermissionProblem] {
         problems.filter { $0.blocksRecording(for: source) }
     }
 
@@ -171,7 +178,7 @@ struct HealthCheckResult: Equatable {
         return blockers.map(\.description).joined(separator: "\n")
     }
 
-    var notificationBody: String {
+    package var notificationBody: String {
         problems.map(\.description).joined(separator: "\n")
     }
 
@@ -182,7 +189,7 @@ struct HealthCheckResult: Equatable {
     }
 }
 
-enum PermissionHealthCheck {
+package enum PermissionHealthCheck {
     // MARK: - Screen Recording (pure, testable)
 
     /// Pure decision function for Screen Recording: trusts the TCC system verdict.
@@ -467,9 +474,9 @@ enum PermissionHealthCheck {
     /// downstream takes the value as a parameter, so the tests exercise both
     /// answers in either variant of the suite.
     #if APPSTORE
-        static let accessibilityApplies = false
+        package static let accessibilityApplies = false
     #else
-        static let accessibilityApplies = true
+        package static let accessibilityApplies = true
     #endif
 
     static func checkAccessibilityLive(applies: Bool = accessibilityApplies) -> PermissionStatus {
@@ -502,7 +509,7 @@ enum PermissionHealthCheck {
         )
     }
 
-    static func runLive(
+    package static func runLive(
         probeHealthyMicrophone: Bool = true,
         microphoneCheck: @Sendable (_ probeIfAuthorized: Bool) async -> PermissionStatus = { probeIfAuthorized in
             await checkMicrophoneLive(probeIfAuthorized: probeIfAuthorized)
@@ -553,7 +560,7 @@ enum PermissionHealthCheck {
 
     private static let debugLogFile = DebugLogFile(path: "/tmp/mt-permission.log")
 
-    static func debugLog(_ line: String) {
+    package static func debugLog(_ line: String) {
         debugLogFile.append(line)
     }
 }

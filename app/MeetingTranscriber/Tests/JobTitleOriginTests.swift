@@ -1,4 +1,8 @@
+@testable import Audio
+@testable import Core
+@testable import Detection
 @testable import MeetingTranscriber
+@testable import Pipeline
 import XCTest
 
 /// Whether a job's title is the meeting's own (read from the meeting window or

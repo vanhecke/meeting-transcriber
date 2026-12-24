@@ -1,4 +1,9 @@
+@testable import Audio
+@testable import Core
 @testable import MeetingTranscriber
+@testable import Pipeline
+@testable import ProtocolGen
+@testable import SpeechProcessing
 import XCTest
 
 /// Shared set-up for the queue's retention tests: staging, output and log

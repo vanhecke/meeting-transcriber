@@ -1,5 +1,9 @@
+@testable import Core
+
 #if !APPSTORE
     @testable import MeetingTranscriber
+    @testable import Pipeline
+    @testable import SpeechProcessing
     import XCTest
 
     /// Verifies that `rpcStateSnapshot()` exposes the live engine state so
@@ -58,12 +62,14 @@
 
         func test_snapshot_reflectsActiveEngine_parakeet() throws {
             settings.transcriptionEngine = .parakeet
+            settings.parakeetModel = .ultra
             let state = try AppState(pipelineEnvironment: makeIsolatedPipelineEnvironment(), settings: settings)
             state.engines.parakeetEngine.customVocabularyPath = "/tmp/parakeet-vocab.txt"
 
             let snapshot = state.rpcStateSnapshot()
 
             XCTAssertEqual(snapshot.engines.active, .parakeet)
+            XCTAssertEqual(snapshot.engines.parakeet.model, "ultra")
             XCTAssertEqual(
                 snapshot.engines.parakeet.customVocabularyPath, "/tmp/parakeet-vocab.txt",
             )

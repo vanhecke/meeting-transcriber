@@ -1,8 +1,10 @@
+import Audio
 import AudioTapLib
+import Core
 import Foundation
 import os.log
 
-private let logger = AppLogger(subsystem: AppPaths.logSubsystem, category: "WatchLoop")
+private let logger = Core.AppLogger(subsystem: AppPaths.logSubsystem, category: "WatchLoop")
 
 /// The record-only output branch, split out of `WatchLoop.swift` to keep that
 /// file under the line cap. An extension of a globally `@MainActor`-isolated
@@ -62,8 +64,8 @@ extension WatchLoop {
         )
     }
 
-    /// Everything the write needs, taken here on the main actor: the
-    /// destination is resolved from settings and the stop time is now.
+    /// Everything the write needs, taken here on the main actor, where the
+    /// destination is resolved from settings.
     private func makeRecordOnlyWrite(
         title: String,
         appName: String,
@@ -77,11 +79,6 @@ extension WatchLoop {
             recording: recording,
             trigger: trigger,
             participants: participants,
-            // Guard the sidecar's startedAt <= stoppedAt invariant against a
-            // backward wall-clock step between start and stop (e.g. NTP
-            // correcting a fast clock): never emit a negative interval for
-            // downstream fleet consumers that compute a duration from the pair.
-            stoppedAt: max(Date(), recording.recordingStartDate),
             destination: recordOnlyDestination(),
             transfer: recordOnlyFileTransfer,
         )
@@ -101,9 +98,9 @@ extension WatchLoop {
 ///   4. the sources removed, the mix first.
 /// Cut off before 3, the destination holds no truncated file under a final
 /// name, and the staging mix is still there for the next launch's orphan scan.
-struct RecordOnlyWrite: Sendable {
+package struct RecordOnlyWrite: Sendable {
     /// Puts a complete copy of the first file at the second path.
-    typealias Transfer = @Sendable (URL, URL) throws -> Void
+    package typealias Transfer = @Sendable (URL, URL) throws -> Void
 
     /// A hard link where source and destination share a volume (instant,
     /// nothing is copied), a copy where they do not.
@@ -117,7 +114,6 @@ struct RecordOnlyWrite: Sendable {
     let recording: RecordingResult
     let trigger: RecordingSidecar.Trigger
     let participants: [String]
-    let stoppedAt: Date
     let destination: RecordOnlyDestination
     let transfer: Transfer
     /// Writes the sidecar to the file it is given (a temporary name; see
@@ -169,7 +165,7 @@ struct RecordOnlyWrite: Sendable {
                 title: title,
                 appName: appName,
                 startedAt: recording.recordingStartDate,
-                stoppedAt: stoppedAt,
+                stoppedAt: recording.recordingStopDate,
                 participants: participants,
                 micDelaySeconds: recording.micDelay,
                 trigger: trigger,
@@ -340,14 +336,14 @@ struct RecordOnlyWrite: Sendable {
 /// appearing to work in the unsandboxed Homebrew build. The factory methods
 /// below make the two cases (real bookmark vs. transient app dir) explicit
 /// at every call site.
-struct RecordOnlyDestination: Equatable, Sendable {
+package struct RecordOnlyDestination: Equatable, Sendable {
     let scope: URL
     let writeDir: URL
 
     /// Production path: `parent` is the user-picked Output Folder (potentially
     /// resolved from a security-scoped bookmark) and the WAVs land under
     /// `parent/recordings/` so a Syncthing or rsync pair has a stable subtree.
-    static func production(parent: URL) -> Self {
+    package static func production(parent: URL) -> Self {
         Self(
             scope: parent,
             writeDir: parent.appendingPathComponent("recordings", isDirectory: true),

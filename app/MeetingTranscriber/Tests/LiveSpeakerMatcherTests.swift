@@ -1,5 +1,7 @@
+@testable import Audio
 import CoreML
 @testable import MeetingTranscriber
+@testable import SpeechProcessing
 import XCTest
 
 /// Unit tests for `LiveSpeakerMatcher`'s fallback + sentinel-detection
@@ -189,6 +191,17 @@ final class LiveSpeakerMatcherTests: XCTestCase {
         _ = try? await matcher.prepare()
         XCTAssertEqual(loads.diarizerUnits, [FluidOfflineProcessor.computeUnits])
         XCTAssertEqual(loads.embeddingUnits, [], "cache miss must not take the embedding-only path")
+    }
+
+    /// A failed load costs the captions only their speaker names, so its reason
+    /// goes to the log, through `localizedDescription` like any other error's.
+    func testLoadErrorsSayWhatHappened() {
+        let messages = [LiveSpeakerMatcherError.modelLoadFailed, .modelShapeUnavailable]
+            .map { ($0 as any Error).localizedDescription }
+        XCTAssertEqual(messages, [
+            "Speaker model for live captions could not be loaded",
+            "Speaker model for live captions has an unexpected output format",
+        ])
     }
 
     /// Pre-warm errors must not propagate — the controller relies on

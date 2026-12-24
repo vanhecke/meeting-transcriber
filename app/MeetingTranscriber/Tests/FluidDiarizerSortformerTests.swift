@@ -1,7 +1,9 @@
+@testable import Core
 import CoreML
 import FluidAudio
 @testable import MeetingTranscriber
 import os
+@testable import SpeechProcessing
 import XCTest
 
 final class FluidDiarizerSortformerTests: XCTestCase {

@@ -1,8 +1,11 @@
+import Audio
 import AVFoundation
+import Core
 import Foundation
 import os.log
+import SpeechProcessing
 
-private let logger = AppLogger(subsystem: AppPaths.logSubsystem, category: "PipelineQueue+EchoBleed")
+private let logger = Core.AppLogger(subsystem: AppPaths.logSubsystem, category: "PipelineQueue+EchoBleed")
 
 /// Warns when a dual-source recording carries the same speech on both tracks,
 /// which happens when the loudspeaker output is picked up by the microphone.

@@ -1,4 +1,7 @@
+@testable import Core
 @testable import MeetingTranscriber
+@testable import Pipeline
+@testable import SpeechProcessing
 import XCTest
 
 /// Signals a rebuilt queue raises while it restores its jobs, observed through

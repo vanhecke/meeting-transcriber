@@ -1,9 +1,13 @@
 // swiftlint:disable file_length
+import Audio
 import AudioTapLib
+import Core
 import Foundation
 import os.log
+import ProtocolGen
+import SpeechProcessing
 
-private let logger = AppLogger(subsystem: AppPaths.logSubsystem, category: "PipelineQueue")
+private let logger = Core.AppLogger(subsystem: AppPaths.logSubsystem, category: "PipelineQueue")
 
 /// Pipeline-stage execution methods, split out of `PipelineQueue.swift` to
 /// shrink the primary class body (first slice of an ongoing reduction). An
@@ -1122,9 +1126,11 @@ extension PipelineQueue {
         let initialBasename = job.notesBasename ?? job.namingSlug
             ?? Self.namingSlug(title: title, jobID: jobID, startTime: Date())
         let meetingStartTime = job.meetingStartTime
+        recordNotesSpeakerNames(id: jobID, speakerNames)
         updateJobState(id: jobID, to: .generatingProtocol)
         let (instructions, template) = await protocolInstructions(for: job)
-        // The read is a suspension: the job may have been cancelled meanwhile.
+        let frontmatter = await notesFrontmatter(for: job, speakerNames: speakerNames)
+        // The reads are suspensions: the job may have been cancelled meanwhile.
         try ensureStillQueued(jobID)
         let protocolMD: String
         do {
@@ -1161,7 +1167,6 @@ extension PipelineQueue {
             // Matched by /v1 clients and persisted jobs; keep the text stable.
             addWarning(id: jobID, Self.protocolGenerationFailedWarning)
             recordNotesFailure(id: jobID, MeetingNotesFailure(error))
-            recordNotesSpeakerNames(id: jobID, speakerNames)
             resolveNotionExport(jobID: jobID)
             return .attempted
         }
@@ -1186,7 +1191,7 @@ extension PipelineQueue {
         saveGeneratedNotes(
             protocolMD, transcript: outputOptions.includeFullTranscriptInProtocol ? transcript : nil,
             basename: basename, jobID: jobID, protocolsDir: protocolsDir, speakerNames: speakerNames,
-            template: template,
+            template: template, frontmatter: frontmatter,
         )
         return .attempted
     }
@@ -1200,9 +1205,10 @@ extension PipelineQueue {
     /// are neither saved nor exported change nothing.
     private func saveGeneratedNotes( // swiftlint:disable:this function_parameter_count
         _ protocolMD: String, transcript: String?, basename: String, jobID: UUID, protocolsDir: URL,
-        speakerNames: [String], template: (id: ProtocolTemplateID, fellBack: Bool),
+        speakerNames: [String], template: (id: ProtocolTemplateID, fellBack: Bool), frontmatter: String?,
     ) {
-        let markdown = transcript.map { protocolMD + "\n\n---\n\n## Full Transcript\n\n" + $0 } ?? protocolMD
+        let notes = transcript.map { protocolMD + "\n\n---\n\n## Full Transcript\n\n" + $0 } ?? protocolMD
+        let markdown = (frontmatter ?? "") + notes
 
         let configuration = resolveNotionExport(jobID: jobID).configuration
         // Saved first, even for a Notion-only export: the job reaches `.done` and
@@ -1210,6 +1216,9 @@ extension PipelineQueue {
         // failed export falls back on. A successful Notion-only export removes it.
         let savedLocally = saveProtocolLocally(markdown, basename: basename, jobID: jobID, protocolsDir: protocolsDir)
         if savedLocally {
+            if let index = jobs.firstIndex(where: { $0.id == jobID }) {
+                jobs[index].notesHaveFrontmatter = frontmatter != nil
+            }
             markOutputWritten(jobID: jobID, output: job(withID: jobID)?.protocolPath)
         }
         let fallback = ProtocolTemplateStore.fallbackWarning(for: template.id)
@@ -1230,6 +1239,11 @@ extension PipelineQueue {
                 jobID: jobID,
             )
         }
+    }
+
+    private func notesFrontmatter(for job: PipelineJob, speakerNames: [String]) async -> String? {
+        guard transcriptOutputOptions(forJobID: job.id).addFrontmatterToNotes else { return nil }
+        return await MeetingNotesFrontmatter(job: job, speakerNames: speakerNames).block()
     }
 
     /// What `job`'s meeting notes are asked for with: its template, and which

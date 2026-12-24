@@ -1,5 +1,8 @@
+@testable import Core
 import Foundation
 @testable import MeetingTranscriber
+@testable import ProtocolGen
+@testable import SpeechProcessing
 
 /// Diarizes immediately, except for the one run after `parkNextRun()`, which
 /// waits on `gate`. By default it ignores cancellation, like a model call that

@@ -1,5 +1,8 @@
+@testable import Audio
 import enum FluidAudio.ASRError
 @testable import MeetingTranscriber
+@testable import Pipeline
+@testable import SpeechProcessing
 import enum WhisperKit.WhisperError
 import XCTest
 

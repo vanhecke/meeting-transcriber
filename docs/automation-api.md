@@ -120,6 +120,7 @@ the server closes the connection after the response.
 | `POST` | `/v1/upload` | Store one audio or video file sent as the request body; returns an upload ID. |
 | `POST` | `/v1/transcribe` | Enqueue one file and block until it finishes (or the wait elapses). |
 | `POST` | `/v1/jobs` | Enqueue one or more files, return immediately with the created job IDs. |
+| `GET`  | `/v1/jobs` | Discover recently finished jobs, including watch-loop recordings and finished jobs still in the queue. |
 | `GET`  | `/v1/jobs/<id>` | Read a job's status and result paths (live or finished). |
 | `GET`  | `/v1/jobs/<id>/naming` | Read the pending speaker-naming choice for a job. |
 | `POST` | `/v1/jobs/<id>/naming` | Confirm speaker names for a job. |
@@ -131,6 +132,10 @@ the server closes the connection after the response.
 | `POST` | `/v1/watch` | Start, stop or toggle meeting watching. |
 | `GET`  | `/v1/record` | Read whether a microphone-only recording is running. |
 | `POST` | `/v1/record` | Start, stop or toggle a microphone-only recording. |
+| `GET`  | `/v1/mic-mute` | Read the current recording's microphone mute state. |
+| `POST` | `/v1/mic-mute` | Set the current recording's microphone mute state. |
+| `GET`  | `/v1/captions` | Read whether live captions run without a recording. |
+| `POST` | `/v1/captions` | Start, stop or toggle live captions without a recording. |
 
 A query string is stripped before routing, so `/v1/jobs/<id>?foo=bar` still
 resolves the id. Two query parameters have meaning: `filename` on
@@ -329,6 +334,26 @@ curl -sS -X POST "$BASE/v1/jobs" \
   -d '{"paths":["/Users/me/Recordings/standup.wav"]}'
 ```
 
+### GET /v1/jobs
+
+Returns `200 OK` with `{"jobs": [...]}`. Each entry is a
+[JobStatusDTO](#jobstatusdto) in a terminal state (`done` or `error`), including
+jobs from watch-loop recordings. The list combines the persisted store of up
+to 200 finished jobs with finished jobs still in the queue. A finished job in
+the queue remains discoverable after its store record is evicted. If a job is
+running again, it returns to the list when it finishes.
+
+Entries are sorted newest first by `finishedAt`. Older store records that
+predate the timestamp are listed after dated entries, in their stored order.
+Finished jobs still in the queue with neither a `finishedAt` timestamp nor a
+store record are listed last, after the undated store records.
+An empty list is `{"jobs":[]}`. To retrieve inline transcript text, use the
+individual job's `GET /v1/jobs/<id>?include=transcript`.
+
+```bash
+curl -sS "$BASE/v1/jobs" -H "Authorization: Bearer $TOKEN"
+```
+
 ### GET /v1/jobs/&lt;id&gt;
 
 Read a job's current status. Answers for both live (in-flight) jobs and finished
@@ -381,6 +406,23 @@ Request body:
 ```json
 { "mapping": { "Speaker 1": "Alice", "Speaker 2": "Bob" } }
 ```
+
+Confirming also stores the voices in the speaker DB, as Confirm in the app's
+naming window does, so later recordings recognize them: a new name adds a voice,
+a known name refines the stored one. Which voices are stored:
+
+- Every label that ends up with a name other than the label itself. A label left
+  out of `mapping`, or mapped to an empty string, keeps its `suggested` name, and
+  that counts as confirmed, whether the name came from a voice match or from the
+  participant list. To store nothing for a speaker, map the label to
+  itself; the transcript then shows the label.
+- Not the microphone track's voices when the app found the far end's sound in the
+  microphone (loudspeaker echo), except speakers who talked mostly while the
+  app track was silent. If only one of the two tracks could be diarized on such a
+  recording, no voice is stored. The transcript gets the names either way.
+
+A job awaits naming only after diarization found voices; without diarization
+there is nothing to confirm (`409`) or store.
 
 Responses:
 
@@ -473,16 +515,23 @@ Request body:
 
 Responses:
 
-- `200 OK` with `{ "jobIDs": [...], "notesExist": [...], "unreadable": [...], "alreadyQueued": [...] }`:
+- `200 OK` with `{ "jobIDs": [...], "notesExist": [...], "unreadable": [...], "alreadyQueued": [...], "inUse": [...] }`:
   the jobs created, in the order given, and the paths left out. `notesExist`
   are transcripts with a `.md` of the same name next to them (never
   overwritten); `unreadable` are paths that are not a `.txt`, missing, empty or
   larger than 16 MiB; `alreadyQueued` are paths given twice, or already waiting
-  in a notes-only job. Poll each job with `GET /v1/jobs/<id>`. A job whose
-  transcript gains notes, or cannot be read when it runs, or whose provider
-  was switched to None while it waited, ends `done` without notes and with a
-  warning that says why; notes are never overwritten. `protocolPath` is what
-  tells a job that saved notes from one that did not: it is set only then.
+  in a notes-only job; `inUse` are transcripts of a meeting in the queue that is
+  not finished: queued or running, waiting for speaker names, or failed and
+  still retryable. Such a meeting rewrites its transcript and writes its own
+  notes when it finishes, so confirm its speaker names
+  (`POST /v1/jobs/<id>/naming`) or skip them
+  (`POST /v1/jobs/<id>/naming/skip`), or retry or dismiss a failed one in the
+  menu, instead of picking its transcript. Poll each job with
+  `GET /v1/jobs/<id>`. A job whose transcript gains notes, or cannot be read
+  when it runs, or whose provider was switched to None while it waited, ends
+  `done` without notes and with a warning that says why; notes are never
+  overwritten. `protocolPath` is what tells a job that saved notes from one
+  that did not: it is set only then.
   A job that ended for the provider or the unreadable transcript, or whose
   model call failed, stays in the queue and can be retried with
   `POST /v1/jobs/<id>/notes/retry` (see above); one whose
@@ -613,7 +662,8 @@ Responses:
   set. Only `start` and a `toggle` that resolves to a start can return this.
 - `412 Precondition Failed` — refused because nothing would be captured. Either
   "No Microphone (app audio only)" is set in Settings, or the microphone
-  permission is denied or broken. Read `noMic` and `microphoneHealthy` in the
+  permission is denied or broken, which includes a user who refuses it at the
+  prompt this very request opened. Read `noMic` and `microphoneHealthy` in the
   body to tell the two apart. **Retrying does not help**: unlike `503` this
   answer is stable until someone changes a setting, so a retry loop should stop
   on it.
@@ -637,6 +687,108 @@ with `watching: true` is the truth there. A microphone-only recording has no
 second channel to fall back on, so the same machine state means nothing at all
 would be captured, and reporting success would be a lie a client could not
 detect until it went looking for the file.
+
+### GET /v1/mic-mute
+
+Read the same mute shown in the menu bar. This works for any active recording
+with a microphone track, including a detected meeting. It affects only the
+recorded microphone audio. The call, app audio and system microphone settings
+are unchanged.
+
+```sh
+curl -sS "$BASE/v1/mic-mute" -H "Authorization: Bearer $TOKEN"
+```
+
+Returns `200` with `{"canMute":true,"muted":false}` for an unmuted track.
+With **Start Recordings with Mic Muted** on, an app recording starts with
+`muted:true`. A recording that ends muted can also pass its mute to the next
+recording of the same app at a call split or the recording length limit.
+Browser meetings ask for consent again and do not carry the mute over.
+
+When idle or recording without a microphone, the response is
+`{"canMute":false,"muted":false}`. Check `canMute` before using `muted`.
+This response can also be temporary while an automatic recording starts or
+between recordings. The old recorder stops accepting changes before it
+finishes writing files. At the length limit the app also has to detect
+the call again.
+
+### POST /v1/mic-mute
+
+Send a JSON boolean for `muted`. Use `true` to mute and `false` to unmute.
+Repeating a request leaves the same state in place. Each request applies to
+the recording active when it arrives.
+
+```sh
+curl -sS -X POST "$BASE/v1/mic-mute" -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" -d '{"muted":true}'
+```
+
+A successful write returns `200` with the resulting state in the GET format.
+A missing or invalid boolean returns `400`. If no microphone track can be
+muted, the server returns `409` without starting a recording or queuing a
+change. If the recorder does not apply the requested state, it returns `503`.
+Both control failures include the actual state.
+
+If you sync mute from a call, keep the latest desired state for that call
+while GET reports `canMute:false` or POST returns `409`. Poll GET until
+`canMute:true`, then POST the latest state again, even if it is an unmute.
+For example, an unmute refused during a split leaves the next recording
+muted until you retry. Stop retrying when the call ends or you can no
+longer tell which call you are controlling. The API does not identify it.
+
+### GET /v1/captions
+
+Read whether live captions run while nothing is recording: the *Always* choice
+of Settings → Captions → Show captions, also on the menu as *Start Live
+Captions*. Returns a [`CaptionsStatusDTO`](#captionsstatusdto). Always `200 OK`.
+
+```bash
+curl -sS "$BASE/v1/captions" -H "Authorization: Bearer $TOKEN"
+```
+
+### POST /v1/captions
+
+Turn them on or off. They capture the app chosen under Settings → Captions →
+Live captions source, and use the engine and language set under Settings →
+Transcription. They are runtime state: a relaunch turns them off again.
+
+```bash
+curl -sS -X POST "$BASE/v1/captions" \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"action":"start"}'
+```
+
+`action` is `start`, `stop`, or `toggle`; prefer `start`/`stop` for the reason
+under `POST /v1/watch`. The body is a [`CaptionsStatusDTO`](#captionsstatusdto)
+describing the state **after** the action, on every status except `400`.
+
+- `200 OK` — changed, or already as asked; either way only once a change still
+  in progress, such as an earlier `start` or `stop`, has been applied. A `stop`
+  waits no longer than 20 seconds for that and then answers `200` as well, once
+  nothing is captured: an earlier `start` still waiting for the microphone
+  permission dialog opens nothing after it, though the last captions may still be
+  decoding. While a recording runs, a `start` answers `200` with
+  `waitingForRecording: true`. The recording is captioned if it started with
+  captions (During recordings on, or these captions already on); otherwise no
+  captions show until it ends. Either way they resume on their own capture when it
+  ends. A `stop` while a recording runs keeps them from resuming; a recording that
+  already has captions keeps them until it ends.
+- `412 Precondition Failed` — they cannot run until something changes, and
+  `failure` says what: no live captions for the chosen engine and language, no
+  app chosen under Settings → Captions → Live captions source (even with
+  "Include microphone" on), the first-use caption model download not yet agreed
+  to in Settings, the microphone permission denied with "Include microphone" on,
+  the chosen app not running, or the app quitting. Retrying does not help.
+- `503 Service Unavailable` — the capture or the caption model did not start, or
+  the capture stopped responding; `failure` says which. Also when a `start` did
+  not apply within 20 seconds, in practice an unanswered microphone permission
+  dialog; `failure` is absent then. The `start` is not cancelled and applies once
+  the dialog is answered, unless a `stop` takes it back. Retryable.
+- `409 Conflict` — a later `start` or `stop` reversed this one before it
+  applied; the body shows the state that later action left. A quit that stops
+  a `start` still applying answers `412` instead.
+- `400 Bad Request` — the body is undecodable or `action` is not one of the
+  three verbs. Empty body.
 
 ## Idempotency
 
@@ -680,6 +832,7 @@ Scope and limits:
 {
   "jobID": "1B4E28BA-2FA1-11D2-883F-0016D3CCA427",
   "state": "done",
+  "finishedAt": "2026-11-25T17:01:22.125Z",
   "meetingTitle": "Daily Standup",
   "transcriptPath": "/Users/me/.../standup.md",
   "protocolPath": "/Users/me/.../standup-protocol.md",
@@ -707,6 +860,15 @@ Scope and limits:
   `speakerNamingPending`, `done`, `error`. The terminal states are `done` and
   `error`; a user retry can move an `error` job back to `waiting` under the same
   id (see `GET /v1/jobs/<id>` above).
+- `finishedAt`: UTC ISO 8601 string set when the job first reaches a terminal
+  state for that run. A notes-only retry or an export update keeps the original
+  time. A full retry of a job in `error` clears it and records a new time when
+  that run finishes. The field is absent before a finish time has been recorded,
+  including for older persisted records. A job that finished before the app
+  recorded finish times gets one when it next finishes, so a notes-only retry
+  dates it to the retry.
+  Use `state`, not this field, to tell whether a job has finished: while a
+  notes-only retry runs, the job already carries its original time.
 - `transcriptPath` / `protocolPath`: absolute paths, present once produced
   (`protocolPath` stays absent when protocol generation is disabled or skipped).
 - `export`: absent when no export was attempted, including export switched on but
@@ -994,7 +1156,9 @@ the other keys its kind has; a key that does not apply is omitted, never
   (its last rebuild before the bound, brought up on the system default for
   this once; a `retry` after it, if the default does not come up, goes back
   to the configured microphone). A delivery rebuild is recorded only when
-  its restart was actually launched.
+  its restart was actually launched. `firstStartRecovery` is the microphone's
+  new attempt after a first start that missed its deadline and then came back
+  (issue #1092); no `engineStart` comes before it.
 - `deviceBefore`, `deviceAfter`: tokens, not device identifiers. Equal tokens
   within one recording mean the same device; across recordings they mean
   nothing, and a token cannot be turned back into a device (an HMAC under a key
@@ -1009,24 +1173,59 @@ after the recording stops (final once `POST /v1/record` `stop` has answered)
 and cleared when the next recording attempt starts, the same lifecycle as
 `micGiveUpCount`, see [debug-rpc.md](architecture/debug-rpc.md).
 
+### CaptionsStatusDTO
+
+```json
+{
+  "on": true,
+  "capturing": true,
+  "waitingForRecording": false,
+  "paused": false,
+  "source": "com.google.Chrome",
+  "includeMic": false
+}
+```
+
+`source`, `failure` and `silenceHint` are nullable and omitted when absent.
+
+- `on`: they are switched on (*Always*), also while a recording holds the audio.
+- `capturing`: their own capture runs now.
+- `waitingForRecording`: on, while a recording supplies the audio.
+- `paused`: on, but the caption bar is hidden and "Save captions to a file" is
+  off, so nothing would show or save them and no audio is captured. Showing the
+  bar or turning the file on starts the capture, or once a running recording
+  ends. It reads true only after a running capture has stopped.
+- `source`: bundle ID of the app they hear; absent when no app is chosen.
+- `includeMic`: the microphone is captioned too (off under No Microphone).
+- `failure`: why they turned off or a start was refused.
+- `silenceHint`: the capture has heard only digital silence for a while, which a
+  missing audio-capture permission also produces. A hint, not a failure: a quiet
+  app looks the same.
+
+While `capturing`, `source` and `includeMic` describe the capture that runs: a
+source change shows once the capture has restarted with it. Otherwise they are
+the settings the next start uses.
+
+The same object is `/state`'s `liveCaptions.standalone`.
+
 ## Status codes
 
 | Code | Meaning |
 |------|---------|
-| `200` | Success. Body is the relevant DTO (or `{"jobIDs":[...]}` for `POST /v1/jobs`). |
+| `200` | Success. Body is the relevant DTO, `{"jobIDs":[...]}` for `POST /v1/jobs`, or `{"jobs":[...]}` for `GET /v1/jobs`. |
 | `202` | `POST /v1/transcribe` only: job still running after the wait. Poll `GET /v1/jobs/<id>`. |
 | `400` | Missing/empty required field, undecodable JSON body, or a `path` that does not exist or lies in the uploads folder. `POST /v1/upload`: no usable `filename` or an empty body. |
 | `401` | Missing or wrong bearer token. |
 | `403` | Rejected by the Origin or Host guard. |
 | `404` | Unknown job id, or an unknown `uploadID` (never issued, dropped, or from before a restart) or one whose job can no longer be read, on `POST /v1/transcribe` and `POST /v1/jobs`; a `path` that does not exist is `400` instead. Also `GET /v1/jobs/<id>/naming` when the job is not awaiting naming (the GET folds wrong-state into `404`; the POST naming routes use `409` instead). |
-| `409` | Confirm/skip naming on a job that exists but is not awaiting naming. Also `POST /v1/jobs/<id>/notes/retry` on a job with no failed notes to retry, or whose retry was refused, and `POST /v1/jobs/notes/generate` while the notes provider is None. Also `POST /v1/watch` while a manual recording owns the watch loop, and `POST /v1/record` while any other recording owns it. |
+| `409` | Confirm/skip naming on a job that exists but is not awaiting naming. Also `POST /v1/jobs/<id>/notes/retry` on a job with no failed notes to retry, or whose retry was refused, and `POST /v1/jobs/notes/generate` while the notes provider is None. Also `POST /v1/watch` while a manual recording owns the watch loop, and `POST /v1/record` while any other recording owns it. Also `POST /v1/mic-mute` with no mutable microphone track, and `POST /v1/captions` when a later `start` or `stop` reversed it before it applied. |
 | `411` | The request has a `Transfer-Encoding` (chunked) body; send a `Content-Length` instead. Also `POST /v1/upload` without a `Content-Length`. See [Request size](#request-size). |
-| `412` | `POST /v1/record` only: nothing would be captured ("No Microphone" is set, or the mic permission is denied/broken). Stable until a setting changes, so do not retry. |
+| `412` | `POST /v1/record`: nothing would be captured ("No Microphone" is set, or the mic permission is denied/broken). `POST /v1/captions`: captions cannot run until a setting or permission changes or the chosen app runs; `failure` says which. Stable, so do not retry. |
 | `413` | Head and body together exceed 64 KiB; for `POST /v1/upload`, a body over 1 GiB. See [Request size](#request-size). |
 | `415` | `POST /v1/upload` only: the `filename` extension is not a type the import panel accepts. |
 | `429` | `POST /v1/upload` only: two uploads are already being received (retry shortly), or the uploads folder is full of files jobs still read (retry when jobs have finished). |
 | `500` | A server-side fault: `POST /v1/upload` could not create or write its file. |
-| `503` | Any route: more than 32 connections are open (see [Request size](#request-size)); retry once one has finished. Also `POST /v1/watch` and `POST /v1/record`: the action was attempted and did not take. On `/v1/watch` that means the state did not settle within 20 seconds; on `/v1/record` also a recorder that would not start, or a stop whose audio could not be handed to the pipeline. Retryable, unlike `412`. On `/v1/watch` a *denied* microphone gives `200`, not this; on `/v1/record` it gives `412`. |
+| `503` | Any route: more than 32 connections are open (see [Request size](#request-size)); retry once one has finished. Also `POST /v1/watch`, `POST /v1/record` and `POST /v1/mic-mute`: the action was attempted and did not take. On `/v1/watch` that means the state did not settle within 20 seconds; on `/v1/record` also a recorder that would not start, or a stop whose audio could not be handed to the pipeline. Retryable, unlike `412`. On `/v1/watch` a *denied* microphone gives `200`, not this; on `/v1/record` it gives `412`. On `/v1/captions`: the capture or the caption model did not start, the capture stopped responding, or a `start` did not apply within 20 seconds. |
 | `507` | `POST /v1/upload` only: the body is larger than the free space on the app's volume minus a 1 GiB reserve. |
 
 ## Typical flows
@@ -1115,15 +1314,16 @@ side.
   the permissions once interactively before relying on remote control. Check
   `permissionsHealthy` in the response to detect the state where the app cannot
   actually record.
-- **Speaker DB is read-only on the headless path.** The blocking
-  `POST /v1/transcribe` path recognizes already-enrolled voices but does not
-  enroll new speakers or write recognition stats. (The interactive
-  `POST /v1/jobs/<id>/naming` and `.../naming/skip` endpoints do log recognition
-  stats, but no endpoint here enrolls new voices.) A long-running fleet does not
-  improve its own speaker DB through this API. An opt-in auto-enroll mode is a
-  possible follow-up.
+- **Only a confirm stores voices.** `POST /v1/transcribe` and
+  `POST /v1/jobs/<id>/naming/skip` recognize voices already in the speaker DB
+  but add none and change none, so a fleet that uses only those does not improve
+  its own speaker DB. `POST /v1/jobs/<id>/naming` stores the confirmed voices;
+  [its section](#post-v1jobsidnaming) says which. All three write recognition
+  stats. An opt-in auto-enroll mode for the blocking path is a possible
+  follow-up.
 - **Polling only.** There is no push/webhook/SSE callback in v1; clients poll
-  `GET /v1/jobs/<id>`, or `GET /v1/watch` for the watching state. Push delivery
+  `GET /v1/jobs` for discovery, `GET /v1/jobs/<id>` for a known job, or
+  `GET /v1/watch` for the watching state. Push delivery
   is a known deferred item. On loopback a 3–5 s poll costs effectively nothing.
 - **Upload, then transcribe: two requests.** A client without a shared
   filesystem sends the file with `POST /v1/upload` and passes the answered

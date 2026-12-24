@@ -20,9 +20,10 @@
 // or protocol call can run for minutes, and an interrupted job already resumes
 // from what the snapshot recorded. Only the record itself is owed.
 import AppKit
+import Core
 import os.log
 
-private let logger = AppLogger(subsystem: AppPaths.logSubsystem, category: "Termination")
+private let logger = Core.AppLogger(subsystem: AppPaths.logSubsystem, category: "Termination")
 
 /// What a quit waits for. `AppState` is the production conformer; the
 /// application delegate holds it once `MeetingTranscriberApp` has set it.

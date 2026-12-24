@@ -1,7 +1,12 @@
 // swiftlint:disable file_length
+@testable import Core
+
 #if !APPSTORE
+    @testable import Automation
     @testable import MeetingTranscriber
     import Network
+    @testable import Pipeline
+    @testable import SpeechProcessing
     import XCTest
 
     /// Real socket roundtrips: build a server, hit it via URLSession on the
@@ -54,7 +59,7 @@
             let server = DebugRPCServer(
                 port: 0,
                 token: Self.testToken,
-                snapshot: { snapshot },
+                snapshot: { try snapshot.jsonData() },
                 confirmBrowserConsent: confirmBrowserConsent,
                 enqueueFile: enqueueFile,
                 enqueueFiles: enqueueFiles,
@@ -96,6 +101,65 @@
         }
 
         // MARK: - Tests
+
+        func testFinishedJobsUsesTheAppQueueAndTerminalStore() async throws {
+            let app = try makeIsolatedAppState()
+            let store = app.pipeline.terminalJobStore
+            let queue = app.pipeline.queue
+            var held = PipelineJob(meetingTitle: "Held", appName: "Recorder", mixPath: nil, appPath: nil, micPath: nil, micDelay: 0)
+            held.state = .done
+            held.notesFailure = .claudeSignedOut
+            held.transcriptPath = URL(fileURLWithPath: "/out/held.txt")
+            held.finishedAt = "2026-11-28T00:00:00.000Z"
+            queue.insertJobForTesting(held)
+
+            var failed = PipelineJob(meetingTitle: "Failed", appName: "Recorder", mixPath: nil, appPath: nil, micPath: nil, micDelay: 0)
+            failed.state = .error
+            failed.error = "Failed"
+            failed.finishedAt = "2026-11-28T12:00:00.000Z"
+            queue.insertJobForTesting(failed)
+
+            var legacyQueued = PipelineJob(
+                meetingTitle: "Legacy Queued", appName: "Recorder", mixPath: nil, appPath: nil, micPath: nil, micDelay: 0,
+            )
+            legacyQueued.state = .error
+            queue.insertJobForTesting(legacyQueued)
+
+            store.record(JobStatusDTO(
+                jobID: UUID().uuidString, state: .done, meetingTitle: "Newest",
+                transcriptPath: nil, protocolPath: nil, error: nil, warnings: [],
+                finishedAt: "2026-11-29T00:00:00.000Z",
+            ))
+            var older = PipelineJob(meetingTitle: "Older", appName: "Recorder", mixPath: nil, appPath: nil, micPath: nil, micDelay: 0)
+            older.state = .done
+            older.finishedAt = "2026-11-27T00:00:00.000Z"
+            store.record(JobStatusDTO(job: older))
+            older.warnings = ["Updated in the queue"]
+            queue.insertJobForTesting(older)
+
+            var retrying = PipelineJob(meetingTitle: "Retrying", appName: "Recorder", mixPath: nil, appPath: nil, micPath: nil, micDelay: 0)
+            retrying.state = .done
+            store.record(JobStatusDTO(job: retrying))
+            retrying.state = .waiting
+            queue.insertJobForTesting(retrying)
+            for title in ["Legacy A", "Legacy B"] {
+                store.record(JobStatusDTO(
+                    jobID: UUID().uuidString, state: .error, meetingTitle: title,
+                    transcriptPath: nil, protocolPath: nil, error: "Failed", warnings: [],
+                ))
+            }
+
+            let server = app.buildDebugRPCServer(token: Self.testToken, tokenFile: nil)
+            let response = await server.route(HTTPRequest(
+                method: "GET", path: "/v1/jobs", headers: ["authorization": "Bearer \(Self.testToken)"],
+            ))
+
+            XCTAssertEqual(response.status, 200)
+            let payload = try JSONDecoder().decode([String: [JobStatusDTO]].self, from: response.body)
+            let jobs = try XCTUnwrap(payload["jobs"])
+            XCTAssertEqual(jobs.map(\.meetingTitle), ["Newest", "Failed", "Held", "Older", "Legacy A", "Legacy B", "Legacy Queued"])
+            XCTAssertEqual(jobs.first { $0.jobID == older.id.uuidString }?.warnings, ["Updated in the queue"])
+        }
 
         func testHealthzRoundtripWithAuth() async throws {
             let base = try await startServer()
@@ -447,7 +511,7 @@
         /// reports `boundPort`. Caller owns the returned strong ref (so the leak
         /// test can drop it deliberately). Does NOT store into `self.server`.
         private func startServerPinned(port: UInt16) async throws -> DebugRPCServer {
-            let server = DebugRPCServer(port: port, token: Self.testToken) { .empty }
+            let server = DebugRPCServer(port: port, token: Self.testToken) { try RPCStateSnapshot.empty.jsonData() }
             server.start()
             for _ in 0 ..< 50 {
                 if server.boundPort != nil { return server }
@@ -477,7 +541,7 @@
 
             // B pinned to A's port → its bind fails (Address already in use). The
             // failure path must confine itself to B's own listener.
-            let serverB = DebugRPCServer(port: portA, token: Self.testToken) { .empty }
+            let serverB = DebugRPCServer(port: portA, token: Self.testToken) { try RPCStateSnapshot.empty.jsonData() }
             serverB.start()
 
             // Re-assert the survivor invariant repeatedly instead of sleeping a

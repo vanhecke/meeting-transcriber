@@ -1,10 +1,12 @@
+import Core
 import Foundation
 import os.log
+import ProtocolGen
 
-private let logger = AppLogger(subsystem: AppPaths.logSubsystem, category: "PipelineQueue")
+private let logger = Core.AppLogger(subsystem: AppPaths.logSubsystem, category: "PipelineQueue")
 
 /// One settings read supplies the destination and output policy for an export.
-struct NotionExportConfiguration {
+package struct NotionExportConfiguration {
     let exporter: any NotionExporting
     let databaseID: String
     var skipLocalMarkdown = false
@@ -18,7 +20,7 @@ struct NotionExportConfiguration {
     static let defaultDeadline = Duration.seconds(600)
 
     @MainActor
-    static func resolve(settings: AppSettings) -> NotionExportResolution {
+    package static func resolve(settings: AppSettings) -> NotionExportResolution {
         guard settings.notionExportEnabled else { return .disabled }
         // Trimmed like the client and the Settings notice do: a key of only
         // whitespace is no key, and would otherwise fail every export as a bad token.
@@ -36,7 +38,7 @@ struct NotionExportConfiguration {
 
 /// Keeps "switched off" and "switched on but unusable" apart: only the second
 /// one is worth telling the user about.
-enum NotionExportResolution {
+package enum NotionExportResolution {
     case disabled
     case unconfigured
     case ready(NotionExportConfiguration)
@@ -47,7 +49,7 @@ enum NotionExportResolution {
     }
 }
 
-extension AppNotifying {
+package extension AppNotifying {
     func notifyNotionExport(job: PipelineJob, failureReason: String?) {
         if let failureReason {
             notify(title: "Notion Export Failed", body: "\(job.meetingTitle): \(failureReason)")
@@ -160,7 +162,7 @@ extension PipelineQueue {
     ///
     /// Every unfinished export of the chain is asked, not just the newest: see
     /// `NotionExportRun.unfinishedDatabases`.
-    func canHandOverNotionExports(builtHere: Bool) -> Bool {
+    package func canHandOverNotionExports(builtHere: Bool) -> Bool {
         jobs.allSatisfy { job in
             guard job.notionExportStatus == .inProgress else { return true }
             guard builtHere, let running = notionExportTasks[job.id] else { return false }
@@ -325,7 +327,7 @@ extension PipelineQueue {
     }
 
     @discardableResult
-    func retryNotionExport(id: UUID) async -> Bool {
+    package func retryNotionExport(id: UUID) async -> Bool {
         guard canRetryNotionExport(id: id), let job = jobs.first(where: { $0.id == id }) else { return false }
         guard let configuration = notionExportConfigurationProvider?().configuration else {
             addWarning(id: id, Self.notionRetryConfigurationWarning)
@@ -333,7 +335,8 @@ extension PipelineQueue {
             return false
         }
         guard let path = job.protocolPath,
-              let markdown = try? String(contentsOf: path, encoding: .utf8),
+              let saved = try? String(contentsOf: path, encoding: .utf8),
+              case let markdown = job.notesHaveFrontmatter == true ? MeetingNotesFrontmatter.removing(from: saved) : saved,
               !markdown.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             addWarning(id: id, Self.notionRetryReadWarning)
             persistNotionExportChange(jobID: id)

@@ -1,4 +1,8 @@
+@testable import Audio
+@testable import Core
 @testable import MeetingTranscriber
+@testable import Pipeline
+@testable import SpeechProcessing
 import XCTest
 
 /// Boolean-gate tests for the live-transcription wiring:

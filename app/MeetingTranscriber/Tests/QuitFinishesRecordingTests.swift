@@ -1,4 +1,7 @@
+@testable import Audio
 @testable import MeetingTranscriber
+@testable import Pipeline
+@testable import SpeechProcessing
 import XCTest
 
 /// A quit through any path (the menu, Cmd-Q, logout, shutdown, an AppleScript

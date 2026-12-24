@@ -1,4 +1,6 @@
 @testable import MeetingTranscriber
+@testable import Pipeline
+@testable import SpeechProcessing
 import XCTest
 
 /// Pins `EchoBleedDetector`, the decision function behind the "your loudspeaker

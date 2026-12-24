@@ -1,5 +1,6 @@
 import Foundation
 @testable import MeetingTranscriber
+@testable import ProtocolGen
 import XCTest
 
 /// A replace that is interrupted part-way through its deletes must neither make
@@ -420,12 +421,10 @@ private final class FakeNotionPage: @unchecked Sendable {
     }
 
     func makeClient(databaseID: String) -> NotionClient {
-        let config = URLSessionConfiguration.ephemeral
-        config.protocolClasses = [MockURLProtocol.self]
         MockURLProtocol.handler = { [weak self] request in
             self?.handle(request) ?? (HTTPURLResponse(), Data())
         }
-        return NotionClient(apiKey: "test-key", databaseID: databaseID, session: URLSession(configuration: config))
+        return NotionClient(apiKey: "test-key", databaseID: databaseID, session: MockURLProtocol.makeSession())
     }
 
     private func respond(_ request: URLRequest, json: String, status: Int = 200) -> (HTTPURLResponse, Data) {

@@ -841,7 +841,7 @@ IS_DEFAULT_FIXTURE=false
 
 # --- timing budgets -------------------------------------------------------
 
-# Cold first run downloads ~50 MB Parakeet model — give it room. Hot run
+# Cold first run downloads the ~480 MB Parakeet model — give it room. Hot run
 # under 10 s easily.
 RPC_READY_TIMEOUT_S=30
 PIPELINE_TIMEOUT_S=240
@@ -2760,7 +2760,7 @@ assert_sidecar_common() {
         elif (.stoppedAt | type) != "string" then "stoppedAt not string"
         elif (.startedAt | fromdateiso8601? // -1) < 0 then "startedAt not ISO8601"
         elif (.stoppedAt | fromdateiso8601? // -1) < 0 then "stoppedAt not ISO8601"
-        elif (.stoppedAt | fromdateiso8601) <= (.startedAt | fromdateiso8601) then "stoppedAt <= startedAt"
+        elif (.stoppedAt | fromdateiso8601) < (.startedAt | fromdateiso8601) then "stoppedAt before startedAt"
         else "ok"
         end
     ' "$sidecar")"

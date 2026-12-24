@@ -1,4 +1,6 @@
+@testable import Core
 @testable import MeetingTranscriber
+@testable import Pipeline
 import SwiftUI
 import ViewInspector
 import XCTest

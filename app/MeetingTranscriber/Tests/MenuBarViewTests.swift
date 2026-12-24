@@ -1,6 +1,9 @@
+@testable import Core
 @testable import MeetingTranscriber
 
 // swiftlint:disable file_length
+@testable import Pipeline
+@testable import ProtocolGen
 import ViewInspector
 import XCTest
 
@@ -820,7 +823,7 @@ final class MenuBarViewTests: XCTestCase {
 
     // MARK: - Update indicator
 
-    private func checkerWithUpdate(installedCask: String? = nil) throws -> UpdateChecker {
+    private func checkerWithUpdate(installedCask: HomebrewCask? = nil) throws -> UpdateChecker {
         let checker = UpdateChecker(provider: MockUpdateProvider(), installedCask: installedCask)
         checker.availableUpdate = try ReleaseInfo(
             tagName: "v1.0.0",
@@ -844,7 +847,7 @@ final class MenuBarViewTests: XCTestCase {
     func testUpdateIndicatorSaysItCopiesBrewCommandForHomebrewInstall() throws {
         let sut = try makeView(
             status: makeStatus(),
-            updateChecker: checkerWithUpdate(installedCask: "meeting-transcriber"),
+            updateChecker: checkerWithUpdate(installedCask: .stable),
         )
         let body = try sut.inspect()
         XCTAssertNoThrow(try body.find(text: "Update Available: v1.0.0 (Copy brew Command)"))

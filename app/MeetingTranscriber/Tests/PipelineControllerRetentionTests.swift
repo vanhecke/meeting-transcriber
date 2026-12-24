@@ -1,4 +1,7 @@
+@testable import Core
 @testable import MeetingTranscriber
+@testable import Pipeline
+@testable import SpeechProcessing
 import XCTest
 
 /// How `PipelineController` wires recording retention: the queues it builds

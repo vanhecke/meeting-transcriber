@@ -1,7 +1,8 @@
+import Core
 import Foundation
 import os.log
 
-private let logger = AppLogger(subsystem: AppPaths.logSubsystem, category: "PipelineQueue")
+private let logger = Core.AppLogger(subsystem: AppPaths.logSubsystem, category: "PipelineQueue")
 
 /// Files the automation API received: which job owns one, and deleting it
 /// once nothing reads it.
@@ -35,6 +36,7 @@ extension PipelineQueue {
         for index in loaded.indices where lost.contains(loaded[index].id) {
             loaded[index].state = .error
             loaded[index].error = Self.uploadGoneOnRestore
+            loaded[index].recordFinishTime()
             let shortID = loaded[index].shortID
             logger.warning("[\(shortID, privacy: .public)] restored upload job failed: its upload is gone")
             eventLog.append(
@@ -49,7 +51,7 @@ extension PipelineQueue {
     /// for speaker names reads only the sidecars stage 3 wrote, and a finished
     /// or failed one reads nothing; every earlier state may still run the
     /// audio through the pipeline.
-    static func stillReadsSourceAudio(_ state: JobState) -> Bool {
+    package static func stillReadsSourceAudio(_ state: JobState) -> Bool {
         !state.isTerminal && state != .speakerNamingPending
     }
 

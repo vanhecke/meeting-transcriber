@@ -73,9 +73,162 @@ let package = Package(
             url: "https://github.com/pasrom/localvqe-xcframework/releases/download/1.0.3/LocalVQE.xcframework.zip",
             checksum: "15a7503e7d764012ee955ba04cef78a0b24f8d51856fc85b96d9be49d38624ba"
         ),
+        // The lowest layer (settings, paths, logging, small value types), cut
+        // out as its own module so the compiler enforces that it uses no other
+        // layer. What the layers above use from it is `package`, not `public`:
+        // one package, no API promise. Same Swift settings as the app target.
+        .target(
+            name: "Core",
+            path: "Sources/Core",
+            swiftSettings: [
+                .treatAllWarnings(as: .error),
+                typeCheckGate,
+                .enableUpcomingFeature("ExistentialAny"),
+            ]
+        ),
+        // Capture (DualSourceRecorder over AudioTapLib), mixing and import,
+        // channel health and echo cancellation over LocalVQE, cut out the same
+        // way so the compiler enforces that it uses no layer but Core. Same
+        // Swift settings as the app target.
+        .target(
+            name: "Audio",
+            dependencies: [
+                "Core",
+                .product(name: "AudioTapLib", package: "audiotap"),
+                "CLocalVQE",
+            ],
+            path: "Sources/Audio",
+            swiftSettings: [
+                .treatAllWarnings(as: .error),
+                typeCheckGate,
+                .enableUpcomingFeature("ExistentialAny"),
+            ],
+            linkerSettings: [
+                // CLocalVQE is C++ inside and uses Accelerate for its FFT.
+                // A static archive carries no autolink hints, so the consumer
+                // has to name both dependencies explicitly (proven necessary
+                // in the vendoring link spike). Declared here, on the lowest
+                // target that links it, so every product that links Audio
+                // (the app, the test bundle) gets them. The app target also
+                // calls the CLocalVQE C API directly
+                // (Sources/App/LiveCaptionEchoCanceller.swift) and gets the
+                // flags through Audio.
+                .linkedLibrary("c++"),
+                .linkedFramework("Accelerate"),
+            ]
+        ),
+        // The ASR engines (WhisperKit, Parakeet, Cohere), diarization, VAD,
+        // speaker matching, live caption sessions and the echo verdict, cut out
+        // the same way so the compiler enforces that they use no layer but Core
+        // and Audio. Same Swift settings as the app target.
+        //
+        // Not named `Speech`: Apple's framework has that name, and SwiftPM puts
+        // our modules ahead of the SDK's on the search path, so neither the app
+        // nor a dependency built after ours could import Apple's any more
+        // (swift-custom-dump, from swift-snapshot-testing, does).
+        .target(
+            name: "SpeechProcessing",
+            dependencies: [
+                "Core",
+                "Audio",
+                .product(name: "WhisperKit", package: "WhisperKit"),
+                .product(name: "FluidAudio", package: "FluidAudio"),
+                .product(name: "AudioTapLib", package: "audiotap"),
+            ],
+            path: "Sources/SpeechProcessing",
+            swiftSettings: [
+                .treatAllWarnings(as: .error),
+                typeCheckGate,
+                .enableUpcomingFeature("ExistentialAny"),
+            ]
+        ),
+        // The meeting detectors and the browser-meeting consent prompt, cut out
+        // the same way so the compiler enforces that they use no layer but
+        // Core. AudioTapLib is for Core Audio process objects. Same Swift
+        // settings as the app target.
+        .target(
+            name: "Detection",
+            dependencies: [
+                "Core",
+                .product(name: "AudioTapLib", package: "audiotap"),
+            ],
+            path: "Sources/Detection",
+            swiftSettings: [
+                .treatAllWarnings(as: .error),
+                typeCheckGate,
+                .enableUpcomingFeature("ExistentialAny"),
+            ]
+        ),
+        // Meeting-notes generation (Claude CLI, OpenAI-compatible), its
+        // templates and the Notion export, cut out the same way so the
+        // compiler enforces that it uses no layer but Core. Same Swift
+        // settings as the app target.
+        .target(
+            name: "ProtocolGen",
+            dependencies: ["Core"],
+            path: "Sources/ProtocolGen",
+            swiftSettings: [
+                .treatAllWarnings(as: .error),
+                typeCheckGate,
+                .enableUpcomingFeature("ExistentialAny"),
+            ]
+        ),
+        // The queue and its stages, jobs and snapshots, speaker naming, the
+        // watch loop, permission health and recording retention, cut out the
+        // same way so the compiler enforces that they use neither the
+        // automation API nor the app. Same Swift settings as the app target.
+        .target(
+            name: "Pipeline",
+            dependencies: [
+                "Core",
+                "Audio",
+                "SpeechProcessing",
+                "Detection",
+                "ProtocolGen",
+                .product(name: "WhisperKit", package: "WhisperKit"),
+                .product(name: "FluidAudio", package: "FluidAudio"),
+                .product(name: "AudioTapLib", package: "audiotap"),
+            ],
+            path: "Sources/Pipeline",
+            swiftSettings: [
+                .treatAllWarnings(as: .error),
+                typeCheckGate,
+                .enableUpcomingFeature("ExistentialAny"),
+            ]
+        ),
+        // The debug RPC server and the `/v1` automation API, cut out the same
+        // way so the compiler enforces that they use everything below the app
+        // but never the app. Same Swift settings as the app target. Every file
+        // is `#if !APPSTORE`, so the App Store build compiles this target to
+        // empty objects; a manifest cannot see that flag, which arrives as
+        // `-Xswiftc -DAPPSTORE`, so the target is always declared.
+        .target(
+            name: "Automation",
+            dependencies: [
+                "Core",
+                "Audio",
+                "SpeechProcessing",
+                "Detection",
+                "ProtocolGen",
+                "Pipeline",
+            ],
+            path: "Sources/Automation",
+            swiftSettings: [
+                .treatAllWarnings(as: .error),
+                typeCheckGate,
+                .enableUpcomingFeature("ExistentialAny"),
+            ]
+        ),
         .executableTarget(
             name: "MeetingTranscriber",
             dependencies: [
+                "Core",
+                "Audio",
+                "SpeechProcessing",
+                "Detection",
+                "ProtocolGen",
+                "Pipeline",
+                "Automation",
                 .product(name: "WhisperKit", package: "WhisperKit"),
                 .product(name: "FluidAudio", package: "FluidAudio"),
                 .product(name: "AudioTapLib", package: "audiotap"),
@@ -87,7 +240,7 @@ let package = Package(
             // AppIcon.appiconset and turns them into AppIcon.icns with
             // `iconutil -c icns`. Excluding it silences "unhandled file" warnings
             // without changing the runtime bundle.
-            exclude: ["Info.plist", "Assets.xcassets"],
+            exclude: ["Info.plist", "Assets.xcassets", "Core", "Audio", "SpeechProcessing", "Detection", "ProtocolGen", "Pipeline", "Automation"],
             // Treat any new compiler warning as a build failure so deprecations
             // and concurrency hints are caught at PR time, not on a future
             // dependency bump. Scoped to our targets only — does not propagate
@@ -96,20 +249,19 @@ let package = Package(
                 .treatAllWarnings(as: .error),
                 typeCheckGate,
                 .enableUpcomingFeature("ExistentialAny"),
-            ],
-            linkerSettings: [
-                // CLocalVQE is C++ inside and uses Accelerate for its FFT.
-                // A static archive carries no autolink hints, so the consumer
-                // has to name both dependencies explicitly (proven necessary
-                // in the vendoring link spike).
-                .linkedLibrary("c++"),
-                .linkedFramework("Accelerate"),
             ]
         ),
         .testTarget(
             name: "MeetingTranscriberTests",
             dependencies: [
                 "MeetingTranscriber",
+                "Core",
+                "Audio",
+                "SpeechProcessing",
+                "Detection",
+                "ProtocolGen",
+                "Pipeline",
+                "Automation",
                 "ViewInspector",
                 .product(name: "SnapshotTesting", package: "swift-snapshot-testing"),
             ],

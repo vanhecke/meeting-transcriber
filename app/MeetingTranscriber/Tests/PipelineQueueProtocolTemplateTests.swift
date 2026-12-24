@@ -1,4 +1,8 @@
+@testable import Core
 @testable import MeetingTranscriber
+@testable import Pipeline
+@testable import ProtocolGen
+@testable import SpeechProcessing
 import XCTest
 
 /// A job's meeting-notes template, from the moment the queue admits it to the

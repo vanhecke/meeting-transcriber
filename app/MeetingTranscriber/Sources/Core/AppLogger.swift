@@ -9,13 +9,13 @@ import os.log
 /// would have hidden is not published in cleartext. Standard users cannot
 /// read the unified log back, so the store is the source for Export
 /// Diagnostics and `GET /log`.
-struct AppLogger: Sendable {
+package struct AppLogger: Sendable {
     private let logger: Logger
-    let subsystem: String
-    let category: String
+    package let subsystem: String
+    package let category: String
     private let store: DiagnosticLogStore
 
-    init(
+    package init(
         subsystem: String,
         category: String,
         store: DiagnosticLogStore = .shared,
@@ -26,27 +26,27 @@ struct AppLogger: Sendable {
         self.store = store
     }
 
-    func debug(_ message: DiagnosticLogMessage) {
+    package func debug(_ message: DiagnosticLogMessage) {
         emit("debug", message)
         logger.debug("\(message.text, privacy: .public)")
     }
 
-    func info(_ message: DiagnosticLogMessage) {
+    package func info(_ message: DiagnosticLogMessage) {
         emit("info", message)
         logger.info("\(message.text, privacy: .public)")
     }
 
-    func notice(_ message: DiagnosticLogMessage) {
+    package func notice(_ message: DiagnosticLogMessage) {
         emit("notice", message)
         logger.notice("\(message.text, privacy: .public)")
     }
 
-    func warning(_ message: DiagnosticLogMessage) {
+    package func warning(_ message: DiagnosticLogMessage) {
         emit("warning", message)
         logger.warning("\(message.text, privacy: .public)")
     }
 
-    func error(_ message: DiagnosticLogMessage) {
+    package func error(_ message: DiagnosticLogMessage) {
         emit("error", message)
         logger.error("\(message.text, privacy: .public)")
     }

@@ -1,5 +1,12 @@
+@testable import Audio
+@testable import Automation
+@testable import Core
+
 // swiftlint:disable file_length
 @testable import MeetingTranscriber
+@testable import Pipeline
+@testable import ProtocolGen
+@testable import SpeechProcessing
 import XCTest
 
 @MainActor
@@ -307,7 +314,7 @@ final class AppStateTests: XCTestCase { // swiftlint:disable:this type_body_leng
 
     // toggleWatching() spawns a Task { @MainActor }; the tests poll with waitFor until it ran.
     // In CI, Permissions.ensureMicrophoneAccess() returns false immediately (no bundle),
-    // but toggleWatching() ignores the return value so WatchLoop is always created.
+    // which toggleWatching() reports but does not stop for, so WatchLoop is always created.
 
     func testToggleWatchingCreatesWatchLoop() async {
         let (state, _) = makeState()
@@ -496,6 +503,29 @@ final class AppStateTests: XCTestCase { // swiftlint:disable:this type_body_leng
                 try await Task.sleep(for: .milliseconds(20))
             }
             throw XCTestError(.timeoutWhileWaiting)
+        }
+
+        /// `/v1/captions` reaches the app's standalone captions: a `stop` while they
+        /// are off is already satisfied (200), where an unwired server answers 503,
+        /// and a `start` with no app chosen answers 412 with the reason.
+        func testBuildDebugRPCServerWiresCaptions() async throws {
+            let (state, _) = makeState()
+            let token = "appstate-rpc-captions-token"
+            let baseURL = try await startWiredServer(state, token: token, tokenFile: nil).baseURL
+            var request = URLRequest(url: baseURL.appendingPathComponent("v1/captions"))
+            request.httpMethod = "POST"
+            request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+
+            let (data, response) = try await URLSession.shared.upload(for: request, from: Data(#"{"action":"stop"}"#.utf8))
+
+            XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 200)
+            XCTAssertFalse(try JSONDecoder().decode(CaptionsStatusDTO.self, from: data).on)
+
+            let (startData, startResponse) = try await URLSession.shared.upload(for: request, from: Data(#"{"action":"start"}"#.utf8))
+            XCTAssertEqual((startResponse as? HTTPURLResponse)?.statusCode, 412)
+            let status = try JSONDecoder().decode(CaptionsStatusDTO.self, from: startData)
+            XCTAssertFalse(status.on)
+            XCTAssertEqual(status.failure, StandaloneCaptionsController.noAppChosenMessage)
         }
 
         /// End-to-end over a real socket: every /v1 closure buildDebugRPCServer

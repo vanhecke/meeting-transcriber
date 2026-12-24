@@ -1,4 +1,6 @@
+@testable import Audio
 @testable import MeetingTranscriber
+@testable import ProtocolGen
 import XCTest
 
 final class ProtocolGeneratorTests: XCTestCase {

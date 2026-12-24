@@ -1,5 +1,6 @@
 #if !APPSTORE
     import Foundation
+    import Pipeline
 
     /// Response-only envelope for the `/v1` job-status endpoints: the persisted
     /// `JobStatusDTO` plus an optional inline `transcript`, flattened onto the
@@ -78,6 +79,7 @@
         /// - `POST /v1/upload`: store one file, returns its upload ID (see `+Upload`)
         /// - `POST /v1/transcribe` — enqueue one file, block until terminal
         /// - `POST /v1/jobs` — enqueue file paths, returns created job IDs
+        /// - `GET  /v1/jobs` — discover finished jobs
         /// - `GET  /v1/jobs/<id>` — job status (live or persisted terminal record)
         /// - `GET  /v1/jobs/<id>/naming` — pending speaker-naming choice
         /// - `POST /v1/jobs/<id>/naming` — confirm speaker names `{mapping}`
@@ -87,6 +89,9 @@
         /// - `POST /v1/watch` — start/stop/toggle watching `{action}`
         /// - `GET  /v1/record` — microphone-recording status
         /// - `POST /v1/record` — start/stop/toggle a microphone recording `{action}`
+        /// - `GET` and `POST /v1/mic-mute` — read or set the current recording's mic mute
+        /// - `GET  /v1/captions` — live captions status
+        /// - `POST /v1/captions` — start/stop/toggle live captions without a recording `{action}`
         func routeV1(_ request: HTTPRequest, path: String) async -> HTTPResponse {
             let idempotencyKey = request.headers["idempotency-key"]
             // `path` is query-stripped; read the opt-in off the raw target.
@@ -108,6 +113,9 @@
             // below just keep indexing safe.
             let comps = path.split(separator: "/").map(String.init)
 
+            if request.method == "GET", comps.count == 2 {
+                return jsonResponse(["jobs": finishedJobs()])
+            }
             if request.method == "POST", comps.count == 2 {
                 return enqueueResponse(body: request.body, idempotencyKey: idempotencyKey)
             }
@@ -134,39 +142,45 @@
         }
 
         /// The paths `controlResourceResponse` claims. `DebugRPCServer.route`
-        /// reads the same set to decide what to hand to `routeV1`, so a third
+        /// reads the same set to decide what to hand to `routeV1`, so a new
         /// resource is added in one place: splitting the two lists is how a new
         /// resource ends up answering 404 with its handler sitting right there.
-        static let controlResourcePaths: Set<String> = ["/v1/watch", "/v1/record"]
+        static let controlResourcePaths: Set<String> = ["/v1/watch", "/v1/record", "/v1/mic-mute", "/v1/captions"]
 
-        /// The two lifecycle resources — watching and microphone recording —
-        /// which share a shape: GET reads the status, POST applies an action and
-        /// answers with the state it settled into. Nil when `path` is neither, so
-        /// the caller falls through to the `/v1/jobs` routing below.
+        /// The four control resources — watching, microphone recording,
+        /// microphone mute and live captions — share a shape: GET reads the
+        /// status, POST applies an action and answers with the state it settled
+        /// into. Nil when `path` matches none of them, so the caller falls
+        /// through to the `/v1/jobs` routing below.
         ///
         /// Matched here, before that routing splits the path into components and
-        /// assumes it starts `["v1", "jobs"]`. Neither takes an
-        /// `Idempotency-Key`: both are already idempotent, and that header exists
-        /// on this API only to stop duplicate *job creation*.
+        /// assumes it starts `["v1", "jobs"]`. None takes an
+        /// `Idempotency-Key`: all but `toggle` are already idempotent, and that
+        /// header exists on this API only to stop duplicate *job creation*.
         private func controlResourceResponse(
             _ request: HTTPRequest, path: String,
         ) async -> HTTPResponse? {
             guard Self.controlResourcePaths.contains(path) else { return nil }
             switch (path, request.method) {
+            case ("/v1/mic-mute", "GET"): return jsonResponse(micMute(.read))
+            case ("/v1/mic-mute", "POST"): return micMuteResponse(body: request.body)
             case ("/v1/watch", "GET"): return jsonResponse(watchStatus())
             case ("/v1/watch", "POST"): return await watchControlResponse(body: request.body)
             case ("/v1/record", "GET"): return jsonResponse(recordStatus())
             case ("/v1/record", "POST"): return await recordControlResponse(body: request.body)
+            case ("/v1/captions", "GET"): return jsonResponse(captions.status())
+            case ("/v1/captions", "POST"): return await captionsControlResponse(body: request.body)
             default: return HTTPResponse.notFound()
             }
         }
 
-        /// JSON-encode a status payload with a caller-chosen code. Both control
+        /// JSON-encode a status payload with a caller-chosen code. All control
         /// resources answer GET and POST with the *same* body shape, so a client
         /// parses one thing, and the code carries what the call achieved.
         ///
-        /// Not snapshotted atomically with that outcome: the body is built after
-        /// the action's `await` resumes, so a stop landing in between is
+        /// For watch and record, the status is not snapshotted atomically
+        /// with that outcome: the body is built after the action's `await`
+        /// resumes, so a stop landing in between is
         /// reflected. Still better than making the client refetch, which races
         /// the same way and costs a round trip.
         private func jsonResponse(
@@ -204,6 +218,24 @@
             }
         }
 
+        // MARK: - /v1/mic-mute
+
+        private struct MicMutePayload: Decodable {
+            let muted: Bool
+        }
+
+        private func micMuteResponse(body: Data) -> HTTPResponse {
+            guard let payload = try? JSONDecoder().decode(MicMutePayload.self, from: body) else {
+                return HTTPResponse.badRequest()
+            }
+            let status = micMute(.set(payload.muted))
+            guard status.canMute else { return jsonResponse(status, status: 409, reason: "Conflict") }
+            guard status.muted == payload.muted else {
+                return jsonResponse(status, status: 503, reason: "Service Unavailable")
+            }
+            return jsonResponse(status)
+        }
+
         // MARK: - /v1/record
 
         /// Apply a record action and report the state it settled into.
@@ -227,6 +259,24 @@
             case .blocked: return jsonResponse(recordStatus(), status: 409, reason: "Conflict")
             case .refused: return jsonResponse(recordStatus(), status: 412, reason: "Precondition Failed")
             case .failed: return jsonResponse(recordStatus(), status: 503, reason: "Service Unavailable")
+            }
+        }
+
+        // MARK: - /v1/captions
+
+        /// Apply a captions action and report the state it settled into. 412 when
+        /// they cannot run until something changes (the body's `failure` says
+        /// what), 503 when the capture itself did not start, 409 when a later
+        /// action reversed this one first.
+        private func captionsControlResponse(body: Data) async -> HTTPResponse {
+            guard let payload = try? JSONDecoder().decode(CaptionsActionPayload.self, from: body) else {
+                return HTTPResponse.badRequest()
+            }
+            switch await captions.control(payload.action) {
+            case .changed, .unchanged: return jsonResponse(captions.status())
+            case .refused: return jsonResponse(captions.status(), status: 412, reason: "Precondition Failed")
+            case .failed: return jsonResponse(captions.status(), status: 503, reason: "Service Unavailable")
+            case .superseded: return jsonResponse(captions.status(), status: 409, reason: "Conflict")
             }
         }
 

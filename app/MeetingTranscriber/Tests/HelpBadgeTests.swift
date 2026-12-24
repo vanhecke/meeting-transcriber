@@ -1,5 +1,8 @@
 import AppKit
+@testable import Core
 @testable import MeetingTranscriber
+@testable import Pipeline
+@testable import SpeechProcessing
 import SwiftUI
 import ViewInspector
 import XCTest

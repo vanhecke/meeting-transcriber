@@ -1,3 +1,6 @@
+import Audio
+import Core
+
 // The cancellation half of the echo work: takes the far end out of the
 // microphone track before anything reads it. Sits beside
 // PipelineQueue+EchoBleed.swift, which measures, and is the other branch of
@@ -5,7 +8,7 @@
 import Foundation
 import os.log
 
-private let logger = AppLogger(subsystem: AppPaths.logSubsystem, category: "PipelineQueue+EchoCancellation")
+private let logger = Core.AppLogger(subsystem: AppPaths.logSubsystem, category: "PipelineQueue+EchoCancellation")
 
 extension PipelineQueue {
     /// Rewrites the 16 kHz microphone track with the far end removed, in place.

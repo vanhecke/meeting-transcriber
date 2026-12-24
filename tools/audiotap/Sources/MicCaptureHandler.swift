@@ -22,8 +22,8 @@ private let logger = TapLogger(subsystem: "com.meetingtranscriber.audiotap", cat
 /// adoption are totally ordered rather than racing. `outputFile` is created in
 /// `startEngine` on `restartQueue` (first start and every attempt), only when
 /// `mayCreateOutputFile` allows it; it is nilled on the main queue by stop and
-/// give-up, and on `restartQueue` by a stale first start, which only the
-/// terminal `.gaveUp` and `.stopped` reach. The render-thread tap block reads it
+/// give-up, and on `restartQueue` by a stale attempt that created it, before
+/// any other attempt can run. The render-thread tap block reads it
 /// through optional chaining behind an `isCapturing` check, so a buffer arriving
 /// after a seal is a dropped write rather than a write to a closed file. Per-buffer
 /// level state is guarded by `LevelPublisher`. `@unchecked Sendable` reflects
@@ -40,7 +40,7 @@ public class MicCaptureHandler: @unchecked Sendable {
     ///
     /// Lock-backed because three threads touch it: it is created on the restart
     /// queue, which runs `startEngine`, nilled on the main queue by stop and give-up
-    /// (and on the restart queue by a stale first start), and read by
+    /// (and on the restart queue by a stale attempt), and read by
     /// the render-thread tap block for every buffer. As a plain stored property
     /// that is a load racing a store-and-release. The getter hands out a strong
     /// reference and the write then happens outside the lock, so a buffer
@@ -166,6 +166,8 @@ public class MicCaptureHandler: @unchecked Sendable {
     /// first buffer (see `+Timeline`), else 0. Becomes `firstFrameTime` once
     /// a buffer arrives, so the track's sample 0 and its reported start agree.
     var timelineOriginTicks: UInt64 = 0
+    /// See `+Recovery` (issue #1092).
+    let firstStartRecovery = MicFirstStartRecovery()
 
     // State for an injected DebugTapFault (above). Always compiled but inert
     // unless a fault was injected; see `+DebugFault`. `internal` only for that
@@ -340,26 +342,11 @@ public class MicCaptureHandler: @unchecked Sendable {
         let fileSampleRate = speechSampleRate
         if outputFile == nil, let outputURL, arbiter.withLock({ $0.mayCreateOutputFile }) {
             startSeams.beforeOutputFile()
-            let wavSettings: [String: Any] = [
-                AVFormatIDKey: kAudioFormatLinearPCM,
-                AVSampleRateKey: fileSampleRate,
-                AVNumberOfChannelsKey: 1,
-                AVLinearPCMBitDepthKey: 16,
-                AVLinearPCMIsFloatKey: false,
-                AVLinearPCMIsBigEndianKey: false,
-                AVLinearPCMIsNonInterleaved: false,
-            ]
-            outputFile = try AVAudioFile(forWriting: outputURL, settings: wavSettings)
+            outputFile = try createOutputFile(at: outputURL)
             onOutputFileCreated()
-            // Restrict permissions to owner-only (0600) — audio may contain sensitive meeting content
-            try FileManager.default.setAttributes(
-                [.posixPermissions: 0o600],
-                ofItemAtPath: outputURL.path,
-            )
-            // A fresh file gets a fresh wall-clock anchor — its accounting
-            // belongs to this file's sample stream. Restarts keep the file
-            // (and the anchor), so a restart gap is bridged with silence.
-            timelineAnchor = TimelineAnchor(rate: Int(fileSampleRate))
+            // A recovered first start owes the whole wait as silence; written
+            // here, its first buffer's callback has only the rest to write.
+            writePendingTimelineBridge(generation: generation)
         }
 
         // Locals, captured by value below. Sharing them across sessions loses
@@ -463,7 +450,7 @@ public class MicCaptureHandler: @unchecked Sendable {
 
     // swiftlint:enable function_body_length
 
-    private func installDeviceChangeListener() {
+    func installDeviceChangeListener() {
         guard listensForInputDeviceChanges, deviceChangeListener == nil else { return }
         let listener: AudioObjectPropertyListenerBlock = { [weak self] _, _ in
             self?.handleDefaultInputDeviceChanged()
@@ -522,7 +509,7 @@ public class MicCaptureHandler: @unchecked Sendable {
             logger.warning("Mic: stopping while a restart attempt is outstanding — leaving its engine alone")
 
         case .nothingToRelease:
-            logger.info("Mic: stopping a capture that stalled without audio; its engine was already released")
+            logger.info("Mic: stopping a capture whose engine was already released")
 
         default:
             // Already stopped. Nothing to release, and touching the engine again

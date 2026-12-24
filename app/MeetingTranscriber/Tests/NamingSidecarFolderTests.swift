@@ -1,4 +1,6 @@
 @testable import MeetingTranscriber
+@testable import Pipeline
+@testable import SpeechProcessing
 import XCTest
 
 /// Where the speaker-naming paths read and write once the output folder setting

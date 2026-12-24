@@ -1,4 +1,6 @@
+@testable import Core
 #if !APPSTORE
+    @testable import Automation
     @testable import MeetingTranscriber
     import os
     import XCTest
@@ -303,11 +305,11 @@
         /// for a standard user.
         @MainActor
         func testTheDefaultServerReadsThisProcessesOwnLog() async throws {
-            let server = DebugRPCServer(port: 0, token: Self.token) { .empty }
+            let server = DebugRPCServer(port: 0, token: Self.token) { try RPCStateSnapshot.empty.jsonData() }
             let marker = "log-route-marker-\(UUID().uuidString)"
-            AppLogger(subsystem: AppPaths.logSubsystem, category: "DebugRPCServerLogTests")
+            Core.AppLogger(subsystem: AppPaths.logSubsystem, category: "DebugRPCServerLogTests")
                 .error("\(marker, privacy: .public) mine <private>")
-            AppLogger(subsystem: "com.example.foreign", category: "DebugRPCServerLogTests")
+            Core.AppLogger(subsystem: "com.example.foreign", category: "DebugRPCServerLogTests")
                 .error("\(marker, privacy: .public) theirs")
 
             let response = await server.route(get("/log?since=30"))
@@ -350,7 +352,7 @@
 
         @MainActor
         private func makeServer(_ reader: RecordingReader) -> DebugRPCServer {
-            DebugRPCServer(port: 0, token: Self.token, snapshot: { .empty }, logReader: reader.read)
+            DebugRPCServer(port: 0, token: Self.token, snapshot: { try RPCStateSnapshot.empty.jsonData() }, logReader: reader.read)
         }
 
         /// What the route returns for `entries` handed over by a reader.

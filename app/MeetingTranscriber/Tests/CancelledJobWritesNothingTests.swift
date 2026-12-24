@@ -1,4 +1,8 @@
+@testable import Audio
 @testable import MeetingTranscriber
+@testable import Pipeline
+@testable import ProtocolGen
+@testable import SpeechProcessing
 import XCTest
 
 /// A cancelled job writes nothing further: no naming data or sidecar, no

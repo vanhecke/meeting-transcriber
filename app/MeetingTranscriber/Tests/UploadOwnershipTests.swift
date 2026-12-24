@@ -1,5 +1,8 @@
 #if !APPSTORE
+    @testable import Automation
     @testable import MeetingTranscriber
+    @testable import Pipeline
+    @testable import SpeechProcessing
     import XCTest
 
     /// Only a job made from an upload ID owns the file: one imported by path

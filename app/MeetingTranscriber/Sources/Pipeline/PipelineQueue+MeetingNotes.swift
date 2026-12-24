@@ -26,7 +26,7 @@ extension PipelineQueue {
     }
 
     /// The jobs Retry All Meeting Notes would run, in queue order.
-    var jobsWithRetryableMeetingNotes: [PipelineJob] {
+    package var jobsWithRetryableMeetingNotes: [PipelineJob] {
         jobs.filter(\.hasRetryableMeetingNotes)
     }
 
@@ -41,7 +41,7 @@ extension PipelineQueue {
     /// overwrites notes: a `.md` of the job's stem or the transcript's name
     /// ends the offer with a warning, here and again after the model call.
     @discardableResult
-    func retryMeetingNotes(id: UUID) -> Bool {
+    package func retryMeetingNotes(id: UUID) -> Bool {
         guard canRetryMeetingNotes(id: id),
               let index = jobs.firstIndex(where: { $0.id == id }),
               let transcriptPath = jobs[index].transcriptPath else { return false }
@@ -107,10 +107,14 @@ extension PipelineQueue {
         }
     }
 
-    /// Keeps the names the failed notes were to carry for the retry.
+    /// Keeps the names the notes are to carry, for a retry and for a restore
+    /// that finds the notes interrupted. Saved here, not left to the state
+    /// change that goes with it: after a late confirm or skip the job is in
+    /// `.generatingProtocol` already, so there is none.
     func recordNotesSpeakerNames(id: UUID, _ names: [String]) {
-        guard let index = jobs.firstIndex(where: { $0.id == id }) else { return }
+        guard let index = jobs.firstIndex(where: { $0.id == id }), jobs[index].notesSpeakerNames != names else { return }
         jobs[index].notesSpeakerNames = names
+        saveSnapshot()
     }
 
     /// A notes-only job never replaces notes that appeared while the model
@@ -150,7 +154,7 @@ extension PipelineQueue {
     /// Retries every job `jobsWithRetryableMeetingNotes` lists. They queue up
     /// and run one after another. Returns the IDs of the ones that started.
     @discardableResult
-    func retryAllMeetingNotes() -> [UUID] {
+    package func retryAllMeetingNotes() -> [UUID] {
         jobsWithRetryableMeetingNotes.map(\.id).filter { retryMeetingNotes(id: $0) }
     }
 
@@ -190,22 +194,31 @@ enum ProtocolGenerationOutcome {
 }
 
 /// What `enqueueNotes(fromTranscripts:)` did with each file it was given.
-struct NotesFromTranscriptOutcome: Equatable {
+package struct NotesFromTranscriptOutcome: Equatable {
     /// One job per transcript, in the order given.
-    var queued: [UUID] = []
+    package internal(set) var queued: [UUID] = []
     /// Transcripts with a `.md` of the same name next to them. Never overwritten.
-    var notesExist: [URL] = []
+    package internal(set) var notesExist: [URL] = []
     /// Not a `.txt`, missing, empty or larger than `maxTranscriptBytes`.
-    var unreadable: [URL] = []
+    package internal(set) var unreadable: [URL] = []
     /// Given twice, or already waiting in a notes-only job.
-    var alreadyQueued: [URL] = []
+    package internal(set) var alreadyQueued: [URL] = []
+    /// The transcript of a meeting in the queue that is not finished
+    /// (`PipelineQueue.isHeldByAnUnfinishedMeeting`).
+    package internal(set) var inUse: [URL] = []
 
     /// The notification for files that were not queued, nil when all were.
-    var skippedNotice: (title: String, body: String)? {
+    package var skippedNotice: (title: String, body: String)? {
         var parts: [String] = []
         if !notesExist.isEmpty { parts.append("Notes already exist for \(Self.names(notesExist)).") }
         if !unreadable.isEmpty { parts.append("Could not read \(Self.names(unreadable)).") }
         if !alreadyQueued.isEmpty { parts.append("Already queued: \(Self.names(alreadyQueued)).") }
+        if !inUse.isEmpty {
+            parts.append(
+                "Still in use by a meeting in the queue: \(Self.names(inUse)). "
+                    + "Name its speakers, retry it or dismiss it in the menu first.",
+            )
+        }
         guard !parts.isEmpty else { return nil }
         return ("Some Transcripts Were Skipped", parts.joined(separator: " "))
     }
@@ -231,9 +244,10 @@ extension PipelineQueue {
     /// Nothing is read here, on the main actor: a file is checked by its name
     /// and size, and read off the main actor when its job runs
     /// (`generateNotesOnly`). The same transcript is queued once, whether it
-    /// is given twice or is already waiting in a notes-only job.
+    /// is given twice or is already waiting in a notes-only job. One whose
+    /// meeting is not finished is left out (`isHeldByAnUnfinishedMeeting`).
     @discardableResult
-    func enqueueNotes(fromTranscripts urls: [URL]) -> NotesFromTranscriptOutcome {
+    package func enqueueNotes(fromTranscripts urls: [URL]) -> NotesFromTranscriptOutcome {
         var outcome = NotesFromTranscriptOutcome()
         var queuedPaths = Set(
             jobs.filter { $0.generatesNotesOnly == true && !$0.state.isTerminal }
@@ -246,6 +260,10 @@ extension PipelineQueue {
             }
             guard !FileManager.default.fileExists(atPath: Self.notesURL(forTranscript: url).path) else {
                 outcome.notesExist.append(url)
+                continue
+            }
+            guard !isHeldByAnUnfinishedMeeting(url) else {
+                outcome.inUse.append(url)
                 continue
             }
             guard queuedPaths.insert(url.standardizedFileURL.path).inserted else {
@@ -266,6 +284,33 @@ extension PipelineQueue {
             outcome.queued.append(job.id)
         }
         return outcome
+    }
+
+    /// Whether a meeting in the queue still works on this transcript: one that
+    /// is not finished, or that failed and can be retried. It rewrites the file
+    /// (with the confirmed names, say), may rename or remove it, and writes its
+    /// own notes to `<name>.md` without asking whether notes are there, so
+    /// notes made from it meanwhile would be lost. Refused rather than queued
+    /// behind the meeting, which makes the notes itself when it finishes. A
+    /// notes-only job is left out: it never replaces notes.
+    private func isHeldByAnUnfinishedMeeting(_ url: URL) -> Bool {
+        jobs.contains { job in
+            guard job.generatesNotesOnly != true, let transcriptPath = job.transcriptPath,
+                  job.state == .error ? canRetryJob(id: job.id) : job.state != .done else { return false }
+            return Self.isSameFile(transcriptPath, url)
+        }
+    }
+
+    /// Compared by file rather than by path: a pick can come through a linked
+    /// folder, and a `/v1` path in another letter case. The paths decide only
+    /// where a volume gives no identifier.
+    private static func isSameFile(_ first: URL, _ second: URL) -> Bool {
+        func identifier(_ url: URL) -> (any NSObjectProtocol)? {
+            try? url.resourceValues(forKeys: [.fileResourceIdentifierKey]).fileResourceIdentifier
+        }
+        let (first, second) = (first.resolvingSymlinksInPath(), second.resolvingSymlinksInPath())
+        guard let firstID = identifier(first), let secondID = identifier(second) else { return first.path == second.path }
+        return firstID.isEqual(secondID)
     }
 
     /// Above it a file is not taken for a transcript. A guard, not a measured

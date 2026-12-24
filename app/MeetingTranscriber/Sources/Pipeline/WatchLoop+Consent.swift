@@ -1,7 +1,9 @@
+import Core
+import Detection
 import Foundation
 import os.log
 
-private let logger = AppLogger(subsystem: AppPaths.logSubsystem, category: "WatchLoopConsent")
+private let logger = Core.AppLogger(subsystem: AppPaths.logSubsystem, category: "WatchLoopConsent")
 
 /// Browser-meeting recording-consent gate (issue #503), split out of `WatchLoop`
 /// to keep its body under the line-length cap. Only patterns with
@@ -70,7 +72,7 @@ extension WatchLoop {
     /// is a decline with its full cooldown, not an expiry. Returns whether a
     /// prompt was waiting.
     @discardableResult
-    func answerParkedConsent(granted: Bool) -> Bool {
+    package func answerParkedConsent(granted: Bool) -> Bool {
         guard pendingConsentApp != nil else { return false }
         return notifier.resolveBrowserConsent(granted: granted)
     }

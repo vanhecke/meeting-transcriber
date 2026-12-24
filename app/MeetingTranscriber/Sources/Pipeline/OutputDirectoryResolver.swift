@@ -1,7 +1,8 @@
+import Core
 import Foundation
 import os.log
 
-private let logger = AppLogger(subsystem: AppPaths.logSubsystem, category: "OutputDirectoryResolver")
+private let logger = Core.AppLogger(subsystem: AppPaths.logSubsystem, category: "OutputDirectoryResolver")
 
 /// The folder a recording's output goes to, decided where that decision is
 /// actually made: when a pipeline queue is built (`PipelineController.makeQueue`
@@ -29,7 +30,7 @@ private let logger = AppLogger(subsystem: AppPaths.logSubsystem, category: "Outp
 /// the notifier is injected the way `WatchLoop` takes it for record-only write
 /// failures.
 @MainActor
-final class OutputDirectoryResolver {
+package final class OutputDirectoryResolver {
     static let unavailableTitle = "Output folder unavailable"
 
     private let settings: AppSettings
@@ -38,14 +39,14 @@ final class OutputDirectoryResolver {
     /// resolved again, so the next unavailability is news again.
     private var reportedUnavailableBookmark: Data?
 
-    init(settings: AppSettings, notifier: any AppNotifying) {
+    package init(settings: AppSettings, notifier: any AppNotifying) {
         self.settings = settings
         self.notifier = notifier
     }
 
     /// The directory to write into now. Never nil and never a refusal: a
     /// folder that cannot be reached is reported, and the default is returned.
-    func resolve() -> URL {
+    package func resolve() -> URL {
         switch settings.outputDirectoryResolution {
         case let .defaultLocation(url), let .custom(url):
             reportedUnavailableBookmark = nil
@@ -59,7 +60,7 @@ final class OutputDirectoryResolver {
 
     /// The directory `resolve()` would return, without reporting anything:
     /// for a caller that writes nothing there, such as a retention pass.
-    var current: URL {
+    package var current: URL {
         settings.outputDirectoryResolution.url
     }
 

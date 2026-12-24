@@ -1,4 +1,10 @@
+// swiftlint:disable file_length - at the 600-line cap before `import Core` was added for the
+// module cut; splitting the file is a move, which belongs in a change of its own.
+@testable import Audio
+@testable import Core
 @testable import MeetingTranscriber
+@testable import Pipeline
+@testable import SpeechProcessing
 import XCTest
 
 /// Unit tests for `PipelineController`'s queue lifecycle — exercised on a bare
@@ -255,6 +261,24 @@ final class PipelineControllerTests: XCTestCase {
         XCTAssertEqual(enqueuedJob()?.useAITitleForFilenames, true)
         settings.useAITitleForFilenames = false
         XCTAssertEqual(enqueuedJob()?.useAITitleForFilenames, false)
+    }
+
+    func testAJobTakesTheFrontmatterSettingFromTheQueueTheControllerBuilds() throws {
+        let pc = makeController()
+        pc.activate { MockEngine() }
+        let queue = try XCTUnwrap(pc.makeQueue())
+
+        func enqueuedJob() -> PipelineJob? {
+            queue.enqueue(PipelineJob(
+                meetingTitle: "Weekly Sync", appName: "Teams",
+                mixPath: nil, appPath: nil, micPath: nil, micDelay: 0,
+            ))
+            return queue.jobs.last
+        }
+
+        XCTAssertEqual(enqueuedJob()?.addFrontmatterToNotes, false, "the setting is off by default")
+        settings.addFrontmatterToNotes = true
+        XCTAssertEqual(enqueuedJob()?.addFrontmatterToNotes, true)
     }
 
     // MARK: - rebuild() double-processing guard

@@ -1,4 +1,6 @@
 import AppKit
+import Audio
+import Core
 import SwiftUI
 
 struct AboutSettingsView: View {

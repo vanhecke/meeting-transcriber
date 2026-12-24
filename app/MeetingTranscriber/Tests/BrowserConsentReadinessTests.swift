@@ -1,3 +1,5 @@
+@testable import Core
+@testable import Detection
 @testable import MeetingTranscriber
 import UserNotifications
 import XCTest

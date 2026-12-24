@@ -1,3 +1,5 @@
+import Core
+import SpeechProcessing
 import SwiftUI
 
 /// Settings → Captions: when live captions run, what standalone captions hear,

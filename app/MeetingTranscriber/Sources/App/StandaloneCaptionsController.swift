@@ -1,10 +1,13 @@
 import AppKit
+import Audio
 import AudioTapLib
+import Core
 import Foundation
 import Observation
 import os
+import Pipeline
 
-private let logger = AppLogger(subsystem: AppPaths.logSubsystem, category: "StandaloneCaptions")
+private let logger = Core.AppLogger(subsystem: AppPaths.logSubsystem, category: "StandaloneCaptions")
 
 /// Live captions without a recording: a capture that feeds the
 /// caption pipeline only, writing no audio and queueing no job.
@@ -25,7 +28,7 @@ private let logger = AppLogger(subsystem: AppPaths.logSubsystem, category: "Stan
 @Observable
 final class StandaloneCaptionsController {
     /// Capturable configuration inputs that require restarting an active session when changed.
-    private struct CaptureInputs: Equatable {
+    struct CaptureInputs: Equatable {
         let bundleID: String
         let includeMic: Bool
         let micDeviceUID: String?
@@ -44,7 +47,7 @@ final class StandaloneCaptionsController {
     private var flushCount = 0
     /// Why the toggle went off on its own or refused; cleared at the next toggle,
     /// or when its cause (no app chosen, no captions) ends.
-    private(set) var failure: String?
+    var lastFailure: Failure?
     /// Set when the capture has heard only zeros (grant hint, #524) or when the
     /// microphone gave up / entered raw-array mode.
     private(set) var silenceHint: String?
@@ -73,7 +76,7 @@ final class StandaloneCaptionsController {
     nonisolated static let downloadMessage =
         "Live captions need a one-time 0.6 GB download. Turn them on in Settings \u{203A} Captions."
 
-    private let settings: AppSettings
+    let settings: AppSettings
     let coordinator: LiveTranscriptionCoordinator
     private let isRecording: () -> Bool
     let captionsAvailable: () -> Bool
@@ -90,9 +93,9 @@ final class StandaloneCaptionsController {
     /// Set when the running capture must stop and start again to pick up a change.
     private var needsRestart = false
     /// Inputs used by the currently running capture, nil when no capture is active.
-    private var activeCaptureInputs: CaptureInputs?
+    var activeCaptureInputs: CaptureInputs?
     /// Set by the quit's stop, so nothing turns them back on before the exit.
-    private var isQuitting = false
+    var isQuitting = false
     private var terminationObserver: (any NSObjectProtocol)?
     /// Counts captures, so a silence check only judges the one it was started for.
     private var captureCount = 0
@@ -106,6 +109,8 @@ final class StandaloneCaptionsController {
     var micRawArrayNoticed = false
     var micGaveUpNoticed = false
     private let beginFinishingCaptions: @MainActor () -> Task<Void, Never>
+    /// How long a `/v1/captions` request waits for its change to apply.
+    let applyTimeout: Duration
 
     /// `captionsAvailable` says whether the engine and language have a caption
     /// backend, `needsModelDownload` whether turning on would start the first-use
@@ -126,6 +131,7 @@ final class StandaloneCaptionsController {
         workspaceCenter: NotificationCenter = NSWorkspace.shared.notificationCenter,
         silenceHintDelay: Duration = .seconds(20),
         healthCheckInterval: Duration = .seconds(1),
+        applyTimeout: Duration = WatchingController.defaultStartJoinTimeout,
         beginFinishingCaptions: (@MainActor () -> Task<Void, Never>)? = nil,
     ) {
         self.settings = settings
@@ -140,6 +146,7 @@ final class StandaloneCaptionsController {
         self.beginFinishingCaptions = beginFinishingCaptions ?? coordinator.beginFinishingCaptions
         self.silenceHintDelay = silenceHintDelay
         self.healthCheckInterval = healthCheckInterval
+        self.applyTimeout = applyTimeout
         coordinator.yieldStandaloneCapture = { [weak self] in await self?.yieldToRecording($0) ?? false }
         coordinator.recordingCaptionsEnded = { [weak self] in self?.recordingEnded($0) }
         coordinator.settingsChangeDeferred = { [weak self] in self?.restartIfCapturing() }
@@ -183,7 +190,7 @@ final class StandaloneCaptionsController {
         coordinator.recordingHasCaptions
     }
 
-    private var includesMic: Bool {
+    var includesMic: Bool {
         settings.standaloneCaptionsIncludeMic && !settings.noMic
     }
 
@@ -209,13 +216,13 @@ final class StandaloneCaptionsController {
     /// The menu and Settings toggle. Only Settings asks before the first-use model
     /// download, so the menu refuses until it has been agreed to there.
     func setEnabled(_ enabled: Bool, downloadConsented: Bool = false) {
-        failure = nil
+        lastFailure = nil
         if enabled, let refusal = startRefusal {
-            failure = refusal
+            lastFailure = Failure(message: refusal, remedy: .change)
             return
         }
         if enabled, !downloadConsented, needsModelDownload() {
-            failure = Self.downloadMessage
+            lastFailure = Failure(message: Self.downloadMessage, remedy: .change)
             return
         }
         isEnabled = enabled
@@ -325,17 +332,21 @@ final class StandaloneCaptionsController {
 
     private func startCapture() async {
         guard settings.standaloneCaptionsAppBundleIDOrNil != nil else {
-            fail(Self.noAppChosenMessage)
+            fail(Self.noAppChosenMessage, remedy: .change)
             coordinator.applyIdleWork()
             return
         }
-        let requestedMic = includesMic
-        if requestedMic, await !ensureMicAccess() {
-            fail(Self.micDeniedMessage)
-            coordinator.applyIdleWork()
-            return
-        }
+        // The grant, not the request: a microphone switched off during a wait needs no
+        // access, and one switched on again must not open on a refused one.
+        var micAllowed = false
+        if includesMic { micAllowed = await ensureMicAccess() }
+        // Before the denial: the toggle or a recording may have changed while the dialog was open.
         guard wantsCapture else {
+            coordinator.applyIdleWork()
+            return
+        }
+        guard micAllowed || !includesMic else {
+            fail(Self.micDeniedMessage, remedy: .change)
             coordinator.applyIdleWork()
             return
         }
@@ -346,36 +357,38 @@ final class StandaloneCaptionsController {
             coordinator.applyIdleWork()
             return
         }
-        guard let sinks = await coordinator.prepareSinks(forRecording: false) else {
-            failStart(Self.notReadyMessage)
-            return
-        }
-        let includeMic = includesMic
-        if includeMic, !requestedMic, await !ensureMicAccess() {
-            failStart(Self.micDeniedMessage)
-            return
-        }
-        // The toggle or a recording may have changed during the wait.
+        let sinks = await coordinator.prepareSinks(forRecording: false)
+        if sinks != nil, includesMic, !micAllowed { micAllowed = await ensureMicAccess() }
+        // Before either failure: the toggle or a recording may have changed during the waits.
         guard wantsCapture else {
             coordinator.discardTranscriptFile()
             coordinator.applyIdleWork()
             return
         }
-        // Read after the wait: a source change during it found no capture to restart.
-        guard let bundleID = settings.standaloneCaptionsAppBundleIDOrNil else {
-            failStart(Self.noAppChosenMessage)
+        guard let sinks else {
+            failStart(Self.notReadyMessage, remedy: .retry)
             return
         }
-        let selection = resolveAppPIDs(bundleID)
+        guard micAllowed || !includesMic else {
+            failStart(Self.micDeniedMessage, remedy: .change)
+            return
+        }
+        // Read after the last wait: a change during one found no capture to restart. A
+        // microphone that is on here was allowed above; one that was off there had no
+        // wait since in which to come on.
+        guard let inputs = currentCaptureInputs else {
+            failStart(Self.noAppChosenMessage, remedy: .change)
+            return
+        }
+        let selection = resolveAppPIDs(inputs.bundleID)
         guard !selection.kept.isEmpty else {
-            failStart("\(Self.appName(bundleID: bundleID)) is not running.")
+            failStart("\(Self.appName(bundleID: inputs.bundleID)) is not running.", remedy: .change)
             return
         }
 
-        let micDeviceUID = includeMic ? settings.micDeviceUIDOrNil : nil
         openSession(
-            bundleID: bundleID, selection: selection, sinks: sinks,
-            includeMic: includeMic, micDeviceUID: micDeviceUID,
+            bundleID: inputs.bundleID, selection: selection, sinks: sinks,
+            includeMic: inputs.includeMic, micDeviceUID: inputs.micDeviceUID,
         )
     }
 
@@ -407,15 +420,15 @@ final class StandaloneCaptionsController {
             startHealthMonitor(for: session, includeMic: includeMic)
             logger.notice("Standalone live captions started (mic: \(includeMic, privacy: .public))")
         } catch {
-            failStart("Live captions could not start: \(error.localizedDescription)")
+            failStart("Live captions could not start: \(error.localizedDescription)", remedy: .retry)
         }
     }
 
     /// A start that failed after preparing the captions: no capture will flush
     /// them, so the transcript goes and the model may unload.
-    private func failStart(_ message: String) {
+    private func failStart(_ message: String, remedy: Failure.Remedy) {
         coordinator.discardTranscriptFile()
-        fail(message)
+        fail(message, remedy: remedy)
         coordinator.applyIdleWork()
     }
 
@@ -477,12 +490,12 @@ final class StandaloneCaptionsController {
 
     /// Drops `failure` when it is one of `messages`, whose cause has ended.
     func clearFailure(ifAny messages: [String]) {
-        if let failure, messages.contains(failure) { self.failure = nil }
+        if let failure, messages.contains(failure) { lastFailure = nil }
     }
 
-    func fail(_ message: String) {
+    func fail(_ message: String, remedy: Failure.Remedy) {
         logger.error("Standalone live captions: \(message, privacy: .public)")
-        failure = message
+        lastFailure = Failure(message: message, remedy: remedy)
         isEnabled = false
         coordinator.standaloneRequested = false
     }
@@ -491,7 +504,7 @@ final class StandaloneCaptionsController {
     /// PIDs, so the captions turn off with a reason, as when it was not running.
     private func appTerminated(bundleID: String?, name: String?) {
         guard isEnabled, let bundleID, bundleID == settings.standaloneCaptionsAppBundleID else { return }
-        fail("\(name ?? Self.appName(bundleID: bundleID)) quit.")
+        fail("\(name ?? Self.appName(bundleID: bundleID)) quit.", remedy: .change)
         reconcile()
     }
 
@@ -514,7 +527,7 @@ final class StandaloneCaptionsController {
     private func captureSettingsChanged() {
         if settings.standaloneCaptionsAppBundleIDOrNil == nil {
             guard isEnabled else { return }
-            fail(Self.noAppChosenMessage)
+            fail(Self.noAppChosenMessage, remedy: .change)
             reconcile()
             return
         }

@@ -48,6 +48,17 @@ extension MicCaptureHandler {
         timelineOriginTicks = captureStartTicks
     }
 
+    /// A fresh anchor for a newly created file. A track restarted before it
+    /// ever delivered keeps its anchor at the capture's start: the recovery
+    /// of an overdue first start (issue #1092) creates its file only then,
+    /// and anchored at its first buffer instead the track would sit early by
+    /// the whole wait while `firstFrameTime` says the capture's start.
+    func resetTimelineAnchorForNewFile(rate: Int) {
+        timelineAnchor = TimelineAnchor(rate: rate)
+        guard timelineOriginTicks != 0 else { return }
+        _ = timelineAnchor.anchorBeforeFirstBuffer(atHostSeconds: machTicksToSeconds(timelineOriginTicks))
+    }
+
     /// Write the silence a pending bridge owes up to now, on the restart
     /// queue before the attempt brings its engine up: a stall bridged on
     /// revival can be an hour, and written by the first revived buffer's
@@ -91,7 +102,7 @@ extension MicCaptureHandler {
         }
         bridgeGate.lock.withLock { recordBridgedPadding(closing: false) }
         if Self.shouldLogGapFill(frames: total, sampleRate: Double(timelineAnchor.rate)) {
-            logger.info("Mic: bridged \(total) silent frames of the stall to keep the track aligned to wall-clock")
+            logger.info("Mic: bridged \(total) silent frames of missed time to keep the track aligned to wall-clock")
         }
     }
 

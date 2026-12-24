@@ -1,17 +1,28 @@
 #if !APPSTORE
     import Foundation
+    import Pipeline
 
     /// What the `/v1` meeting-notes routes do, wired to `PipelineQueue` in
     /// `AppState.buildDebugRPCServer`. The defaults refuse, so a server built
     /// without them answers as if no job had notes to retry.
-    struct MeetingNotesActions {
+    package struct MeetingNotesActions {
         /// `POST /v1/jobs/<id>/notes/retry`: whether the retry started.
-        var retry: (UUID) -> Bool = { _ in false }
+        var retry: (UUID) -> Bool
         /// `POST /v1/jobs/notes/retry`: the jobs whose retry started.
-        var retryAll: () -> [UUID] = { [] }
+        var retryAll: () -> [UUID]
         /// `POST /v1/jobs/notes/generate`: what was queued and left out, nil
         /// when nothing could be (no notes provider).
-        var generate: ([URL]) -> NotesFromTranscriptOutcome? = { _ in nil }
+        var generate: ([URL]) -> NotesFromTranscriptOutcome?
+
+        package init(
+            retry: @escaping (UUID) -> Bool = { _ in false },
+            retryAll: @escaping () -> [UUID] = { [] },
+            generate: @escaping ([URL]) -> NotesFromTranscriptOutcome? = { _ in nil },
+        ) {
+            self.retry = retry
+            self.retryAll = retryAll
+            self.generate = generate
+        }
     }
 
     /// Response of `POST /v1/jobs/notes/generate`.
@@ -20,12 +31,14 @@
         let notesExist: [String]
         let unreadable: [String]
         let alreadyQueued: [String]
+        let inUse: [String]
 
         init(_ outcome: NotesFromTranscriptOutcome) {
             jobIDs = outcome.queued.map(\.uuidString)
             notesExist = outcome.notesExist.map(\.path)
             unreadable = outcome.unreadable.map(\.path)
             alreadyQueued = outcome.alreadyQueued.map(\.path)
+            inUse = outcome.inUse.map(\.path)
         }
     }
 

@@ -1,6 +1,9 @@
 // swiftlint:disable single_test_class
+@testable import Audio
 import AudioTapLib
 @testable import MeetingTranscriber
+@testable import Pipeline
+@testable import SpeechProcessing
 import XCTest
 
 final class MicMuteTranscriptTests: XCTestCase {

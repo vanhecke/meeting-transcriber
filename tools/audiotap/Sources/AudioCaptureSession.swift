@@ -52,30 +52,30 @@ public class AudioCaptureSession {
 
     /// Set when a channel's capture was abandoned (issue #588), either because a
     /// restart attempt never returned or because the retry budget ran out.
-    /// Terminal for the session, so the user needs to be told something more
+    /// Terminal for the recording, so the user needs to be told something more
     /// useful than "this channel is quiet". In the first case a wedged attempt
     /// also keeps a thread and a good share of a core until the process
     /// restarts. Read from the polling path that already watches channel levels.
     public private(set) var appCaptureGaveUp = false
     public private(set) var micCaptureGaveUp = false
-    /// Set with `micCaptureGaveUp` when the microphone's first start did not
-    /// return within its deadline and the recording went on without it
-    /// (issue #778). Tells that give-up apart from a restart's: nothing was
-    /// restarted. Says the call missed its deadline, not that it is still
-    /// out: a later return does not clear it.
+    /// Set when the microphone's first start did not return within its
+    /// deadline and the recording went on without it (issue #778). Tells the
+    /// give-up that may follow apart from a restart's: nothing was restarted.
+    /// Cleared if the microphone recovers (issue #1092), so a later restart's
+    /// give-up is not reported as this.
     public private(set) var micCaptureStartTimedOut = false
 
     /// Set when the opt-in silent-track watchdog stopped rebuilding the app tap
     /// because its rebuilds did not restore signal (issue #672). Not terminal,
     /// unlike `appCaptureGaveUp`: the channel still captures, it captures
-    /// zeros. Read from the same polling path. Never cleared: whether it is
+    /// zeros. Read from the same polling path. Kept until the next start: whether it is
     /// still news is decided by the fault monitor that reads it, not here.
     public private(set) var appSilentTrackWatchdogGaveUp = false
 
     /// Set when the microphone's delivery watch stopped rebuilding an engine
     /// whose buffers still show it delivering wrong, from another device or
     /// at another rate (issue #1107). Not terminal: the microphone still
-    /// records. Never cleared, like `appSilentTrackWatchdogGaveUp`.
+    /// records. Kept as long as `appSilentTrackWatchdogGaveUp`.
     public private(set) var micDeliveryUnrecovered = false
 
     /// Whether the microphone is released for lack of audio, and how often it
@@ -91,6 +91,12 @@ public class AudioCaptureSession {
     /// The handler creates that file itself, so anything already there belongs
     /// to the caller and a failed start must not delete it.
     private var micFileWasAbsentBeforeStart = false
+    /// The microphone's first start missed its deadline and its handler was
+    /// kept to recover it (issue #1092). Its track counts only if it did.
+    private var micKeptForRecovery = false
+    /// Test seam for whether the app tap in place has delivered, which gates that
+    /// recovery. Nil asks the app capture.
+    private let appHasDelivered: (() -> Bool)?
 
     /// Each option is documented on `AudioCaptureConfiguration`.
     public convenience init(_ configuration: AudioCaptureConfiguration) {
@@ -112,6 +118,7 @@ public class AudioCaptureSession {
         micSessionFactory: (() -> any MicEngineSessionProviding)?,
         micHandlerFactory: ((URL?, CaptureEventLog) -> MicCaptureHandler)? = nil,
         appCaptureFactory: ((Int32?, CaptureEventLog) -> AppAudioCapture)? = nil,
+        appHasDelivered: (() -> Bool)? = nil,
     ) {
         config = configuration
         self.appAttemptBody = appAttemptBody
@@ -119,6 +126,7 @@ public class AudioCaptureSession {
         self.micHandlerFactory = micHandlerFactory
         self.appCaptureFactory = appCaptureFactory
             ?? Self.productionAppCapture(configuration, attemptBody: appAttemptBody)
+        self.appHasDelivered = appHasDelivered
     }
 
     /// Start capturing app audio, mic audio, or both — whichever tracks were
@@ -173,18 +181,19 @@ public class AudioCaptureSession {
     /// from cached` is the only place it shows.
     ///
     /// Three costs, accepted rather than fixed here. A slow first microphone open
-    /// now delays app capture by that much. A microphone open that wedges
-    /// delays it by `RestartArbiter.attemptTimeout`, the first start's deadline
-    /// (issue #778), and the recording then goes on without the microphone;
-    /// with the tap first it would have left a running tap behind it and lost
-    /// nothing of the app track. Before that deadline existed the same wedge
-    /// prevented app capture outright. A device change mid-recording restarts the two channels
+    /// now delays app capture by that much. A microphone open that wedges delays it
+    /// by `RestartArbiter.attemptTimeout`, the first start's deadline (issue #778),
+    /// and the recording then goes on without the microphone until the open comes
+    /// back and is recovered, or for good if it does not (issue #1092); with the
+    /// tap first it would have left a running tap behind it and lost nothing of the
+    /// app track. Before that deadline existed the same wedge prevented app capture
+    /// outright. A device change mid-recording restarts the two channels
     /// independently, so the same race stays reachable there. And an app-only
-    /// recording opens no microphone at all, so the ordering buys it nothing:
-    /// the meeting app opening its own input is the same trigger in the same
-    /// window, which only a delivery check after the fact can catch. That
-    /// check exists behind the opt-in silent-track watchdog: a no-first-buffer
-    /// probe that finds a tapped process rendering rebuilds the tap, see
+    /// recording opens no microphone at all, so the ordering buys it nothing: the
+    /// meeting app opening its own input is the same trigger in the same window,
+    /// which only a delivery check after the fact can catch. That check exists
+    /// behind the opt-in silent-track watchdog: a no-first-buffer probe that finds
+    /// a tapped process rendering rebuilds the tap, see
     /// `AppAudioCapture+SilentTrackWatchdog.swift`.
     public func start() throws {
         guard !config.hasMixedRecordedAndLiveOnly else {
@@ -194,6 +203,10 @@ public class AudioCaptureSession {
             throw AudioCaptureSessionError.noTracksRequested
         }
         eventLog.begin()
+        // What an earlier recording left. Kept, `stop()` deletes a good track.
+        (micKeptForRecovery, micCaptureStartTimedOut, micCaptureGaveUp) = (false, false, false)
+        (appCaptureGaveUp, appSilentTrackWatchdogGaveUp, micDeliveryUnrecovered) = (false, false, false)
+        micCaptureStall = MicCaptureStall()
 
         // Ahead of both channels, because it is the one app-track precondition
         // that cannot touch the audio route. Failing it here costs nothing;
@@ -276,22 +289,16 @@ public class AudioCaptureSession {
         if config.micStartsMuted { mic.setMuted(true) }
         do {
             try mic.start(deviceUID: config.micDeviceUID)
-            mic.onGiveUp = { [weak self] in
-                self?.micCaptureGaveUp = true
-                self?.micCaptureStall.noteGaveUp()
-            }
-            mic.onStall = { [weak self] details in self?.micCaptureStall.noteStalled(details) }
-            mic.onResume = { [weak self] in self?.micCaptureStall.noteResumed() }
-            mic.onDeliveryUnrecovered = { [weak self] in self?.micDeliveryUnrecovered = true }
+            wireMicCallbacks(mic)
         } catch {
+            if keepForRecovery(mic, after: error) { return }
             // `MicCaptureHandler` creates its WAV part-way through starting, so
             // a failure can leave one behind.
             discardMicCapture()
             guard config.capturesApp else { throw error }
-            // A start that did not return within its deadline is not a missing
-            // microphone, whose advice is to check the device, and the user
-            // needs to hear why the track is gone. Reported as a give-up too, so it is told at once and once, like the restart
-            // path's wedge, rather than as silence after a window.
+            // A start that did not return within its deadline and was not
+            // kept is not a missing microphone, whose advice is to check the
+            // device. Reported as a give-up too, so it is told at once.
             if case MicCaptureError.firstStartTimedOut = error {
                 micCaptureStartTimedOut = true
                 micCaptureGaveUp = true
@@ -301,6 +308,37 @@ public class AudioCaptureSession {
             // attempted yet and can still fail after this line.
             logger.error("Failed to start mic capture: \(error.localizedDescription, privacy: .public). Will continue with app audio only.")
         }
+    }
+
+    private func wireMicCallbacks(_ mic: MicCaptureHandler) {
+        mic.onGiveUp = { [weak self] in
+            self?.micCaptureGaveUp = true
+            self?.micCaptureStall.noteGaveUp()
+        }
+        mic.onStall = { [weak self] details in self?.micCaptureStall.noteStalled(details) }
+        mic.onResume = { [weak self] in self?.micCaptureStall.noteResumed() }
+        mic.onDeliveryUnrecovered = { [weak self] in self?.micDeliveryUnrecovered = true }
+    }
+
+    /// A first start that missed its deadline may still come back, and is
+    /// then recovered (issue #1092). With an app track the handler is kept
+    /// for that, and nothing is reported lost yet: the handler gives up
+    /// through `onGiveUp` if the start does not come back in time or the
+    /// recovery fails. The recovery waits for the app tap's first buffer, so
+    /// the input does not open under a tap that has not run its first cycle
+    /// (issue #693). Without an app track the timeout is thrown.
+    private func keepForRecovery(_ mic: MicCaptureHandler, after error: any Error) -> Bool {
+        guard case MicCaptureError.firstStartTimedOut = error, config.capturesApp,
+              mic.firstStartMayRecover else { return false }
+        micCaptureStartTimedOut = true
+        micKeptForRecovery = true
+        wireMicCallbacks(mic)
+        mic.firstStartRecovery.mayLaunch = appHasDelivered ?? { [weak self] in
+            self?.appCapture?.allowsOpeningTheInput ?? false
+        }
+        mic.firstStartRecovery.onRecovered = { [weak self] in self?.micCaptureStartTimedOut = false }
+        logger.error("Mic: first start timed out; continuing with app audio and recovering the microphone if its start comes back")
+        return true
     }
 
     /// Bring the app-audio tap up on the descriptor opened for it, or do nothing
@@ -483,7 +521,9 @@ public class AudioCaptureSession {
     }
 
     /// False when there is no microphone, or one that failed to open on an app
-    /// recording: the session swallows that failure.
+    /// recording: the session swallows that failure. True for a first start
+    /// that missed its deadline and may still recover (issue #1092), so a mute
+    /// meanwhile applies once it does.
     public var hasOpenMic: Bool {
         micCapture != nil
     }
@@ -515,13 +555,20 @@ public class AudioCaptureSession {
         // After both channels stopped: their stops record what was still
         // under way (a stall bridge's padding), and nothing records after.
         eventLog.seal()
+        // A microphone kept to recover from an overdue first start has a track
+        // only if the recovery was adopted. A recovery that failed may have
+        // left a file nothing reads, which goes like a discarded start's.
+        let micCaptured = micCapture.map { !micKeptForRecovery || $0.recoveredFirstStart } ?? false
+        let micRecorded = config.micOutputURL != nil && micCaptured
+        if micCapture != nil, !micRecorded, micFileWasAbsentBeforeStart, let micURL = config.micOutputURL {
+            try? FileManager.default.removeItem(at: micURL)
+        }
 
         // Gather the raw per-track readings and hand the delay/rate/channel
         // arithmetic to a pure, unit-tested builder. The app file is what
         // `AppAudioCapture` actually WROTE — 16 kHz mono after the in-IOProc
         // resample, not the device's raw capture format.
         let appRecorded = config.appOutputURL != nil && appCapture != nil
-        let micRecorded = config.micOutputURL != nil && micCapture != nil
         var result = AudioCaptureResult.make(
             appOutputURL: config.appOutputURL,
             micOutputURL: config.micOutputURL,

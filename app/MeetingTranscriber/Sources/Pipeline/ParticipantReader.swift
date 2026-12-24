@@ -1,8 +1,10 @@
 import ApplicationServices
+import Core
+import Detection
 import Foundation
 import os.log
 
-private let logger = AppLogger(subsystem: AppPaths.logSubsystem, category: "ParticipantReader")
+private let logger = Core.AppLogger(subsystem: AppPaths.logSubsystem, category: "ParticipantReader")
 
 /// Reads participant names from the Teams meeting roster via the
 /// Accessibility API, once at recording start. The names travel with the

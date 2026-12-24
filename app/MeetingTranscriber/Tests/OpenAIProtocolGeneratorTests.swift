@@ -1,6 +1,9 @@
+@testable import Core
+
 // swiftlint:disable file_length
 @testable import MeetingTranscriber
 import os
+@testable import ProtocolGen
 import XCTest
 
 final class OpenAIProtocolGeneratorTests: XCTestCase { // swiftlint:disable:this balanced_xctest_lifecycle type_body_length
@@ -175,9 +178,7 @@ final class OpenAIProtocolGeneratorTests: XCTestCase { // swiftlint:disable:this
     }
 
     private func makeMockSession() -> URLSession {
-        let config = URLSessionConfiguration.ephemeral
-        config.protocolClasses = [MockURLProtocol.self]
-        return URLSession(configuration: config)
+        MockURLProtocol.makeSession()
     }
 
     private func makeGenerator(

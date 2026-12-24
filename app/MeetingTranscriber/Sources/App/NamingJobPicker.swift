@@ -1,3 +1,5 @@
+import Core
+import Pipeline
 import SwiftUI
 
 /// The pending-meeting picker at the top of the naming window, shown once more

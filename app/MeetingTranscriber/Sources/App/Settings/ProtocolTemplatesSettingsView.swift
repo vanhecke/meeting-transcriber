@@ -4,7 +4,9 @@
 // (`TemplateEditor`); the New Template window is `NewProtocolTemplateSheet`.
 
 import AppKit
+import Core
 import Observation
+import ProtocolGen
 import SwiftUI
 
 /// What the Meeting Notes Templates section and its New Template window show, and

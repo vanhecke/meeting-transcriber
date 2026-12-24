@@ -1,3 +1,5 @@
+import Core
+
 #if !APPSTORE
     import Foundation
 
@@ -69,6 +71,7 @@
                 whisperKitModel: whisperKitModel,
                 whisperLanguage: whisperLanguage,
                 parakeetLanguage: parakeetLanguage,
+                parakeetModel: parakeetModel.rawValue,
                 cohereModel: cohereModel.rawValue,
                 cohereLanguage: cohereLanguage,
                 customVocabularyEnabled: customVocabularyEnabled,
@@ -114,6 +117,7 @@
                 includeFullTranscriptInProtocol: includeFullTranscriptInProtocol,
                 saveRawTranscriptSeparately: saveRawTranscriptSeparately,
                 useAITitleForFilenames: useAITitleForFilenames,
+                addFrontmatterToNotes: addFrontmatterToNotes,
                 compressKeptRecordings: compressKeptRecordings,
                 keepCombinedRecording: keepCombinedRecording,
             )

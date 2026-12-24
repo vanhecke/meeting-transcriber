@@ -1,12 +1,12 @@
 import Foundation
 
 /// One diagnostics line held in memory and written to the persistent log file.
-struct DiagnosticLogEntry: Sendable, Equatable {
-    let date: Date
-    let level: String
-    let subsystem: String
-    let category: String
-    let message: String
+package struct DiagnosticLogEntry: Sendable, Equatable {
+    package let date: Date
+    package let level: String
+    package let subsystem: String
+    package let category: String
+    package let message: String
 }
 
 /// In-process mirror of the app's own log lines.
@@ -26,8 +26,8 @@ struct DiagnosticLogEntry: Sendable, Equatable {
 ///
 /// `@unchecked Sendable`: memory and the writing flag go through `lock`.
 /// File handles are touched only on `writer`.
-final class DiagnosticLogStore: @unchecked Sendable {
-    static let shared = DiagnosticLogStore()
+package final class DiagnosticLogStore: @unchecked Sendable {
+    package static let shared = DiagnosticLogStore()
 
     /// Matches `GET /log`'s `maxLimit`, so a live read can still return the
     /// newest 5000 lines of this process. The buffer may hold up to twice
@@ -54,7 +54,7 @@ final class DiagnosticLogStore: @unchecked Sendable {
         return fmt
     }()
 
-    init(
+    package init(
         now: @escaping () -> Date = { Date() },
         processName: String = ProcessInfo.processInfo.processName,
         processIdentifier: Int32 = ProcessInfo.processInfo.processIdentifier,
@@ -68,7 +68,7 @@ final class DiagnosticLogStore: @unchecked Sendable {
     /// `GET /log` and is not written to disk: the old `log stream --info`
     /// file did not keep debug lines either, and a 30-day debug file would
     /// grow without helping an export a user shares.
-    func record(
+    package func record(
         level: String,
         subsystem: String,
         category: String,
@@ -96,7 +96,7 @@ final class DiagnosticLogStore: @unchecked Sendable {
     /// Entries from `since` on, oldest first. May include more than
     /// `memoryCapacity` lines until the next batch drop; callers that need a
     /// hard cap, such as `GET /log`, apply their own limit.
-    func snapshot(since: Date) -> [DiagnosticLogEntry] {
+    package func snapshot(since: Date) -> [DiagnosticLogEntry] {
         lock.lock()
         defer { lock.unlock() }
         return entries.filter { $0.date >= since }
@@ -148,7 +148,7 @@ final class DiagnosticLogStore: @unchecked Sendable {
 
     /// Drain pending writes and push buffered bytes to disk. No-op when
     /// writing is off.
-    func flush() {
+    package func flush() {
         writer.sync {
             try? fileHandle?.synchronize()
         }

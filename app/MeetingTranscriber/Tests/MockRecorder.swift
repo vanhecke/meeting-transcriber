@@ -1,3 +1,4 @@
+@testable import Audio
 import AudioTapLib
 @testable import MeetingTranscriber
 import XCTest
@@ -97,7 +98,10 @@ class MockRecorder: RecordingProvider {
     var canMuteMic = false
     var isMicMuted = false
 
+    private(set) var setMicMutedCallCount = 0
+
     func setMicMuted(_ muted: Bool) {
+        setMicMutedCallCount += 1
         isMicMuted = muted
     }
 
@@ -114,6 +118,10 @@ class MockRecorder: RecordingProvider {
     /// yields `Date()` at stop time, matching a real recorder; set it to pin a
     /// specific meeting-start time (e.g. filename-anchoring tests).
     var recordingStartDate: Date?
+
+    /// Overrides the `recordingStopDate` `stop()` reports. `nil` (default)
+    /// yields `Date()` at stop time, matching a real recorder.
+    var recordingStopDate: Date?
 
     /// What `stop()` reports as the mic offset and the mute times.
     var micDelay: TimeInterval = 0
@@ -141,6 +149,7 @@ class MockRecorder: RecordingProvider {
             micPath: micPath,
             micDelay: micDelay,
             recordingStartDate: recordingStartDate ?? Date(),
+            recordingStopDate: recordingStopDate ?? Date(),
             micMuteIntervals: micMuteIntervals,
         )
     }

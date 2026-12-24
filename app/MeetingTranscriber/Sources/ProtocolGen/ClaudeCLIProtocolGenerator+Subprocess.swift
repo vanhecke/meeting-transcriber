@@ -1,9 +1,10 @@
+import Core
 #if !APPSTORE
 
     import Foundation
     import os
 
-    private let logger = AppLogger(subsystem: AppPaths.logSubsystem, category: "ClaudeCLIProtocolGenerator")
+    private let logger = Core.AppLogger(subsystem: AppPaths.logSubsystem, category: "ClaudeCLIProtocolGenerator")
 
     /// One run of the CLI: its pipes and its bounded lifetime.
     ///

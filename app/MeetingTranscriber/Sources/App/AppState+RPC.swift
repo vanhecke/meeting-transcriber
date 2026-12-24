@@ -1,6 +1,10 @@
 #if !APPSTORE
     import AppKit
+    import Audio
+    import Automation
     import Foundation
+    import Pipeline
+    import SpeechProcessing
     import UserNotifications
 
     @MainActor
@@ -187,6 +191,14 @@
             return (status, control)
         }
 
+        /// The `/v1/captions` seams: live captions without a recording.
+        func captionsRPCActions() -> CaptionsRPCActions {
+            CaptionsRPCActions(
+                status: { [weak self] in self?.standaloneCaptions.status ?? .off },
+                control: { [weak self] action in await self?.standaloneCaptions.apply(action) ?? .failed },
+            )
+        }
+
         /// Small, stable projection of the microphone-recording lifecycle for
         /// `/v1/record`, the sibling of `watchStatusDTO()` and kept separate from
         /// `rpcStateSnapshot` for the same reason.
@@ -234,6 +246,12 @@
                 return await watching.applyRecordAction(action)
             }
             return (status, control)
+        }
+
+        func handleMicMute(_ action: MicMuteAction) -> MicMuteStatusDTO {
+            guard let loop = watching.watchLoop, loop.canMuteMic else { return .unavailable }
+            if case let .set(muted) = action { loop.setMicMuted(muted) }
+            return MicMuteStatusDTO(canMute: true, muted: loop.isMicMuted)
         }
 
         /// The three per-job speaker-naming seams, bundled for the same reason as
@@ -365,6 +383,7 @@
                 warmupFailure: liveTranscription.warmup.failureReason,
                 detectingLanguage: liveCaptions.isDetectingLanguage,
                 paused: liveTranscription.captionsPaused,
+                standalone: standaloneCaptions.status,
             )
         }
 
@@ -451,6 +470,7 @@
                     modelState: String(describing: engines.whisperKit.modelState).lowercased(),
                 ),
                 parakeet: .init(
+                    model: engines.parakeetEngine.modelVersion.rawValue,
                     customVocabularyPath: engines.parakeetEngine.customVocabularyPath,
                     modelState: String(describing: engines.parakeetEngine.modelState).lowercased(),
                 ),

@@ -119,12 +119,14 @@ extension MicCaptureHandler {
         // From here on a stop is the in-flight case the arbiter already
         // handles, and a retry goes through the arbiter too.
         guard arbiter.withLock({ $0.phase == .attemptInFlight(generation: generation) }) else {
-            logger.info("Mic: restart attempt ended while writing the stall's silence; not starting an engine")
+            logger.info("Mic: restart attempt ended while writing the missed time's silence; not starting an engine")
             return
         }
         // The deadline is for the engine, so it starts once the bridge is
         // written: after a long stall that write takes real time, and counted
         // against the deadline it would give a healthy revival up for good.
+        // The recovery of a first start has no file yet and writes its silence
+        // in `startEngine`, under the deadline: at most some 25 s of it.
         // Armed on the main queue, where every timer of this path lives.
         DispatchQueue.main.async { [weak self] in
             self?.scheduleOnMain(RestartArbiter.attemptTimeout) { [weak self] in
@@ -136,8 +138,11 @@ extension MicCaptureHandler {
         let candidate = sessionFactory()
         var started: MicEngineStart?
         var thrown: (any Error)?
+        var createdOutputFile = false
         do {
-            started = try startEngine(deviceUID: deviceUID, on: candidate, generation: generation)
+            started = try startEngine(deviceUID: deviceUID, on: candidate, generation: generation) {
+                createdOutputFile = true
+            }
         } catch {
             thrown = error
         }
@@ -173,6 +178,9 @@ extension MicCaptureHandler {
             // nothing shared, so it tears its own work down and says nothing.
             logger.info("Mic: discarding a restart attempt that outlived its deadline")
             candidate.teardown()
+            // Only the recovery of a first start finds no file open and
+            // creates it (issue #1092); every other restart keeps its own.
+            if createdOutputFile { removeOutputFileOfStaleAttempt() }
         }
     }
 
@@ -202,6 +210,7 @@ extension MicCaptureHandler {
         if let rate, rate <= 0 {
             logger.warning("Mic: hardware format rate is \(rate) after restart — may produce incorrect audio")
         }
+        noteRecoveryAdoptedIfPending()
         // Last, so a stall it decides on is logged after the adoption it judges.
         noteRestartAdopted(handover)
     }
@@ -324,31 +333,31 @@ extension MicCaptureHandler {
             restartRetryCount += 1
             let attempt = restartRetryCount
             scheduleOnMain(delay) { [weak self] in
-                guard let self else { return }
-                guard case let .launchAttempt(generation) = self.arbiter.withLock({ $0.handle(.retryDue) })
-                else { return }
-                logger.info("Mic: restart retry \(attempt)")
-                self.recordEvent(.restart(.retry))
-                // Re-resolve the target now rather than reusing the one captured
-                // when the backoff started: a device change during the backoff is
-                // ignored by design, so this is where a newer reality is picked up.
-                // The attempt that failed already released the session, or the
-                // stall did before a revival. A fallback to the default that
-                // failed goes back to the configured device, so the recording
-                // keeps a microphone track: retried on the default, a default
-                // that cannot come up would spend the whole retry schedule and
-                // give the track up, where without the fallback it was kept.
-                let target = self.currentRestartTarget()
-                if asDeliveryFallback, target != nil {
-                    logger.info("Mic: the system default input did not come up; going back to the configured microphone")
+                self?.whenRetryIsAllowed { [weak self] in
+                    self?.launchRetry(attempt, deviceUID: deviceUID, asDeliveryFallback: asDeliveryFallback)
                 }
-                self.launchRestartAttempt(
-                    deviceUID: target ?? deviceUID,
-                    generation: generation,
-                    outgoingReleased: true,
-                )
             }
         }
+    }
+
+    private func launchRetry(_ attempt: Int, deviceUID: String?, asDeliveryFallback: Bool) {
+        guard case let .launchAttempt(generation) = arbiter.withLock({ $0.handle(.retryDue) }) else { return }
+        logger.info("Mic: restart retry \(attempt)")
+        recordEvent(.restart(.retry))
+        // Re-resolve the target now rather than reusing the one captured
+        // when the backoff started: a device change during the backoff is
+        // ignored by design, so this is where a newer reality is picked up.
+        // The attempt that failed already released the session, or the
+        // stall did before a revival. A fallback to the default that
+        // failed goes back to the configured device, so the recording
+        // keeps a microphone track: retried on the default, a default
+        // that cannot come up would spend the whole retry schedule and
+        // give the track up, where without the fallback it was kept.
+        let target = currentRestartTarget()
+        if asDeliveryFallback, target != nil {
+            logger.info("Mic: the system default input did not come up; going back to the configured microphone")
+        }
+        launchRestartAttempt(deviceUID: target ?? deviceUID, generation: generation, outgoingReleased: true)
     }
 
     /// The device a restart should aim at right now, or nil to take the default.

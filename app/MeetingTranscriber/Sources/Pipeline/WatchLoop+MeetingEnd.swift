@@ -1,7 +1,9 @@
+import Core
+import Detection
 import Foundation
 import os.log
 
-private let logger = AppLogger(subsystem: AppPaths.logSubsystem, category: "WatchLoop")
+private let logger = Core.AppLogger(subsystem: AppPaths.logSubsystem, category: "WatchLoop")
 
 /// How `WatchLoop.waitForMeetingEnd` finished.
 enum MeetingEndReason: Equatable {
@@ -14,7 +16,7 @@ enum MeetingEndReason: Equatable {
 }
 
 /// Why `WatchLoop.onStateChange` fired.
-enum PhaseChangeCause: Equatable {
+package enum PhaseChangeCause: Equatable {
     case regular
     /// Leaving `.recording` for a call split: the next call's recording starts
     /// in the same main-actor stretch, so this is not a real stop.

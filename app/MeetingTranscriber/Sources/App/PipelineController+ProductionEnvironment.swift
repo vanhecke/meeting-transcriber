@@ -1,4 +1,8 @@
+import Core
 import Foundation
+import Pipeline
+import ProtocolGen
+import SpeechProcessing
 
 /// How `QueueEnvironment` is wired in production, with the staging-folder
 /// recovery it hands each new queue. Split out of `PipelineController.swift` to

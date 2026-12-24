@@ -1,16 +1,18 @@
+import Audio
+import Core
 #if !APPSTORE
     import Foundation
     import os
     import UniformTypeIdentifiers
 
-    private let logger = AppLogger(subsystem: AppPaths.logSubsystem, category: "UploadStore")
+    private let logger = Core.AppLogger(subsystem: AppPaths.logSubsystem, category: "UploadStore")
 
     /// Where the body of one `POST /v1/upload` is written while it arrives.
     /// `finish` and `discard` are the only ways a sink ends; whichever comes
     /// first ends it, and every later call of either does nothing (`finish`
     /// then throws). The connection reader writes from its actor, so a sink
     /// is `Sendable`; a test injects one that fails.
-    protocol UploadSink: AnyObject, Sendable {
+    package protocol UploadSink: AnyObject, Sendable {
         func write(_ data: Data) throws
         /// Close the file and give it its final name, which is returned.
         func finish() throws -> URL
@@ -117,8 +119,8 @@
     /// The queue has no length limit, so files owned by jobs need a bound of
     /// their own, and the folder is the one count that includes them.
     @MainActor
-    final class UploadStore {
-        struct Limits {
+    package final class UploadStore {
+        package struct Limits {
             var maxInFlight = 2
             var maxUnused = 8
             var maxStored = 16
@@ -143,10 +145,10 @@
             case failed
         }
 
-        struct Unused: Equatable {
-            let id: String
-            let url: URL
-            let title: String
+        package struct Unused: Equatable {
+            package let id: String
+            package let url: URL
+            package let title: String
         }
 
         /// What an upload ID stands for: an unused upload, the job already made
@@ -177,12 +179,12 @@
         /// Opens the sink for an upload's final URL; `onEnd` must run once when
         /// the sink ends. Nil when the file cannot be created. A test injects
         /// a sink that fails.
-        typealias SinkFactory = (URL, @escaping @Sendable () -> Void) -> (any UploadSink)?
+        package typealias SinkFactory = (URL, @escaping @Sendable () -> Void) -> (any UploadSink)?
         nonisolated static func fileSink(_ url: URL, onEnd: @escaping @Sendable () -> Void) -> (any UploadSink)? {
             FileUploadSink(finalURL: url, onEnd: onEnd)
         }
 
-        init(
+        package init(
             directory: URL,
             limits: Limits = Limits(),
             ffmpegAvailable: @escaping () -> Bool = { FFmpegHelper.isAvailable },

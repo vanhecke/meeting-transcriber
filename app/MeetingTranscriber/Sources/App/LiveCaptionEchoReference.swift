@@ -1,8 +1,10 @@
+import Audio
 import AudioTapLib
+import Core
 import Foundation
 import os
 
-private let logger = AppLogger(subsystem: AppPaths.logSubsystem, category: "LiveTranscription")
+private let logger = Core.AppLogger(subsystem: AppPaths.logSubsystem, category: "LiveTranscription")
 
 /// Places live 16 kHz buffers on a sample-count timeline anchored at the first buffer's stamp.
 ///

@@ -1,4 +1,6 @@
 import AppKit
+import Core
+import SpeechProcessing
 import SwiftUI
 
 /// Caption-bar content rendered inside `LiveCaptionsWindow` (a borderless,

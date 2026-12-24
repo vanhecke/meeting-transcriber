@@ -1,9 +1,12 @@
+import Core
+
 #if !APPSTORE
     import Foundation
     import Network
     import os.log
+    import Pipeline
 
-    private let logger = AppLogger(subsystem: AppPaths.logSubsystem, category: "DebugRPCServer")
+    private let logger = Core.AppLogger(subsystem: AppPaths.logSubsystem, category: "DebugRPCServer")
 
     /// Local-only HTTP server that exposes app state for shell-driven inspection.
     /// Off by default: started by the Local Automation API toggle in Settings or
@@ -18,10 +21,10 @@
     ///   defense-in-depth against compromised processes that lack read access
     ///   to the user's data dir.
     @MainActor
-    final class DebugRPCServer {
+    package final class DebugRPCServer {
         nonisolated static let envVar = "MEETINGTRANSCRIBER_DEBUG_RPC"
-        nonisolated static let defaultPort: UInt16 = 9876
-        nonisolated static let tokenFileURL = AppPaths.dataDir.appendingPathComponent(".rpc-token")
+        nonisolated package static let defaultPort: UInt16 = 9876
+        nonisolated package static let tokenFileURL = AppPaths.dataDir.appendingPathComponent(".rpc-token")
         /// Target of every connection's serial callback queue: concurrent, so
         /// one connection never waits for another, and not the main queue, so a
         /// route that holds the main thread does not stop accepted connections
@@ -59,15 +62,14 @@
             if host.isEmpty { return true }
             let allowedNoPort: Set = ["127.0.0.1", "localhost"]
             if allowedNoPort.contains(host) { return true }
-            let allowedWithPort: Set = [
-                "127.0.0.1:\(port)",
-                "localhost:\(port)",
-            ]
+            let allowedWithPort: Set = ["127.0.0.1:\(port)", "localhost:\(port)"]
             return allowedWithPort.contains(host)
         }
 
         private let port: NWEndpoint.Port
-        private let snapshot: () -> RPCStateSnapshot
+        /// The JSON body of `GET /state`, encoded by the app, which owns the
+        /// snapshot's shape. A throw answers with an empty body.
+        private let snapshot: () throws -> Data
         private let speakerActions: SpeakerDBActions
         private let skipNaming: () -> Void
         /// Resolves a parked browser-meeting consent prompt (issue #503) with the
@@ -86,6 +88,7 @@
         // `/v1` automation closures — internal (not private) so the
         // `DebugRPCServer+V1` routing extension can reach them. nil/false → 404.
         let enqueueReturningIDs: ([URL]) -> [UUID] // POST /v1/jobs → job IDs
+        let finishedJobs: () -> [JobStatusDTO] // GET /v1/jobs
         let jobStatus: (UUID) -> JobStatusDTO? // GET /v1/jobs/<id>
         let namingStatus: (UUID) -> NamingStatusDTO? // GET /v1/jobs/<id>/naming
         let confirmNaming: (UUID, [String: String]) -> Bool // POST .../naming
@@ -95,6 +98,8 @@
         let watchControl: (WatchAction) async -> WatchControlOutcome // POST /v1/watch
         let recordStatus: () -> RecordStatusDTO // GET /v1/record
         let recordControl: (RecordAction) async -> RecordControlOutcome // POST /v1/record
+        let micMute: (MicMuteAction) -> MicMuteStatusDTO // GET/POST /v1/mic-mute
+        let captions: CaptionsRPCActions // GET/POST /v1/captions
         let meetingNotes: MeetingNotesActions // POST /v1/jobs/<id>/notes/retry, /v1/jobs/notes/retry
         var idempotency = IdempotencyStore() // Idempotency-Key -> job IDs; internal for the +V1 extension
         let uploadActions: UploadActions // POST /v1/upload; internal for the +Upload extension
@@ -115,21 +120,22 @@
         /// that bind to port 0 and need to know where to connect back.
         private(set) var boundPort: UInt16?
 
-        nonisolated static var enabled: Bool {
+        nonisolated package static var enabled: Bool {
             ProcessInfo.processInfo.environment[envVar] == "1"
         }
 
-        init(
+        package init(
             port: UInt16,
             token: String,
             tokenFile: URL? = nil,
-            snapshot: @escaping () -> RPCStateSnapshot,
+            snapshot: @escaping () throws -> Data,
             speakerActions: SpeakerDBActions = .noop,
             skipNaming: @escaping () -> Void = {},
             confirmBrowserConsent: @escaping (Bool) -> Bool = { _ in false },
             enqueueFile: @escaping (URL) -> Bool = { _ in false },
             enqueueFiles: @escaping ([URL]) -> Int = { _ in 0 },
             enqueueReturningIDs: @escaping ([URL]) -> [UUID] = { _ in [] },
+            finishedJobs: @escaping () -> [JobStatusDTO] = { [] },
             jobStatus: @escaping (UUID) -> JobStatusDTO? = { _ in nil },
             namingStatus: @escaping (UUID) -> NamingStatusDTO? = { _ in nil },
             confirmNaming: @escaping (UUID, [String: String]) -> Bool = { _, _ in false },
@@ -139,6 +145,8 @@
             watchControl: @escaping (WatchAction) async -> WatchControlOutcome = { _ in .failed },
             recordStatus: @escaping () -> RecordStatusDTO = { .notRecording },
             recordControl: @escaping (RecordAction) async -> RecordControlOutcome = { _ in .failed },
+            micMute: @escaping (MicMuteAction) -> MicMuteStatusDTO = { _ in .unavailable },
+            captions: CaptionsRPCActions = CaptionsRPCActions(),
             meetingNotes: MeetingNotesActions = MeetingNotesActions(),
             uploads: UploadActions = UploadActions(),
             logReader: @escaping LogReader = DebugRPCServer.diagnosticLogReader,
@@ -155,6 +163,7 @@
             self.enqueueFile = enqueueFile
             self.enqueueFiles = enqueueFiles
             self.enqueueReturningIDs = enqueueReturningIDs
+            self.finishedJobs = finishedJobs
             self.jobStatus = jobStatus
             self.namingStatus = namingStatus
             self.confirmNaming = confirmNaming
@@ -164,6 +173,8 @@
             self.watchControl = watchControl
             self.recordStatus = recordStatus
             self.recordControl = recordControl
+            self.micMute = micMute
+            self.captions = captions
             self.meetingNotes = meetingNotes
             uploadActions = uploads
             self.logReader = logReader
@@ -172,7 +183,7 @@
 
         /// A fresh 32-byte hex token. `RPCServerController` makes one for every
         /// server start, so a token never outlives the server it was made for.
-        nonisolated static func makeToken() -> String {
+        nonisolated package static func makeToken() -> String {
             var bytes = [UInt8](repeating: 0, count: 32)
             // SecRandomCopyBytes returning non-zero means the buffer is
             // unmodified (all zeros), so it must not become the token.
@@ -211,7 +222,7 @@
 
         /// Start listening. Failures (port in use, etc.) are logged and the
         /// server stays down — the app still functions normally.
-        func start() {
+        package func start() {
             guard listener == nil else { return }
             do {
                 let params = NWParameters.tcp
@@ -296,7 +307,7 @@
         }
 
         /// Cancel the listener and free the port. Idempotent.
-        func stop() {
+        package func stop() {
             // Sever the handlers before dropping the reference. The handlers only
             // capture `[weak self]` (no self-cycle — see `start()`), but a callback
             // can still be in flight on `.main` after `cancel()`; clearing them
@@ -400,7 +411,7 @@
 
             switch (request.method, request.path) {
             case ("GET", "/state"):
-                let json = try? snapshot().jsonData()
+                let json = try? snapshot()
                 return HTTPResponse.ok(body: json ?? Data(), contentType: "application/json")
 
             case ("GET", "/healthz"):

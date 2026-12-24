@@ -1,7 +1,9 @@
+import Audio
+import Core
 import Foundation
 import os.log
 
-private let logger = AppLogger(subsystem: AppPaths.logSubsystem, category: "WatchLoop")
+private let logger = Core.AppLogger(subsystem: AppPaths.logSubsystem, category: "WatchLoop")
 
 /// The poll loop that decides when a manually started recording ends, split out
 /// of `WatchLoop.swift` to keep that file under the line cap.
