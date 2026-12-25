@@ -626,7 +626,7 @@ belongs lower, or the part that needs it belongs higher.
 | `PersistentDiagnosticLog.swift` | Daily diagnostic log files, retention cleanup, and leftover `log stream` orphan reaping |
 | `DiagnosticLogStore.swift` | In-process diagnostic log buffer and file writer; does not need admin rights or `OSLogStore` |
 | `AppLogger.swift` | App logger that writes to the unified log and to `DiagnosticLogStore` |
-| `Logger.swift` | Package `typealias Logger = AppLogger` so call sites keep the name `Logger` |
+| `Logger.swift` | Module `typealias Logger = AppLogger` (or `Core.AppLogger`) so call sites keep the name `Logger` |
 | `DiagnosticLogMessage.swift` | Log-line interpolation that keeps os_log privacy and stores hidden values as `<private>` |
 | `DiagnosticsLogging.swift` | Seam for where a component writes the diagnostics lines a field report is triaged from, so a test can assert a line was written at its claimed call site |
 | `String+LogRedaction.swift` | String extensions: `.pseudonymized` (SHA-256 4-hex prefix) and `.redactedName` for log privacy |

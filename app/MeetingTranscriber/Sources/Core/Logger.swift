@@ -1,8 +1,7 @@
-/// Call sites keep the name `Logger`. A package alias is visible to every
-/// app module that imports Core, and it wins over `os.Logger`, so a new
-/// `Logger(` lands in the persistent diagnostic file. FluidAudio also
-/// defines `AppLogger`, so the underlying type stays `AppLogger`.
-///
-/// The alias lives only in Core: `scripts/ci/layering-check` matches names,
-/// and a `Logger` declaration in every layer would look like an upward use.
+/// Call sites keep the name `Logger`. This alias is a declaration of the
+/// Core module, so Swift's lookup prefers it over the imported `os.Logger`.
+/// Other app modules need the same alias of their own: importing Core does
+/// not give that precedence, and a file that also imports `os` then resolves
+/// bare `Logger(` to `os.Logger`. FluidAudio also defines `AppLogger`, so
+/// the underlying type stays `AppLogger`.
 package typealias Logger = AppLogger

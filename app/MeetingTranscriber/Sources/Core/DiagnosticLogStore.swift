@@ -192,8 +192,11 @@ package final class DiagnosticLogStore: @unchecked Sendable {
     private func writeBytes(_ data: Data) {
         do {
             try fileHandle?.write(contentsOf: data)
+            if fileHandle != nil {
+                loggedWriteFailure = false
+            }
         } catch {
-            logWriteFailure("diagnostic log write failed")
+            logWriteFailure("diagnostic log write failed \(DiagnosticExporter.errorCode(error))")
         }
     }
 
@@ -203,7 +206,7 @@ package final class DiagnosticLogStore: @unchecked Sendable {
         do {
             try openFile(for: date)
         } catch {
-            logWriteFailure("diagnostic log open failed errno=\(errno)")
+            logWriteFailure("diagnostic log open failed errno=\(posixErrno(from: error))")
         }
     }
 
@@ -223,7 +226,8 @@ package final class DiagnosticLogStore: @unchecked Sendable {
         }
         // `open` applies the mode only when it creates the file. An existing
         // file from an earlier build may still be group- or world-readable.
-        _ = fchmod(fd, mode_t(FileManager.ownerOnlyPermissions))
+        let chmodFailed = fchmod(fd, mode_t(FileManager.ownerOnlyPermissions)) != 0
+        let chmodErrno = errno
         let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
         // Open the new handle before closing the old one. If this open had
         // failed, the caller keeps the previous file.
@@ -231,6 +235,10 @@ package final class DiagnosticLogStore: @unchecked Sendable {
         try? fileHandle?.close()
         fileHandle = handle
         openedDateString = PersistentDiagnosticLog.dateString(for: date)
+        loggedWriteFailure = false
+        if chmodFailed {
+            logWriteFailure("diagnostic log chmod failed errno=\(chmodErrno)")
+        }
     }
 
     private func rotateIfNeeded(to date: Date) {
@@ -242,8 +250,15 @@ package final class DiagnosticLogStore: @unchecked Sendable {
         do {
             try openFile(for: date)
         } catch {
-            logWriteFailure("diagnostic log rotate failed errno=\(errno)")
+            logWriteFailure("diagnostic log rotate failed errno=\(posixErrno(from: error))")
         }
+    }
+
+    private func posixErrno(from error: any Error) -> String {
+        if let posix = error as? POSIXError {
+            return String(posix.code.rawValue)
+        }
+        return DiagnosticExporter.errorCode(error)
     }
 
     private func logWriteFailure(_ message: String) {
