@@ -306,9 +306,11 @@ final class DiagnosticLogStoreTests: XCTestCase {
     }
 
     func testSecondStartWritingKeepsTheFirstDirectory() throws {
+        let now = try fixedLogDate()
         let first = try makeTempDirectory(prefix: "DiagnosticLogStoreFirstStart")
         let second = try makeTempDirectory(prefix: "DiagnosticLogStoreSecondStart")
-        let store = DiagnosticLogStore()
+        let clock = MutableClock(now: now)
+        let store = DiagnosticLogStore(now: clock.current)
         try store.startWriting(to: first)
         defer { store.stopWriting() }
 
@@ -319,18 +321,20 @@ final class DiagnosticLogStoreTests: XCTestCase {
         )
         store.flush()
 
-        let firstFile = first.appendingPathComponent(PersistentDiagnosticLog.logFileName(for: Date()))
-        let secondFile = second.appendingPathComponent(PersistentDiagnosticLog.logFileName(for: Date()))
+        let firstFile = first.appendingPathComponent(PersistentDiagnosticLog.logFileName(for: now))
+        let secondFile = second.appendingPathComponent(PersistentDiagnosticLog.logFileName(for: now))
         XCTAssertTrue(try String(contentsOf: firstFile).contains("after-second-start"))
         XCTAssertFalse(FileManager.default.fileExists(atPath: secondFile.path))
     }
 
     func testStartWritingThrowsWhenTheLogPathCannotBeOpened() throws {
+        let now = try fixedLogDate()
         let blocked = try makeTempDirectory(prefix: "DiagnosticLogStoreBlockedOpen")
-        let logPath = blocked.appendingPathComponent(PersistentDiagnosticLog.logFileName(for: Date()))
+        let logPath = blocked.appendingPathComponent(PersistentDiagnosticLog.logFileName(for: now))
         try FileManager.default.createDirectory(at: logPath, withIntermediateDirectories: true)
 
-        let store = DiagnosticLogStore()
+        let clock = MutableClock(now: now)
+        let store = DiagnosticLogStore(now: clock.current)
         XCTAssertThrowsError(try store.startWriting(to: blocked))
 
         let recovered = try makeTempDirectory(prefix: "DiagnosticLogStoreRecoveredOpen")
@@ -343,7 +347,7 @@ final class DiagnosticLogStoreTests: XCTestCase {
         store.flush()
 
         let text = try String(
-            contentsOf: recovered.appendingPathComponent(PersistentDiagnosticLog.logFileName(for: Date())),
+            contentsOf: recovered.appendingPathComponent(PersistentDiagnosticLog.logFileName(for: now)),
         )
         XCTAssertTrue(text.contains("after-failed-start"), text)
     }
@@ -352,7 +356,7 @@ final class DiagnosticLogStoreTests: XCTestCase {
         let tmp = try makeTempDirectory(prefix: "DiagnosticLogStoreOpenRotateFail")
         let day1 = try XCTUnwrap(ISO8601DateFormatter().date(from: "2026-05-04T23:50:00Z"))
         let day2 = try XCTUnwrap(ISO8601DateFormatter().date(from: "2026-05-05T00:10:00Z"))
-        let clock = Clock(now: day1)
+        let clock = MutableClock(now: day1)
         let store = DiagnosticLogStore(now: clock.current)
         try store.startWriting(to: tmp)
         defer { store.stopWriting() }
@@ -379,42 +383,59 @@ final class DiagnosticLogStoreTests: XCTestCase {
     }
 
     func testWriteFailureDoesNotDropTheInMemoryLine() throws {
+        let now = try fixedLogDate()
         let tmp = try makeTempDirectory(prefix: "DiagnosticLogStoreWriteFail")
-        let fifo = tmp.appendingPathComponent(PersistentDiagnosticLog.logFileName(for: Date()))
+        let fifo = tmp.appendingPathComponent(PersistentDiagnosticLog.logFileName(for: now))
         XCTAssertEqual(mkfifo(fifo.path, 0o600), 0)
 
-        let reader = FileDescriptorBox()
-        let readerOpened = DispatchSemaphore(value: 0)
-        DispatchQueue.global().async {
-            reader.value = open(fifo.path, O_RDONLY)
-            readerOpened.signal()
-        }
-
-        let store = DiagnosticLogStore()
-        try store.startWriting(to: tmp)
-        defer { store.stopWriting() }
-        XCTAssertEqual(readerOpened.wait(timeout: .now() + 5), .success)
-        XCTAssertGreaterThanOrEqual(reader.value, 0)
-        close(reader.value)
+        // Open the reader first so startWriting can open the FIFO write end
+        // without a background thread or a blocking wait.
+        let reader = open(fifo.path, O_RDONLY | O_NONBLOCK)
+        XCTAssertGreaterThanOrEqual(reader, 0)
 
         let previous = signal(SIGPIPE, SIG_IGN)
         defer { signal(SIGPIPE, previous) }
+
+        let clock = MutableClock(now: now)
+        let store = DiagnosticLogStore(now: clock.current)
+        try store.startWriting(to: tmp)
+        defer { store.stopWriting() }
+        close(reader)
 
         store.record(
             level: "info", subsystem: AppPaths.logSubsystem, category: "t",
             message: "after-broken-pipe",
         )
         store.flush()
+        store.record(
+            level: "info", subsystem: AppPaths.logSubsystem, category: "t",
+            message: "after-second-write",
+        )
+        store.flush()
 
-        XCTAssertEqual(store.snapshot(since: .distantPast).map(\.message), ["after-broken-pipe"])
+        XCTAssertEqual(
+            store.snapshot(since: .distantPast).map(\.message),
+            ["after-broken-pipe", "after-second-write"],
+        )
+        // A failed FIFO write leaves no bytes behind. The store logs the
+        // failure to os.Logger, which this test cannot read back.
+        let verify = open(fifo.path, O_RDONLY | O_NONBLOCK)
+        XCTAssertGreaterThanOrEqual(verify, 0)
+        defer { close(verify) }
+        var buffer = [UInt8](repeating: 0, count: 256)
+        let readCount = read(verify, &buffer, buffer.count)
+        XCTAssertTrue(readCount <= 0, "a failed write should leave the FIFO empty")
     }
 
     func testChmodFailureStillLeavesTheWriterUsable() throws {
+        try XCTSkipIf(geteuid() == 0, "root can fchmod /dev/null, so the chmod failure path would not run")
+        let now = try fixedLogDate()
         let tmp = try makeTempDirectory(prefix: "DiagnosticLogStoreChmodFail")
-        let logFile = tmp.appendingPathComponent(PersistentDiagnosticLog.logFileName(for: Date()))
+        let logFile = tmp.appendingPathComponent(PersistentDiagnosticLog.logFileName(for: now))
         try FileManager.default.createSymbolicLink(atPath: logFile.path, withDestinationPath: "/dev/null")
 
-        let store = DiagnosticLogStore()
+        let clock = MutableClock(now: now)
+        let store = DiagnosticLogStore(now: clock.current)
         try store.startWriting(to: tmp)
         defer { store.stopWriting() }
 
@@ -423,8 +444,19 @@ final class DiagnosticLogStoreTests: XCTestCase {
             message: "after-chmod-failure",
         )
         store.flush()
+        store.record(
+            level: "info", subsystem: AppPaths.logSubsystem, category: "t",
+            message: "after-second-chmod-line",
+        )
+        store.flush()
 
-        XCTAssertEqual(store.snapshot(since: .distantPast).map(\.message), ["after-chmod-failure"])
+        XCTAssertEqual(
+            store.snapshot(since: .distantPast).map(\.message),
+            ["after-chmod-failure", "after-second-chmod-line"],
+        )
+        // fchmod on /dev/null fails with EPERM for a non-root user. The
+        // store logs that to os.Logger; there is no public hook for the
+        // failure line. A later record still lands in memory.
     }
 
     func testPosixErrnoUsesThePOSIXCodeAndFallsBackForOtherErrors() {
@@ -434,11 +466,15 @@ final class DiagnosticLogStoreTests: XCTestCase {
         let other = NSError(domain: "DiagnosticLogStoreTests", code: 7)
         XCTAssertEqual(store.posixErrno(from: other), DiagnosticExporter.errorCode(other))
     }
+
+    private func fixedLogDate() throws -> Date {
+        try XCTUnwrap(ISO8601DateFormatter().date(from: "2026-05-04T12:00:00Z"))
+    }
 }
 
 /// Mutable clock for the day-rotation failure path. Tests mutate `now`
 /// between records; the store reads it from the writer queue.
-private final class Clock: @unchecked Sendable {
+private final class MutableClock: @unchecked Sendable {
     var now: Date
 
     init(now: Date) {
@@ -448,9 +484,4 @@ private final class Clock: @unchecked Sendable {
     func current() -> Date {
         now
     }
-}
-
-/// Holds the FIFO reader so the background open can publish the descriptor.
-private final class FileDescriptorBox: @unchecked Sendable {
-    var value: Int32 = -1
 }
