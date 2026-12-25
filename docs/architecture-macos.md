@@ -222,7 +222,6 @@ belongs lower, or the part that needs it belongs higher.
 | `RecognitionStatsView.swift` | Recognition stats display — aggregate counts from `recognition_log.jsonl` |
 | `VoiceEnrollmentView.swift` | Voice enrollment sheet — seeds `speakers.json` from an existing audio file |
 | `AppSettings.swift` | `@Observable` settings persisted to UserDefaults |
-| `ClaudeCLIFlags.swift` | Default Claude CLI flags, shell-like parsing of the Settings string, and the stdin / stream-json plumbing a protocol run always needs |
 | `AppSettings+Computed.swift` | Values derived from stored `AppSettings` toggles, split out to keep `AppSettings.swift` under the line cap |
 | `AppSettings+OutputDirectory.swift` | Everything derived from `customOutputDirBookmark`, split out to keep `AppSettings.swift` under the line cap |
 | `AppSettings+Vocabulary.swift` | Custom-vocabulary file selection, sandbox bookmark resolution, and validation state — shared by both ASR engines |
@@ -459,7 +458,7 @@ belongs lower, or the part that needs it belongs higher.
 | `ClaudeCLIProtocolGenerator+SafeMode.swift` | Starts the CLI without the user's own Claude Code customizations (`CLAUDE_CODE_SAFE_MODE=1`) so a protocol run can't pick up their global `CLAUDE.md` or hooks |
 | `ClaudeCLIProtocolGenerator+SessionPersistence.swift` | Keeps the meeting transcript out of the Claude CLI's own session store (`--no-session-persistence` + auto-memory disabled + empty-folder cleanup) |
 | `ClaudeCLIProtocolGenerator+Subprocess.swift` | One run of the CLI: its pipes, stdin delivery and bounded lifetime |
-| `ClaudeCLIProtocolGenerator+ToolRestriction.swift` | Starts the CLI with no tools and no MCP servers (`--tools ""` + `--strict-mcp-config`), since the transcript piped in is untrusted text |
+| `ClaudeCLIProtocolGenerator+ToolRestriction.swift` | Starts the CLI with no tools and no MCP servers, since the transcript piped in is untrusted text: `--tools "" --disallowedTools "mcp__*" --safe-mode` when `--help` lists `--safe-mode`, otherwise `--tools ""` + `--strict-mcp-config` |
 | `BoundedProcess.swift` | A subprocess run with a time limit: stops it at the deadline or on task cancellation, SIGTERM then SIGKILL |
 | `ProcessOutput.swift` | Reads a subprocess's stdout/stderr pipes with no thread blocked in a read; each stream ends at EOF or a drain grace after the process exits |
 | `OpenAIProtocolGenerator.swift` | OpenAI-compatible API protocol generation (Ollama, LM Studio, etc.) |
@@ -984,13 +983,20 @@ always use the default handler.
 
 ### Claude CLI Invocation
 
+When the installed CLI's `--help` lists `--safe-mode`:
+
+```bash
+/usr/bin/env claude -p - --output-format stream-json --verbose --model sonnet --tools "" --disallowedTools "mcp__*" --safe-mode
+```
+
+When it does not (for example Claude Code 2.1.165):
+
 ```bash
 /usr/bin/env claude -p - --output-format stream-json --verbose --model sonnet --tools "" --strict-mcp-config
 ```
 
-- **Flags:** Settings → Output → AI Provider → CLI Flags (`AppSettings.claudeCLIFlags`) is the argument string after the binary. The default is the command above. A blank field uses that default. Quoted arguments keep spaces and empty values, so `--tools ""` stays an empty tool list. The run always restores `-p -`, `--output-format stream-json` and `--verbose` when they are missing, because the generator writes the prompt to stdin and reads stream-json. `--no-session-persistence` is still added when the CLI's `--help` lists it
 - **Input:** Meeting metadata + protocol prompt (with variables substituted) + transcript piped to stdin
-- **No tools:** the default flags include `--tools ""` and `--strict-mcp-config`, which start the session without built-in tools or MCP servers, since the transcript is untrusted text. A CLI too old for these options fails the protocol with a message asking for an update; it is never run without them. A custom flag string can drop either option, for example on a Mac whose managed enterprise MCP config refuses `--strict-mcp-config`
+- **No tools:** the transcript is untrusted text, so the session starts without built-in tools or MCP servers. The generator asks `claude --help` which restriction the CLI knows. A CLI that lists `--safe-mode` gets `--tools "" --disallowedTools "mcp__*" --safe-mode` and not `--strict-mcp-config`, which a managed enterprise MCP config refuses. A CLI that does not list `--safe-mode` keeps `--tools ""` and `--strict-mcp-config`. A CLI too old for the options it is given fails the protocol with a message asking for an update; it is never run without them. `--no-session-persistence` is still added when the same `--help` lists it
 - **Output:** Stream-json parsed line-by-line (content_block_delta + assistant message)
 - **Environment:** `CLAUDECODE` env var stripped to allow nested invocation; `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1` and `CLAUDE_CODE_SAFE_MODE=1` forced, so the run uses no auto memory and does not load the user's `CLAUDE.md`, hooks, skills or plugins, while the `env` block and `apiKeyHelper` of their `settings.json` still apply
 - **Timeout:** 10 minutes
@@ -1110,7 +1116,7 @@ The overlay lives over the *currently active* animation (idle, recording, transc
 - `vadEnabled` hides the VAD threshold slider
 - `transcriptionEngine` switches between the WhisperKit / Parakeet / Cohere option panels
 - `unloadModelsWhenIdle` (default on) skips the launch ASR load (a missing model is still downloaded at launch) and releases in-memory ASR and batch VAD models at a safe pipeline drain; the toggle sits beside model status and "Load Model". Turning it off restores launch preload and retains models across drains and engine switches. With the setting on, unloaded status reads "Loads when needed" while `/state` continues to report `"unloaded"`.
-- `protocolProvider` switches the AI Provider section between Claude CLI / OpenAI-compatible / None; Claude CLI shows the binary picker, optional API key, and the CLI Flags field with Reset; OpenAI-compatible shows the saved-connection controls (`OpenAIConnectionControls`, see `docs/architecture/pipeline.md`) and the model row there, and adds a Connection Settings section with the selected connection's endpoint, key and a collapsed Advanced group (key placement, sampling overrides; an invalid header name keeps it open, and editing a row inside it or clicking Advanced while the name is invalid latches it open, so fixing the name never closes it under the cursor). The explanations for these sections are `HelpBadge` popovers on the section headers (`SettingsHelp`), not footers, except the note that a Claude CLI API key is billed separately from the subscription, which stays in view under the key. None also hides the prompt row
+- `protocolProvider` switches the AI Provider section between Claude CLI / OpenAI-compatible / None; OpenAI-compatible shows the saved-connection controls (`OpenAIConnectionControls`, see `docs/architecture/pipeline.md`) and the model row there, and adds a Connection Settings section with the selected connection's endpoint, key and a collapsed Advanced group (key placement, sampling overrides; an invalid header name keeps it open, and editing a row inside it or clicking Advanced while the name is invalid latches it open, so fixing the name never closes it under the cursor). The explanations for these sections are `HelpBadge` popovers on the section headers (`SettingsHelp`), not footers, except the note that a Claude CLI API key is billed separately from the subscription, which stays in view under the key. None also hides the prompt row
 - `#if APPSTORE` removes the Claude CLI provider option entirely
 - `updateChecker == nil` hides the entire Updates section in About
 
