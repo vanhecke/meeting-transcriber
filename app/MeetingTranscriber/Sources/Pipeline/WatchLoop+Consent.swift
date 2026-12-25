@@ -3,7 +3,7 @@ import Detection
 import Foundation
 import os.log
 
-private let logger = Logger(subsystem: AppPaths.logSubsystem, category: "WatchLoopConsent")
+private let logger = Core.AppLogger(subsystem: AppPaths.logSubsystem, category: "WatchLoopConsent")
 
 /// Browser-meeting recording-consent gate (issue #503), split out of `WatchLoop`
 /// to keep its body under the line-length cap. Only patterns with

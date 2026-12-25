@@ -2,7 +2,7 @@ import Core
 import Foundation
 import os.log
 
-private let logger = Logger(subsystem: AppPaths.logSubsystem, category: "MicDelay")
+private let logger = Core.AppLogger(subsystem: AppPaths.logSubsystem, category: "MicDelay")
 
 /// Tells an offset between the two tracks that can be real from one that
 /// cannot. There is no largest real offset: the app tap delivers its first

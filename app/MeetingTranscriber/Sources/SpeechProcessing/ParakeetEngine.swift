@@ -4,7 +4,7 @@ import FluidAudio
 import Foundation
 import os.log
 
-private let logger = Logger(subsystem: AppPaths.logSubsystem, category: "ParakeetEngine")
+private let logger = Core.AppLogger(subsystem: AppPaths.logSubsystem, category: "ParakeetEngine")
 
 /// Transcription engine backed by NVIDIA Parakeet TDT (v3 or its Ultra
 /// post-training, `modelVersion`) via FluidAudio CoreML.

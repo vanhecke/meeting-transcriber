@@ -7,7 +7,7 @@ import os.log
 import Pipeline
 import SwiftUI
 
-private let logger = Logger(subsystem: AppPaths.logSubsystem, category: "AdvancedSettingsView")
+private let logger = Core.AppLogger(subsystem: AppPaths.logSubsystem, category: "AdvancedSettingsView")
 
 private enum PrivacyPane: String {
     case screenCapture = "Privacy_ScreenCapture"

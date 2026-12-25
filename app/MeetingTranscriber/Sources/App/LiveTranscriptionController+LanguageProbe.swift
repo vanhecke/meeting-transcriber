@@ -3,7 +3,7 @@ import Foundation
 import os
 import SpeechProcessing
 
-private let logger = Logger(subsystem: AppPaths.logSubsystem, category: "LiveTranscription")
+private let logger = Core.AppLogger(subsystem: AppPaths.logSubsystem, category: "LiveTranscription")
 
 /// Stop-time flush, recording-scoped language probing and initial caption-consumer installation.
 extension LiveTranscriptionController {

@@ -2,7 +2,7 @@ import Core
 import Foundation
 import os.log
 
-private let logger = Logger(subsystem: AppPaths.logSubsystem, category: "StageTimingStats")
+private let logger = Core.AppLogger(subsystem: AppPaths.logSubsystem, category: "StageTimingStats")
 
 /// A pipeline stage whose wall-clock duration we track. The raw values are the
 /// `stage_timing.jsonl` wire contract; map from a `JobState` via the

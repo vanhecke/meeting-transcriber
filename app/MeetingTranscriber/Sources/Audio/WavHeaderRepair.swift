@@ -2,7 +2,7 @@ import Core
 import Foundation
 import os.log
 
-private let logger = Logger(subsystem: AppPaths.logSubsystem, category: "WavHeaderRepair")
+private let logger = Core.AppLogger(subsystem: AppPaths.logSubsystem, category: "WavHeaderRepair")
 
 /// Repairs an unfinalized WAV — one whose `RIFF`/`data` chunk sizes were left
 /// at placeholder values because the writer was killed before it closed the

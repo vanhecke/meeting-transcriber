@@ -7,7 +7,7 @@ import os.log
 import ProtocolGen
 import SpeechProcessing
 
-private let logger = Logger(subsystem: AppPaths.logSubsystem, category: "PipelineQueue")
+private let logger = Core.AppLogger(subsystem: AppPaths.logSubsystem, category: "PipelineQueue")
 
 /// Pipeline-stage execution methods, split out of `PipelineQueue.swift` to
 /// shrink the primary class body (first slice of an ongoing reduction). An

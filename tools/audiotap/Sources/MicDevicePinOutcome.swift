@@ -132,8 +132,8 @@ enum MicDevicePinOutcome: Equatable, Sendable {
     /// the caller decides only the level.
     ///
     /// **No device UID in here, deliberately.** This line is unconditional, not
-    /// behind the verbose-diagnostics toggle, and `PersistentDiagnosticLog`
-    /// streams every line at info and above into a file that Settings offers to
+    /// behind the verbose-diagnostics toggle, and `DiagnosticLogStore`
+    /// writes every line at info and above into a file that Settings offers to
     /// export as "a redacted log file". That promise *is* os_log's own
     /// redaction, so a UID marked public here would falsify it: an audio device
     /// UID is stable across boots and a USB one carries the serial or location

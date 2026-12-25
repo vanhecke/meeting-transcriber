@@ -13,6 +13,7 @@ Both come from the same sources, split by the compile-time flag `APPSTORE` (`-Xs
 | **Safari meeting detection** | Yes (WebKit GPU process attributed to Safari via `ProcessResponsibility`) | No (Safari patterns compiled out of `MicInputDetector.patterns(watching:)`; same private symbol) |
 | **Accessibility (Teams names)** | Optional, prompted at watch start | Not applicable: never prompted or reported, no Settings row, no roster read (`PermissionHealthCheck.accessibilityApplies`) |
 | **Chromium helper selection** | Yes (`ChromiumHelperFilter` reads argv via `KERN_PROCARGS2`) | Not measured: if the sandbox refuses the sysctl for other processes, every argv reads empty and the tap keeps all helpers (the issue #791 stall); the refusal is logged with its errno |
+| **Persistent diagnostic log files** | Yes, written in-process under `~/Library/Logs/MeetingTranscriber/` | Yes, the same in-process writer. Reaping a leftover `log stream` child from an older build stays Homebrew-only, because that uses `Process` |
 | **Entitlements** | `Homebrew.entitlements`: microphone only | `AppStore.entitlements`: sandbox, microphone, network client, user-selected files, Downloads, app-scoped bookmarks |
 | **Build** | `./scripts/build_release.sh --no-notarize` | `./scripts/build_release.sh --appstore --no-notarize` |
 | **Tests** | All | All but the CLI and RPC tests, which are `#if !APPSTORE` |

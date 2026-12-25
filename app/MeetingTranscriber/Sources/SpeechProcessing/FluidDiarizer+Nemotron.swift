@@ -15,7 +15,7 @@ package protocol NemotronStreamingDiarizing: AnyObject {
 
 extension Nemotron3Diarizer: NemotronStreamingDiarizing {}
 
-private let nemotronLogger = Logger(subsystem: AppPaths.logSubsystem, category: "FluidDiarizer+Nemotron")
+private let nemotronLogger = Core.AppLogger(subsystem: AppPaths.logSubsystem, category: "FluidDiarizer+Nemotron")
 
 extension FluidDiarizer {
     /// Audio handed to Nemotron 3's streaming front end per step: 60 s at

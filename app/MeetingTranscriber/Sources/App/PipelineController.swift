@@ -9,7 +9,7 @@ import Pipeline
 import ProtocolGen
 import SpeechProcessing
 
-private let logger = Logger(subsystem: AppPaths.logSubsystem, category: "PipelineController")
+private let logger = Core.AppLogger(subsystem: AppPaths.logSubsystem, category: "PipelineController")
 
 // MARK: - PipelineController
 

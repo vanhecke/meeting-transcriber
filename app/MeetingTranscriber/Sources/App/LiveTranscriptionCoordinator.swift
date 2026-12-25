@@ -7,7 +7,7 @@ import Observation
 import os
 import SpeechProcessing
 
-private let logger = Logger(subsystem: AppPaths.logSubsystem, category: "LiveTranscription")
+private let logger = Core.AppLogger(subsystem: AppPaths.logSubsystem, category: "LiveTranscription")
 
 // MARK: - LiveTranscriptionCoordinator
 

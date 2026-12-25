@@ -2,7 +2,7 @@ import Core
 import Foundation
 import os.log
 
-private let logger = Logger(subsystem: AppPaths.logSubsystem, category: "OpenAIProtocolGenerator")
+private let logger = Core.AppLogger(subsystem: AppPaths.logSubsystem, category: "OpenAIProtocolGenerator")
 
 /// Generates meeting protocols via an OpenAI-compatible HTTP API (e.g. Ollama, LM Studio, llama.cpp).
 package struct OpenAIProtocolGenerator: ProtocolGenerating {

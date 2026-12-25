@@ -4,7 +4,7 @@ import Foundation
 import os
 import SpeechProcessing
 
-private let logger = Logger(subsystem: AppPaths.logSubsystem, category: "LiveTranscription")
+private let logger = Core.AppLogger(subsystem: AppPaths.logSubsystem, category: "LiveTranscription")
 
 /// Wires the per-channel caption pipelines to both audio sinks of a
 /// `DualSourceRecorder`. Logs partial/final captions via os_log on subsystem

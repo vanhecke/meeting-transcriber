@@ -8,7 +8,7 @@ import Core
 import Foundation
 import os.log
 
-private let logger = Logger(subsystem: AppPaths.logSubsystem, category: "PipelineQueue+EchoCancellation")
+private let logger = Core.AppLogger(subsystem: AppPaths.logSubsystem, category: "PipelineQueue+EchoCancellation")
 
 extension PipelineQueue {
     /// Rewrites the 16 kHz microphone track with the far end removed, in place.

@@ -4,7 +4,7 @@ import FluidAudio
 import Foundation
 import os
 
-private let nemotronLoadLogger = Logger(subsystem: AppPaths.logSubsystem, category: "FluidDiarizer+Nemotron")
+private let nemotronLoadLogger = Core.AppLogger(subsystem: AppPaths.logSubsystem, category: "FluidDiarizer+Nemotron")
 
 /// The real Nemotron 3 model load, the default of
 /// `FluidDiarizer.makeNemotronDiarizer`. Kept apart from the streaming glue

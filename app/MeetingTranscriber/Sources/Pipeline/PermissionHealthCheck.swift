@@ -9,7 +9,7 @@ import Core
 import CoreGraphics
 import os
 
-private let logger = Logger(subsystem: AppPaths.logSubsystem, category: "PermissionHealthCheck")
+private let logger = Core.AppLogger(subsystem: AppPaths.logSubsystem, category: "PermissionHealthCheck")
 
 package enum PermissionStatus: Equatable {
     case healthy

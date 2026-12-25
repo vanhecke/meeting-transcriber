@@ -3,7 +3,7 @@ import Foundation
 import os
 import SpeechProcessing
 
-private let logger = Logger(subsystem: AppPaths.logSubsystem, category: "LiveTranscriptFile")
+private let logger = Core.AppLogger(subsystem: AppPaths.logSubsystem, category: "LiveTranscriptFile")
 
 /// Append-only JSON Lines file of one recording's finalized live captions, so a
 /// local tool (an agent tailing the file) can follow the meeting while it runs.

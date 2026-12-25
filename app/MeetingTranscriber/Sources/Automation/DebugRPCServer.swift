@@ -6,7 +6,7 @@ import Core
     import os.log
     import Pipeline
 
-    private let logger = Logger(subsystem: AppPaths.logSubsystem, category: "DebugRPCServer")
+    private let logger = Core.AppLogger(subsystem: AppPaths.logSubsystem, category: "DebugRPCServer")
 
     /// Local-only HTTP server that exposes app state for shell-driven inspection.
     /// Off by default: started by the Local Automation API toggle in Settings or
@@ -149,7 +149,7 @@ import Core
             captions: CaptionsRPCActions = CaptionsRPCActions(),
             meetingNotes: MeetingNotesActions = MeetingNotesActions(),
             uploads: UploadActions = UploadActions(),
-            logReader: @escaping LogReader = DebugRPCServer.osLogStoreReader,
+            logReader: @escaping LogReader = DebugRPCServer.diagnosticLogReader,
             limits: RPCConnectionLimits = RPCConnectionLimits(),
         ) {
             self.port = NWEndpoint.Port(rawValue: port) ?? NWEndpoint.Port.any

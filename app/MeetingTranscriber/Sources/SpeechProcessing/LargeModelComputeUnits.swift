@@ -3,7 +3,7 @@ import CoreML
 import Foundation
 import os.log
 
-private let logger = Logger(subsystem: AppPaths.logSubsystem, category: "LargeModelComputeUnits")
+private let logger = Core.AppLogger(subsystem: AppPaths.logSubsystem, category: "LargeModelComputeUnits")
 
 /// Where to run WhisperKit's audio encoder.
 ///

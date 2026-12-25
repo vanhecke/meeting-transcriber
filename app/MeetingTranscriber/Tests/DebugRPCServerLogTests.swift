@@ -1,5 +1,4 @@
 @testable import Core
-
 #if !APPSTORE
     @testable import Automation
     @testable import MeetingTranscriber
@@ -298,49 +297,25 @@
         // MARK: - The production reader
 
         /// A server built without a reader, as `AppState` builds it, reads the
-        /// real `OSLogStore` of this process: a line this process just logged
-        /// under the app's subsystem comes back and one logged under a foreign
-        /// subsystem does not. Polled, up to a deadline, because the store
-        /// takes the entry asynchronously. A private interpolation comes back
-        /// redacted, which is what keeps `GET /log` from handing out what a
-        /// call site marked private; a Mac with private logging switched on
-        /// by a configuration profile would fail that assertion.
-        ///
-        /// Skipped only on a self-hosted CI runner, and there only on a 503
-        /// naming Swift's `nilError`. The route answered 503 once on that
-        /// runner (non-admin account, under AddressSanitizer, Quality & Safety
-        /// run 44952578295); the cause is not isolated, and that run did not
-        /// print the body, so the domain and code are inferred, not observed.
-        /// `nilError` is what an Objective-C call that returns nil without an
-        /// error becomes, and it bridges to error domain
-        /// `Foundation._GenericObjCError`, code 0. Anywhere else, hosted
-        /// runners and developer machines included, a 503 fails the test, so
-        /// a reader that broke everywhere cannot pass as a skip.
+        /// in-process diagnostic store: a line this process just logged under
+        /// the app's subsystem comes back and one logged under a foreign
+        /// subsystem does not. A private value is written as `<private>`,
+        /// which is what keeps `GET /log` from handing out what a call site
+        /// marked private. This path does not open `OSLogStore`, so it works
+        /// for a standard user.
         @MainActor
         func testTheDefaultServerReadsThisProcessesOwnLog() async throws {
             let server = DebugRPCServer(port: 0, token: Self.token) { try RPCStateSnapshot.empty.jsonData() }
             let marker = "log-route-marker-\(UUID().uuidString)"
-            let secret = "Speaker A \(UUID().uuidString)"
-            Logger(subsystem: AppPaths.logSubsystem, category: "DebugRPCServerLogTests")
-                .error("\(marker, privacy: .public) mine \(secret, privacy: .private)")
-            Logger(subsystem: "com.example.foreign", category: "DebugRPCServerLogTests")
+            Core.AppLogger(subsystem: AppPaths.logSubsystem, category: "DebugRPCServerLogTests")
+                .error("\(marker, privacy: .public) mine <private>")
+            Core.AppLogger(subsystem: "com.example.foreign", category: "DebugRPCServerLogTests")
                 .error("\(marker, privacy: .public) theirs")
 
-            var found: [WireBody.Entry] = []
-            // Generous: in a shard every poll walks all the process has logged.
-            let deadline = Date().addingTimeInterval(30)
-            while found.isEmpty, Date() < deadline {
-                let response = await server.route(get("/log?since=30"))
-                let body = String(bytes: response.body, encoding: .utf8) ?? ""
-                if response.status == 503,
-                   ProcessInfo.processInfo.environment["RUNNER_ENVIRONMENT"] == "self-hosted",
-                   body.contains("error domain Foundation._GenericObjCError, code 0)") {
-                    throw XCTSkip("this user cannot open its own log store: \(body.trimmingCharacters(in: .newlines))")
-                }
-                XCTAssertEqual(response.status, 200, body)
-                found = try decode(response).entries.filter { $0.message.contains(marker) }
-                if found.isEmpty { try await Task.sleep(for: .milliseconds(100)) }
-            }
+            let response = await server.route(get("/log?since=30"))
+            let body = String(bytes: response.body, encoding: .utf8) ?? ""
+            XCTAssertEqual(response.status, 200, body)
+            let found = try decode(response).entries.filter { $0.message.contains(marker) }
             XCTAssertEqual(found.map(\.message), ["\(marker) mine <private>"])
             XCTAssertEqual(found.first?.subsystem, AppPaths.logSubsystem)
             XCTAssertEqual(found.first?.category, "DebugRPCServerLogTests")

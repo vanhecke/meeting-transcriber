@@ -16,7 +16,7 @@ import Core
 import Foundation
 import os
 
-private let logger = Logger(subsystem: AppPaths.logSubsystem, category: "PermissionHealthCheck")
+private let logger = Core.AppLogger(subsystem: AppPaths.logSubsystem, category: "PermissionHealthCheck")
 
 /// What the live microphone probe learned, as far as it got.
 enum MicProbeOutcome: Equatable, Sendable {

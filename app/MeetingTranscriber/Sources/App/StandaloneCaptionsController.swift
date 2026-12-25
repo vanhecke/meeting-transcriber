@@ -7,7 +7,7 @@ import Observation
 import os
 import Pipeline
 
-private let logger = Logger(subsystem: AppPaths.logSubsystem, category: "StandaloneCaptions")
+private let logger = Core.AppLogger(subsystem: AppPaths.logSubsystem, category: "StandaloneCaptions")
 
 /// Live captions without a recording: a capture that feeds the
 /// caption pipeline only, writing no audio and queueing no job.

@@ -334,7 +334,7 @@ If a recording's `_app.wav` is silent or unexpectedly quiet, enable verbose audi
 
 1. Open **Settings → Advanced → Diagnostics** and turn on **Verbose Diagnostic Logging**.
 2. Reproduce the failing recording.
-3. Open **Console.app**, filter by subsystem `com.meetingtranscriber.audiotap`, and look for `[debug]` lines:
+3. Read the `[debug]` lines from the persistent files under `~/Library/Logs/MeetingTranscriber/`, or from **Export Diagnostics…**. Console.app, filtered by subsystem `com.meetingtranscriber.audiotap`, shows the same lines for an admin user (Console and `log show` need an admin account on macOS 26):
    - `[debug] Tap target: pid=… exe=… bundle=… audioObjectID=…` — which process the tap targeted
    - `[debug] Default output device: name=… uid=… transport=… rate=…` — output device at start
    - `[debug] App audio RMS (5s): …dBFS, samples=…, totalBytes=…` — every 5 seconds; **tells you live whether the tap is delivering real audio (-40 dBFS or higher) or near-silence (≤ -90 dBFS)**

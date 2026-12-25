@@ -3,7 +3,7 @@ import Foundation
 import os.log
 import WhisperKit
 
-private let logger = Logger(subsystem: AppPaths.logSubsystem, category: "WhisperKitLocalSnapshot")
+private let logger = Core.AppLogger(subsystem: AppPaths.logSubsystem, category: "WhisperKitLocalSnapshot")
 
 /// Where WhisperKit keeps its downloaded models, and whether a complete copy of
 /// a variant is already sitting there.

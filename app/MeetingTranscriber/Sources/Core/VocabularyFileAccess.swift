@@ -1,7 +1,7 @@
 import Foundation
 import os.log
 
-private let logger = Logger(subsystem: AppPaths.logSubsystem, category: "VocabularyFileAccess")
+private let logger = AppLogger(subsystem: AppPaths.logSubsystem, category: "VocabularyFileAccess")
 
 /// Resolves persisted sandbox access for terminology files and brackets each
 /// read with the matching security scope. Plain paths remain supported for

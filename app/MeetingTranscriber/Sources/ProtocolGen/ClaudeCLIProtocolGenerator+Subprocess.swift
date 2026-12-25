@@ -5,7 +5,7 @@ import Core
     import Foundation
     import os
 
-    private let logger = Logger(subsystem: AppPaths.logSubsystem, category: "ClaudeCLIProtocolGenerator")
+    private let logger = Core.AppLogger(subsystem: AppPaths.logSubsystem, category: "ClaudeCLIProtocolGenerator")
 
     /// One run of the CLI: its pipes and its bounded lifetime.
     ///
