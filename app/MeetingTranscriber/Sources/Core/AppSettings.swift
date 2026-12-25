@@ -924,6 +924,13 @@ package final class AppSettings { // swiftlint:disable:this type_body_length
         package var claudeBin: String {
             didSet { defaults.set(claudeBin, forKey: "claudeBin") }
         }
+
+        /// Flags passed to the Claude CLI after the binary name. The default
+        /// is `ClaudeCLIFlags.defaultFlags`; a blank value uses that default
+        /// at run time. See `ClaudeCLIFlags`.
+        package var claudeCLIFlags: String {
+            didSet { defaults.set(claudeCLIFlags, forKey: "claudeCLIFlags") }
+        }
     #endif
 
     /// Default OpenAI-compatible endpoint — Ollama's base URL. Both the base
@@ -1241,6 +1248,7 @@ package final class AppSettings { // swiftlint:disable:this type_body_length
         #else
             protocolProvider = storedProvider ?? .claudeCLI
             claudeBin = defaults.object(forKey: "claudeBin") as? String ?? "claude"
+            claudeCLIFlags = defaults.object(forKey: "claudeCLIFlags") as? String ?? ClaudeCLIFlags.defaultFlags
         #endif
         protocolLanguage = defaults.string(forKey: "protocolLanguage") ?? "German"
         notifyOnMeetingNotesFailure = defaults.bool(forKey: "notifyOnMeetingNotesFailure", default: true)

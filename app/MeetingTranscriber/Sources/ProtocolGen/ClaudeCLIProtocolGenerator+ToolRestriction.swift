@@ -28,10 +28,45 @@
         /// the arguments, never by the prompt.
         static let noToolsArguments = ["--tools", "", "--strict-mcp-config"]
 
-        /// Whether a run given the restriction was refused it.
+        /// Whether a run given the restriction was refused it. `--tools` counts
+        /// only when the run asked for an empty tool list: a custom value is a
+        /// user choice, and an unknown-option line for it is not the old-CLI
+        /// case this message is for. `--strict-mcp-config` still counts whenever
+        /// the run passed it, including the `--option=value` spelling.
         static func rejectedToolRestriction(stderr: String, message: String, arguments: [String]) -> Bool {
-            ["--tools", "--strict-mcp-config"].contains { option in
-                rejectedOption(option, stderr: stderr, message: message, arguments: arguments)
+            if usedEmptyToolsRestriction(arguments),
+               rejectedRestrictionOption("--tools", stderr: stderr, message: message, arguments: arguments) {
+                return true
+            }
+            return rejectedRestrictionOption(
+                "--strict-mcp-config", stderr: stderr, message: message, arguments: arguments,
+            )
+        }
+
+        /// The default restriction is `--tools` followed by an empty argument,
+        /// matching `noToolsArguments`, or the `--tools=` spelling of that
+        /// empty list.
+        private static func usedEmptyToolsRestriction(_ arguments: [String]) -> Bool {
+            if arguments.contains("--tools=") { return true }
+            guard let index = arguments.firstIndex(of: noToolsArguments[0]) else { return false }
+            let valueIndex = index + 1
+            return valueIndex < arguments.count && arguments[valueIndex] == noToolsArguments[1]
+        }
+
+        private static func rejectedRestrictionOption(
+            _ option: String, stderr: String, message: String, arguments: [String],
+        ) -> Bool {
+            if rejectedOption(option, stderr: stderr, message: message, arguments: arguments) {
+                return true
+            }
+            guard arguments.contains(where: { $0.hasPrefix("\(option)=") }) else { return false }
+            let option = option.lowercased()
+            let wordings = ["unknown option", "unrecognized option", "unrecognised option", "invalid option"]
+            return [stderr, message].contains { text in
+                text.split(whereSeparator: \.isNewline).contains { line in
+                    let line = line.lowercased()
+                    return line.contains(option) && wordings.contains { line.contains($0) }
+                }
             }
         }
 

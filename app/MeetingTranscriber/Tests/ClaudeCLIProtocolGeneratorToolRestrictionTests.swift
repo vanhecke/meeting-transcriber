@@ -100,6 +100,14 @@
                 stderr: "", message: "error: unknown option '--tools'",
                 arguments: ClaudeCLIProtocolGenerator.noToolsArguments,
             ))
+            XCTAssertFalse(ClaudeCLIProtocolGenerator.rejectedToolRestriction(
+                stderr: "error: unknown option '--tools'", message: "",
+                arguments: ["-p", "-", "--tools", "Bash"],
+            ))
+            XCTAssertTrue(ClaudeCLIProtocolGenerator.rejectedToolRestriction(
+                stderr: "error: unknown option '--tools'", message: "",
+                arguments: ["-p", "-", "--tools="],
+            ))
         }
 
         /// A run refused the session flag, not the restriction, is still

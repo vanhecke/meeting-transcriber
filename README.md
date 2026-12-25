@@ -276,7 +276,7 @@ Open Settings via the menu bar item or ⌘,.
 | **Transcription** | ASR engine (WhisperKit / Parakeet / Cohere) and per-engine options (model incl. a custom WhisperKit model, language, custom vocabulary), terminology normalization rules |
 | **Captions** | When live captions show (off, during recordings, or always, which also captions a chosen app while nothing records), what "Always" listens to, the caption overlay and its size, saving captions to a file |
 | **Speakers** | Diarization, whether the naming window opens by itself, how long unnamed meetings wait before they get the automatic names, mic speaker name, known voices, recognition stats |
-| **Output** | LLM provider (Claude CLI / OpenAI-compatible / none), saved OpenAI-compatible connections (each with its own endpoint, model and API key), transcript-retention options, notes language, a notification when meeting notes fail (on by default; the menu then offers Retry Meeting Notes), output folder, meeting notes templates (default, create, edit in the app you choose, delete, open the folder), Notion export |
+| **Output** | LLM provider (Claude CLI / OpenAI-compatible / none), Claude CLI flags, saved OpenAI-compatible connections (each with its own endpoint, model and API key), transcript-retention options, notes language, a notification when meeting notes fail (on by default; the menu then offers Retry Meeting Notes), output folder, meeting notes templates (default, create, edit in the app you choose, delete, open the folder), Notion export |
 | **Advanced** | Permissions status, diagnostics, Local Automation API |
 | **About** | Version and build info, ffmpeg status, update checks |
 

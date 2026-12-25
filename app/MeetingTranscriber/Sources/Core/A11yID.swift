@@ -153,6 +153,8 @@ package enum A11yID {
     package static let openAIConnectionAddButton = "openAIConnectionAddButton"
     package static let openAIConnectionDeleteButton = "openAIConnectionDeleteButton"
     package static let claudeAPIKeyField = "claudeAPIKeyField"
+    package static let claudeCLIFlagsField = "claudeCLIFlagsField"
+    package static let claudeCLIFlagsResetButton = "claudeCLIFlagsResetButton"
     package static let openAIAPIKeyPlacementPicker = "openAIAPIKeyPlacementPicker"
     package static let openAIAPIKeyHeaderNameField = "openAIAPIKeyHeaderNameField"
     package static let openAIAPIKeyHeaderNameWarning = "openAIAPIKeyHeaderNameWarning"

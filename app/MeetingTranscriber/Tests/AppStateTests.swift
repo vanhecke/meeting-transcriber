@@ -835,6 +835,15 @@ final class AppStateTests: XCTestCase { // swiftlint:disable:this type_body_leng
             let state = makeAppState()
             XCTAssertTrue(state.pipeline.makeProtocolGenerator() is ClaudeCLIProtocolGenerator)
         }
+
+        func testMakeProtocolGeneratorClaudeCLIPassesFlagsFromSettings() throws {
+            settings.protocolProvider = .claudeCLI
+            let custom = #"-p - --output-format stream-json --verbose --model opus --tools """#
+            settings.claudeCLIFlags = custom
+            let state = makeAppState()
+            let generator = try XCTUnwrap(state.pipeline.makeProtocolGenerator() as? ClaudeCLIProtocolGenerator)
+            XCTAssertEqual(generator.cliFlags, custom)
+        }
     #endif
 
     func testMakeProtocolGeneratorReturnsNilForNoneProvider() {

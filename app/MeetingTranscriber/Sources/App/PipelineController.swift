@@ -418,6 +418,7 @@ final class PipelineController {
                     claudeBin: settings.claudeBin,
                     language: settings.protocolLanguage,
                     anthropicAPIKey: settings.claudeAPIKey.isEmpty ? nil : settings.claudeAPIKey,
+                    cliFlags: settings.claudeCLIFlags,
                 )
         #endif
 

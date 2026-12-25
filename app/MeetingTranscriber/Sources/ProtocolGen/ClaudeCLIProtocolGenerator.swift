@@ -41,6 +41,10 @@ import Core
         /// (`helpProbeTimeoutSeconds` in production).
         let helpProbeTimeout: TimeInterval
 
+        /// Flags passed after the binary name, from Settings
+        /// (`AppSettings.claudeCLIFlags`). Blank uses `ClaudeCLIFlags.defaultFlags`.
+        let cliFlags: String
+
         package init(
             claudeBin: String,
             language: String,
@@ -50,6 +54,7 @@ import Core
             outputDrainGrace: TimeInterval = ProcessOutput.defaultDrainGrace,
             clock: any Clock<Duration> = SuspendingClock(),
             helpProbeTimeout: TimeInterval = Self.helpProbeTimeoutSeconds,
+            cliFlags: String = ClaudeCLIFlags.defaultFlags,
         ) {
             self.claudeBin = claudeBin
             self.language = language
@@ -59,6 +64,7 @@ import Core
             self.outputDrainGrace = outputDrainGrace
             self.clock = clock
             self.helpProbeTimeout = helpProbeTimeout
+            self.cliFlags = cliFlags
         }
 
         static let timeoutSeconds: TimeInterval = 600
@@ -386,14 +392,27 @@ import Core
 
         /// Build the CLI argument vector. When `resolvedBin` is the
         /// `/usr/bin/env` fallback, prepend `claudeBin` so env can resolve
-        /// it from PATH. `noToolsArguments` are always there, after the
+        /// it from PATH. `cliFlags` is the Settings string; blank uses the
+        /// default flags, which still include `noToolsArguments` after the
         /// prompt marker. `noSessionPersistence` adds
-        /// `noSessionPersistenceFlag`; pass what
-        /// the CLI's `--help` lists it (see `launchConfiguration`).
-        static func buildSubprocessArgs(claudeBin: String, resolvedBin: String, noSessionPersistence: Bool) -> [String] {
-            var args = ["-p", "-", "--output-format", "stream-json", "--verbose", "--model", "sonnet"] + noToolsArguments
+        /// `noSessionPersistenceFlag` unless `cliFlags` already has it; pass
+        /// what the CLI's `--help` lists it (see `launchConfiguration`).
+        /// `noSessionPersistence: false` also drops the flag when `cliFlags`
+        /// already contains it, so the retry after a CLI refuses the flag
+        /// does not send it again.
+        static func buildSubprocessArgs(
+            claudeBin: String,
+            resolvedBin: String,
+            noSessionPersistence: Bool,
+            cliFlags: String = ClaudeCLIFlags.defaultFlags,
+        ) -> [String] {
+            var args = ClaudeCLIFlags.resolvedArguments(from: cliFlags)
             if noSessionPersistence {
-                args.append(noSessionPersistenceFlag)
+                if !args.contains(noSessionPersistenceFlag) {
+                    args.append(noSessionPersistenceFlag)
+                }
+            } else {
+                args.removeAll { $0 == noSessionPersistenceFlag || $0.hasPrefix("\(noSessionPersistenceFlag)=") }
             }
             if resolvedBin == "/usr/bin/env" {
                 args.insert(claudeBin, at: 0)
