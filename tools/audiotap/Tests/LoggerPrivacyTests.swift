@@ -1,4 +1,5 @@
 @testable import AudioTapLib
+import os.log
 import XCTest
 
 final class LoggerPrivacyTests: XCTestCase {
@@ -38,6 +39,46 @@ final class LoggerPrivacyTests: XCTestCase {
             .info("device=\("Built-in Microphone")")
 
         XCTAssertEqual(received.messages, ["device=<private>"])
+    }
+
+    func testFixedFloatFormatWithoutPrecisionUsesSixDecimals() {
+        let value: Float = 1.25
+        let message = TapLogMessage(
+            "gain=\(value, format: .fixed, privacy: .public)",
+        )
+        XCTAssertEqual(message.text, "gain=1.250000")
+    }
+
+    func testPreRenderedLineKeepsItsText() {
+        let rendered = "already-rendered-line"
+        XCTAssertEqual(TapLogMessage(rendered).text, rendered)
+    }
+
+    func testLogAtEachLevelDeliversTheMappedNameToTheSink() {
+        let received = RecordBox()
+        AudioTapLogSink.install { record in
+            received.append("\(record.level) \(record.message)")
+        }
+        defer { AudioTapLogSink.install(nil) }
+
+        let logger = Logger(subsystem: "com.meetingtranscriber.audiotap", category: "LoggerPrivacyTests")
+        let cases: [(OSLogType, String)] = [
+            (.debug, "debug"),
+            (.info, "info"),
+            (.default, "notice"),
+            (.error, "error"),
+            (.fault, "fault"),
+        ]
+        for (level, name) in cases {
+            logger.log(level: level, "device=\("Built-in Microphone")")
+            XCTAssertEqual(Logger.levelName(level), name)
+        }
+        XCTAssertEqual(Logger.levelName(OSLogType(99)), "undefined")
+
+        XCTAssertEqual(
+            received.messages,
+            cases.map { "\($0.1) device=<private>" },
+        )
     }
 }
 
