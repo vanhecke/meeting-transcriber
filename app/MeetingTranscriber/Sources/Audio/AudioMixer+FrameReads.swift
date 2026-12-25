@@ -2,7 +2,7 @@
 import Core
 import os.log
 
-private let frameReadsLogger = Core.AppLogger(subsystem: AppPaths.logSubsystem, category: "AudioMixer")
+private let frameReadsLogger = Logger(subsystem: AppPaths.logSubsystem, category: "AudioMixer")
 
 /// Reading a span of an `AVAudioFile` a chunk at a time, split out of
 /// `AudioMixer.swift` to keep that file under the `file_length` limit.

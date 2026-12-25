@@ -4,7 +4,7 @@ import Detection
 import Foundation
 import os.log
 
-private let logger = Core.AppLogger(subsystem: AppPaths.logSubsystem, category: "WatchLoop")
+private let logger = Logger(subsystem: AppPaths.logSubsystem, category: "WatchLoop")
 
 /// Native Swift watch loop that replaces the Python watcher.
 ///

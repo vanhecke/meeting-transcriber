@@ -5,7 +5,7 @@ import Security
 /// macOS Keychain-based secret storage using Security.framework.
 enum KeychainHelper {
     private static let service = AppPaths.logSubsystem
-    private static let logger = AppLogger(subsystem: AppPaths.logSubsystem, category: "KeychainHelper")
+    private static let logger = Logger(subsystem: AppPaths.logSubsystem, category: "KeychainHelper")
 
     private static func baseQuery(for key: String) -> [String: Any] {
         [

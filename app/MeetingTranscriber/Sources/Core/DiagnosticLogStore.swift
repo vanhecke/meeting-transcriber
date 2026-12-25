@@ -1,4 +1,13 @@
+import Darwin
 import Foundation
+import os.log
+
+/// Failure logger for the store itself. Spelled `os.Logger` so a write error
+/// cannot recurse into this store.
+private let diagnosticLogStoreFailureLogger = os.Logger(
+    subsystem: AppPaths.logSubsystem,
+    category: "DiagnosticLogStore",
+)
 
 /// One diagnostics line held in memory and written to the persistent log file.
 package struct DiagnosticLogEntry: Sendable, Equatable {
@@ -43,6 +52,7 @@ package final class DiagnosticLogStore: @unchecked Sendable {
     private var fileDirectory: URL?
     private var fileHandle: FileHandle?
     private var openedDateString: String?
+    private var loggedWriteFailure = false
     private let now: () -> Date
     private let processName: String
     private let processIdentifier: Int32
@@ -155,12 +165,11 @@ package final class DiagnosticLogStore: @unchecked Sendable {
     }
 
     /// Test seam: append raw bytes to the current file, rotating first when
-    /// the UTC day has changed. Used by the day-rotation tests that used to
-    /// feed the `log stream` pipe.
+    /// the UTC day has changed. Used by the day-rotation tests.
     func appendRaw(_ data: Data) {
         writer.sync {
             rotateIfNeeded(to: now())
-            try? fileHandle?.write(contentsOf: data)
+            writeBytes(data)
         }
     }
 
@@ -177,30 +186,59 @@ package final class DiagnosticLogStore: @unchecked Sendable {
     private func writeOnWriter(_ entry: DiagnosticLogEntry) {
         openOrRotate(to: entry.date)
         let line = formatLine(entry) + "\n"
-        try? fileHandle?.write(contentsOf: Data(line.utf8))
+        writeBytes(Data(line.utf8))
+    }
+
+    private func writeBytes(_ data: Data) {
+        do {
+            try fileHandle?.write(contentsOf: data)
+            if fileHandle != nil {
+                loggedWriteFailure = false
+            }
+        } catch {
+            logWriteFailure("diagnostic log write failed \(DiagnosticExporter.errorCode(error))")
+        }
     }
 
     private func openOrRotate(to date: Date) {
         let stamp = PersistentDiagnosticLog.dateString(for: date)
         if fileHandle != nil, stamp == openedDateString { return }
-        try? openFile(for: date)
+        do {
+            try openFile(for: date)
+        } catch {
+            logWriteFailure("diagnostic log open failed errno=\(posixErrno(from: error))")
+        }
     }
 
+    /// Open or create the daily file with `O_APPEND` and owner-only mode.
+    /// Two copies of the app can share the log folder, so each write has to
+    /// land at the current end of file rather than at a remembered offset.
     private func openFile(for date: Date) throws {
         guard let directory = fileDirectory else { return }
         let target = directory.appendingPathComponent(PersistentDiagnosticLog.logFileName(for: date))
-        let fm = FileManager.default
-        if !fm.fileExists(atPath: target.path) {
-            fm.createFile(atPath: target.path, contents: nil)
+        let fd = open(
+            target.path,
+            O_WRONLY | O_CREAT | O_APPEND,
+            mode_t(FileManager.ownerOnlyPermissions),
+        )
+        guard fd >= 0 else {
+            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
         }
-        let handle = try FileHandle(forWritingTo: target)
-        try handle.seekToEnd()
+        // `open` applies the mode only when it creates the file. An existing
+        // file from an earlier build may still be group- or world-readable.
+        let chmodFailed = fchmod(fd, mode_t(FileManager.ownerOnlyPermissions)) != 0
+        let chmodErrno = errno
+        let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
         // Open the new handle before closing the old one. If this open had
         // failed, the caller keeps the previous file.
         try? fileHandle?.synchronize()
         try? fileHandle?.close()
         fileHandle = handle
         openedDateString = PersistentDiagnosticLog.dateString(for: date)
+        loggedWriteFailure = false
+        if chmodFailed {
+            logWriteFailure("diagnostic log chmod failed errno=\(chmodErrno)")
+        }
     }
 
     private func rotateIfNeeded(to date: Date) {
@@ -209,17 +247,23 @@ package final class DiagnosticLogStore: @unchecked Sendable {
         guard today != openedDateString else { return }
         // Open the new handle before closing the old one. If open fails,
         // keep writing to the old file rather than dropping every later line.
-        guard let directory = fileDirectory else { return }
-        let newURL = directory.appendingPathComponent(PersistentDiagnosticLog.logFileName(for: date))
-        let fm = FileManager.default
-        if !fm.fileExists(atPath: newURL.path) {
-            fm.createFile(atPath: newURL.path, contents: nil)
+        do {
+            try openFile(for: date)
+        } catch {
+            logWriteFailure("diagnostic log rotate failed errno=\(posixErrno(from: error))")
         }
-        guard let newHandle = try? FileHandle(forWritingTo: newURL) else { return }
-        _ = try? newHandle.seekToEnd()
-        try? fileHandle?.synchronize()
-        try? fileHandle?.close()
-        fileHandle = newHandle
-        openedDateString = today
+    }
+
+    private func posixErrno(from error: any Error) -> String {
+        if let posix = error as? POSIXError {
+            return String(posix.code.rawValue)
+        }
+        return DiagnosticExporter.errorCode(error)
+    }
+
+    private func logWriteFailure(_ message: String) {
+        guard !loggedWriteFailure else { return }
+        loggedWriteFailure = true
+        diagnosticLogStoreFailureLogger.error("\(message, privacy: .public)")
     }
 }

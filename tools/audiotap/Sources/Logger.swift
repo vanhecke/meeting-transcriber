@@ -38,6 +38,34 @@ public enum AudioTapLogSink {
     }
 }
 
+/// Privacy of one interpolated log value.
+///
+/// Call sites keep writing `privacy: .public` the way they did with
+/// `OSLogPrivacy`. These cases are ours, so a change to Apple's internal
+/// type cannot turn a public value into `<private>` in an installed app.
+enum LogPrivacy: Sendable {
+    case auto
+    case `public`
+    case `private`
+    case sensitive
+}
+
+/// Float rendering for one interpolated log value.
+///
+/// Call sites keep writing `format: .fixed(precision:)`. The precision is
+/// stored on the enum, so the diagnostic line honours what was asked for.
+enum LogFloatFormat: Sendable, Equatable {
+    case fixedPrecision(Int?)
+
+    static var fixed: Self {
+        .fixedPrecision(nil)
+    }
+
+    static func fixed(precision: Int) -> Self {
+        .fixedPrecision(precision)
+    }
+}
+
 /// A capture-library log line whose interpolations keep os_log privacy.
 /// Same rule as the app's `DiagnosticLogMessage`: strings and objects with no
 /// `privacy:` are stored as `<private>`, scalars and `privacy: .public` stay
@@ -68,64 +96,48 @@ struct TapLogMessage: ExpressibleByStringLiteral, ExpressibleByStringInterpolati
             text += literal
         }
 
-        mutating func appendInterpolation(_ value: some Any, privacy: OSLogPrivacy = .auto) {
+        mutating func appendInterpolation(_ value: some Any, privacy: LogPrivacy = .auto) {
             text += TapLogRedaction.render(value, privacy: privacy)
         }
 
         mutating func appendInterpolation(
             _ value: Float,
-            format: OSLogFloatFormatting,
-            privacy: OSLogPrivacy = .auto,
+            format: LogFloatFormat,
+            privacy: LogPrivacy = .auto,
         ) {
             text += TapLogRedaction.render(Double(value), format: format, privacy: privacy)
+        }
+
+        mutating func appendInterpolation(
+            _ value: Double,
+            format: LogFloatFormat,
+            privacy: LogPrivacy = .auto,
+        ) {
+            text += TapLogRedaction.render(value, format: format, privacy: privacy)
         }
     }
 }
 
 enum TapLogRedaction {
-    static func render(_ value: some Any, privacy: OSLogPrivacy) -> String {
+    static func render(_ value: some Any, privacy: LogPrivacy) -> String {
         shows(value, privacy: privacy) ? describe(value) : "<private>"
     }
 
-    static func render(_ value: Double, format: OSLogFloatFormatting, privacy: OSLogPrivacy) -> String {
+    static func render(_ value: Double, format: LogFloatFormat, privacy: LogPrivacy) -> String {
         guard shows(value, privacy: privacy) else { return "<private>" }
-        // Every current call site asks for one decimal (`precision: 1`).
-        // `OSLogFloatFormatting` keeps the precision internal.
-        _ = format
-        return String(format: "%.1f", value)
+        return format.render(value)
     }
 
-    static func shows(_ value: some Any, privacy: OSLogPrivacy) -> Bool {
-        switch kind(of: privacy) {
-        case .visible:
+    static func shows(_ value: some Any, privacy: LogPrivacy) -> Bool {
+        switch privacy {
+        case .public:
             true
 
-        case .hidden:
+        case .private, .sensitive:
             false
 
-        case .automatic:
+        case .auto:
             isScalar(value)
-        }
-    }
-
-    private enum Kind {
-        case visible
-        case hidden
-        case automatic
-    }
-
-    private static func kind(of privacy: OSLogPrivacy) -> Kind {
-        let label = Mirror(reflecting: privacy).children.first { $0.label == "privacy" }
-            .map { String(describing: $0.value) }
-        switch label {
-        case "public":
-            return .visible
-
-        case "private", "sensitive":
-            return .hidden
-
-        default:
-            return .automatic
         }
     }
 
@@ -145,15 +157,31 @@ enum TapLogRedaction {
     }
 }
 
+extension LogFloatFormat {
+    /// C `%f` uses six digits after the decimal when none is asked for.
+    static let defaultFixedPrecision = 6
+
+    func render(_ value: Double) -> String {
+        switch self {
+        case let .fixedPrecision(precision):
+            let digits = precision ?? Self.defaultFixedPrecision
+            return String(format: "%.\(digits)f", value)
+        }
+    }
+}
+
 /// Capture-library logger: unified log plus `AudioTapLogSink` when the app
 /// has installed one. Private interpolations are written as `<private>`.
-struct TapLogger: Sendable {
-    private let logger: Logger
+///
+/// Named `Logger` so call sites match `os.Logger`. Inside this type the
+/// unified-log handle is spelled `os.Logger`.
+struct Logger: Sendable {
+    private let logger: os.Logger
     let subsystem: String
     let category: String
 
     init(subsystem: String, category: String) {
-        logger = Logger(subsystem: subsystem, category: category)
+        logger = os.Logger(subsystem: subsystem, category: category)
         self.subsystem = subsystem
         self.category = category
     }

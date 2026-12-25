@@ -34,8 +34,8 @@ package enum DiagnosticExporter {
     /// despite not being formally `Sendable`.
     nonisolated(unsafe) private static let formatter = ISO8601DateFormatter()
 
-    /// Length of the timestamp `log stream --style syslog` puts at the start of
-    /// every entry: `2026-11-09 08:00:00.530686+0100`.
+    /// Length of the timestamp the persistent diagnostic log puts at the start
+    /// of every entry: `2026-11-09 08:00:00.530686+0100`.
     private static let lineStampLength = 31
 
     /// Cached `DateFormatter` for that prefix. Reused for every line in
@@ -111,8 +111,7 @@ package enum DiagnosticExporter {
     /// An `Error` only so it can be a `Result`'s failure; it is never thrown.
     private enum FileShortfall: Error {
         /// Readable, with no entry inside the window. `prelude` is whatever
-        /// stands before the file's first entry: `log stream` sends its own
-        /// stdout and stderr into the file, so a refusal to start lands there.
+        /// stands before the file's first entry.
         case nothingInWindow(prelude: [Substring])
         case missing
         case unreadable(any Error)
@@ -268,17 +267,17 @@ package enum DiagnosticExporter {
     /// inside the window starting at `cutoff`. Throws only when the file
     /// cannot be read; invalid UTF-8 is decoded lossily.
     static func readExcerpt(of sourceFile: URL, cutoff: Date) throws -> FileExcerpt {
-        // The streamer appends raw pipe chunks, so a read can meet a
-        // multi-byte character split across two chunks. That decodes lossily
-        // rather than discarding the file; only an I/O error throws. The
-        // strict `String(contentsOf:encoding:)` reports such a file as
-        // corrupt. Mapped, so the bytes are not held on the heap next to the
-        // decoded string. Lossy on purpose, hence not the failable initializer.
+        // A concurrent append can leave a multi-byte character split at the
+        // end of a read. That decodes lossily rather than discarding the
+        // file; only an I/O error throws. The strict
+        // `String(contentsOf:encoding:)` reports such a file as corrupt.
+        // Mapped, so the bytes are not held on the heap next to the decoded
+        // string. Lossy on purpose, hence not the failable initializer.
         // swiftlint:disable:next optional_data_string_conversion
         let raw = try String(decoding: Data(contentsOf: sourceFile, options: .mappedIfSafe), as: UTF8.self)
         // omittingEmptySubsequences: false so blank lines in the source are
         // preserved verbatim — they may be intentional separators in the
-        // streamed log output and dropping them changes the file shape.
+        // diagnostic log and dropping them changes the file shape.
         // Empty source short-circuits to no body lines (split would otherwise
         // return [""] for the empty string).
         //
@@ -325,9 +324,8 @@ package enum DiagnosticExporter {
     }
 
     /// Parses the timestamp that starts an entry in the persistent diagnostic
-    /// log (`yyyy-MM-dd HH:mm:ss.SSSSSS+ZZZZ`, the `log stream --style syslog`
-    /// shape). Returns nil for lines without it, such as the continuation
-    /// lines of a multi-line message.
+    /// log (`yyyy-MM-dd HH:mm:ss.SSSSSS+ZZZZ`). Returns nil for lines without
+    /// it, such as the continuation lines of a multi-line message.
     static func parseLineDate(_ line: some StringProtocol) -> Date? {
         // An entry starts with a digit; this skips the formatter for the
         // common non-entry lines without building a prefix string.

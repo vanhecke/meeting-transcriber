@@ -5,7 +5,7 @@ import Core
 import Foundation
 import os.log
 
-private let logger = Core.AppLogger(subsystem: AppPaths.logSubsystem, category: "PipelineQueue")
+private let logger = Logger(subsystem: AppPaths.logSubsystem, category: "PipelineQueue")
 
 /// Snapshot restore for `PipelineQueue`, split out of `PipelineQueue.swift` so
 /// the primary class body drops under the `type_body_length` lint cap. Orphan

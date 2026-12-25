@@ -7,7 +7,7 @@ import os.log
 import ProtocolGen
 import SpeechProcessing
 
-private let logger = Core.AppLogger(subsystem: AppPaths.logSubsystem, category: "PipelineQueue")
+private let logger = Logger(subsystem: AppPaths.logSubsystem, category: "PipelineQueue")
 
 /// Output policy captured when a job enters the queue. Capturing it per job
 /// means a Settings change applies to the next recording without changing the

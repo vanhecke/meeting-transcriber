@@ -7,7 +7,7 @@ import Pipeline
 import SpeechProcessing
 import SwiftUI
 
-private let logger = Core.AppLogger(subsystem: AppPaths.logSubsystem, category: "Launch")
+private let logger = Logger(subsystem: AppPaths.logSubsystem, category: "Launch")
 
 extension Notification.Name {
     static let autoWatchStart = Notification.Name("autoWatchStart")

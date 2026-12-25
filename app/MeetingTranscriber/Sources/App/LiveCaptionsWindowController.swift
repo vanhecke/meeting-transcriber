@@ -3,7 +3,7 @@ import Core
 import os
 import SwiftUI
 
-private let logger = Core.AppLogger(subsystem: AppPaths.logSubsystem, category: "LiveCaptionsWindowController")
+private let logger = Logger(subsystem: AppPaths.logSubsystem, category: "LiveCaptionsWindowController")
 
 /// Borderless, click-through, status-bar-level NSPanel that hosts the live
 /// caption-bar overlay. By default sits above regular app windows and

@@ -3,7 +3,7 @@ import Core
 import Foundation
 import os.log
 
-private let logger = Core.AppLogger(subsystem: AppPaths.logSubsystem, category: "RecordingSidecar")
+private let logger = Logger(subsystem: AppPaths.logSubsystem, category: "RecordingSidecar")
 
 /// Metadata sidecar written next to dual-source recordings. In record-only
 /// mode it is `<basename>_meta.json`, consumed by an external

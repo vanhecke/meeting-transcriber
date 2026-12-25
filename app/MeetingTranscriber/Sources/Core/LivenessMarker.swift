@@ -2,7 +2,7 @@ import AppKit
 import Foundation
 import os.log
 
-private let logger = AppLogger(subsystem: AppPaths.logSubsystem, category: "LivenessMarker")
+private let logger = Logger(subsystem: AppPaths.logSubsystem, category: "LivenessMarker")
 
 /// How the previous run of this bundle ended, as far as the next launch can
 /// tell from the marker it left or did not leave.

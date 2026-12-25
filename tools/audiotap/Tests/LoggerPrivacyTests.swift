@@ -1,12 +1,30 @@
 @testable import AudioTapLib
 import XCTest
 
-final class TapLoggerPrivacyTests: XCTestCase {
+final class LoggerPrivacyTests: XCTestCase {
     func testUnannotatedStringIsPrivateAndPublicStringStaysVisible() {
         let message = TapLogMessage(
             "title=\("meeting-title") channel=\("mic", privacy: .public) count=\(2)",
         )
         XCTAssertEqual(message.text, "title=<private> channel=mic count=2")
+    }
+
+    func testPublicFloatFormatKeepsTheRequestedPrecision() {
+        let oneDecimal = TapLogMessage(
+            "gain=\(1.26, format: .fixed(precision: 1), privacy: .public)",
+        )
+        let twoDecimals = TapLogMessage(
+            "gain=\(1.26, format: .fixed(precision: 2), privacy: .public)",
+        )
+        XCTAssertEqual(oneDecimal.text, "gain=1.3")
+        XCTAssertEqual(twoDecimals.text, "gain=1.26")
+    }
+
+    func testSensitiveAndPrivateValuesAreHidden() {
+        let message = TapLogMessage(
+            "secret=\("token", privacy: .sensitive) hidden=\("token", privacy: .private)",
+        )
+        XCTAssertEqual(message.text, "secret=<private> hidden=<private>")
     }
 
     func testInstalledSinkReceivesTheRedactedLine() {
@@ -16,7 +34,7 @@ final class TapLoggerPrivacyTests: XCTestCase {
         }
         defer { AudioTapLogSink.install(nil) }
 
-        TapLogger(subsystem: "com.meetingtranscriber.audiotap", category: "TapLoggerPrivacyTests")
+        Logger(subsystem: "com.meetingtranscriber.audiotap", category: "LoggerPrivacyTests")
             .info("device=\("Built-in Microphone")")
 
         XCTAssertEqual(received.messages, ["device=<private>"])

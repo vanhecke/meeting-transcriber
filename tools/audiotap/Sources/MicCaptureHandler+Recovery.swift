@@ -1,7 +1,7 @@
 import Foundation
 import os.log
 
-private let logger = TapLogger(subsystem: "com.meetingtranscriber.audiotap", category: "MicCapture")
+private let logger = Logger(subsystem: "com.meetingtranscriber.audiotap", category: "MicCapture")
 
 /// What the recovery of an overdue first start (issue #1092) needs beyond the
 /// arbiter. Main queue only.

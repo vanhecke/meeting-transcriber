@@ -1,5 +1,6 @@
 @testable import AudioTapLib
 @testable import Core
+import Darwin
 @testable import MeetingTranscriber
 import os.log
 import XCTest
@@ -73,7 +74,7 @@ final class DiagnosticLogStoreTests: XCTestCase {
 
     func testAppLoggerRecordsPrivateMarkerWithoutTheSecret() {
         let store = DiagnosticLogStore()
-        let logger = Core.AppLogger(
+        let logger = Logger(
             subsystem: AppPaths.logSubsystem, category: "DiagnosticLogStoreTests", store: store,
         )
         logger.error("visible <private>")
@@ -83,7 +84,7 @@ final class DiagnosticLogStoreTests: XCTestCase {
 
     func testUnannotatedStringIsPrivateAndPublicStringStaysVisible() {
         let store = DiagnosticLogStore()
-        let logger = Core.AppLogger(
+        let logger = Logger(
             subsystem: AppPaths.logSubsystem, category: "DiagnosticLogStoreTests", store: store,
         )
         let secret = "meeting-title-secret"
@@ -101,6 +102,17 @@ final class DiagnosticLogStoreTests: XCTestCase {
             "gain=\(1.26, format: .fixed(precision: 1), privacy: .public)",
         )
         XCTAssertEqual(message.text, "gain=1.3")
+        let twoDecimals = DiagnosticLogMessage(
+            "gain=\(1.26, format: .fixed(precision: 2), privacy: .public)",
+        )
+        XCTAssertEqual(twoDecimals.text, "gain=1.26")
+    }
+
+    func testSensitiveAndPrivateValuesAreHidden() {
+        let message = DiagnosticLogMessage(
+            "secret=\("token", privacy: .sensitive) hidden=\("token", privacy: .private)",
+        )
+        XCTAssertEqual(message.text, "secret=<private> hidden=<private>")
     }
 
     func testDebugLinesStayInMemoryAndAreNotWrittenToDisk() throws {
@@ -203,12 +215,80 @@ final class DiagnosticLogStoreTests: XCTestCase {
         defer { AudioTapLogSink.install(nil) }
 
         let marker = "tap-sink-\(UUID().uuidString)"
-        TapLogger(subsystem: "com.meetingtranscriber.audiotap", category: "DiagnosticLogStoreTests")
+        AudioTapLib.Logger(subsystem: "com.meetingtranscriber.audiotap", category: "DiagnosticLogStoreTests")
             .info("tap \(marker, privacy: .public) secret=\("hidden-title")")
 
         XCTAssertEqual(
             store.snapshot(since: .distantPast).map(\.message),
             ["tap \(marker) secret=<private>"],
         )
+    }
+
+    func testStartWritingCreatesOwnerOnlyLogFile() throws {
+        let tmp = try makeTempDirectory(prefix: "DiagnosticLogStorePerms")
+        let store = DiagnosticLogStore()
+        try store.startWriting(to: tmp)
+        defer { store.stopWriting() }
+
+        let file = tmp.appendingPathComponent(PersistentDiagnosticLog.logFileName(for: Date()))
+        let attrs = try FileManager.default.attributesOfItem(atPath: file.path)
+        let perms = try XCTUnwrap(attrs[.posixPermissions] as? Int)
+        XCTAssertEqual(perms & 0o777, FileManager.ownerOnlyPermissions)
+    }
+
+    func testExistingLogFileIsRestrictedToOwner() throws {
+        let tmp = try makeTempDirectory(prefix: "DiagnosticLogStoreExistingPerms")
+        let file = tmp.appendingPathComponent(PersistentDiagnosticLog.logFileName(for: Date()))
+        XCTAssertTrue(FileManager.default.createFile(atPath: file.path, contents: Data("old\n".utf8)))
+        try FileManager.default.setAttributes(
+            [.posixPermissions: 0o644], ofItemAtPath: file.path,
+        )
+
+        let store = DiagnosticLogStore()
+        try store.startWriting(to: tmp)
+        defer { store.stopWriting() }
+
+        let attrs = try FileManager.default.attributesOfItem(atPath: file.path)
+        let perms = try XCTUnwrap(attrs[.posixPermissions] as? Int)
+        XCTAssertEqual(perms & 0o777, FileManager.ownerOnlyPermissions)
+        XCTAssertTrue(try String(contentsOf: file).contains("old"))
+    }
+
+    func testAppendDoesNotOverwriteBytesAnotherWriterAdded() throws {
+        let tmp = try makeTempDirectory(prefix: "DiagnosticLogStoreAppend")
+        let store = DiagnosticLogStore()
+        try store.startWriting(to: tmp)
+        defer { store.stopWriting() }
+
+        store.record(
+            level: "info", subsystem: AppPaths.logSubsystem, category: "t",
+            message: "first-line",
+        )
+        store.flush()
+
+        let file = tmp.appendingPathComponent(PersistentDiagnosticLog.logFileName(for: Date()))
+        let fd = open(file.path, O_WRONLY | O_APPEND)
+        XCTAssertGreaterThanOrEqual(fd, 0)
+        let extra = Data("external-append\n".utf8)
+        extra.withUnsafeBytes { buffer in
+            XCTAssertEqual(write(fd, buffer.baseAddress, buffer.count), buffer.count)
+        }
+        close(fd)
+
+        store.record(
+            level: "info", subsystem: AppPaths.logSubsystem, category: "t",
+            message: "second-line",
+        )
+        store.flush()
+
+        let text = try String(contentsOf: file)
+        XCTAssertTrue(text.contains("first-line"), text)
+        XCTAssertTrue(text.contains("external-append"), text)
+        XCTAssertTrue(text.contains("second-line"), text)
+        let first = try XCTUnwrap(text.range(of: "first-line"))
+        let external = try XCTUnwrap(text.range(of: "external-append"))
+        let second = try XCTUnwrap(text.range(of: "second-line"))
+        XCTAssertLessThan(first.lowerBound, external.lowerBound)
+        XCTAssertLessThan(external.lowerBound, second.lowerBound)
     }
 }

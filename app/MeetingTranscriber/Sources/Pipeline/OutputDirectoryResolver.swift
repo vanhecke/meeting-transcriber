@@ -2,7 +2,7 @@ import Core
 import Foundation
 import os.log
 
-private let logger = Core.AppLogger(subsystem: AppPaths.logSubsystem, category: "OutputDirectoryResolver")
+private let logger = Logger(subsystem: AppPaths.logSubsystem, category: "OutputDirectoryResolver")
 
 /// The folder a recording's output goes to, decided where that decision is
 /// actually made: when a pipeline queue is built (`PipelineController.makeQueue`

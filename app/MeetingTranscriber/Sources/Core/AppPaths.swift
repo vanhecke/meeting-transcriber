@@ -14,7 +14,7 @@ package enum AppPaths {
             .urls(for: .applicationSupportDirectory, in: .userDomainMask).first {
             return appSupport.appendingPathComponent("MeetingTranscriber", isDirectory: true)
         }
-        AppLogger(subsystem: logSubsystem, category: "AppPaths")
+        Logger(subsystem: logSubsystem, category: "AppPaths")
             .error("Application Support directory unavailable — falling back to home directory")
         return FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent(".MeetingTranscriber", isDirectory: true)
@@ -81,7 +81,7 @@ package enum AppPaths {
     private static let legacyIpcDir = FileManager.default.homeDirectoryForCurrentUser
         .appendingPathComponent(".meeting-transcriber", isDirectory: true)
 
-    private static let logger = AppLogger(subsystem: logSubsystem, category: "AppPaths")
+    private static let logger = Logger(subsystem: logSubsystem, category: "AppPaths")
 
     /// Migrate IPC files from `~/.meeting-transcriber/` to `dataDir/ipc/`.
     /// Safe to call multiple times — copyItem fails gracefully if destination exists.

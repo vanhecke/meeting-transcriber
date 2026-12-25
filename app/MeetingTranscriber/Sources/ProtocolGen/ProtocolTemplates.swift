@@ -5,7 +5,7 @@ import Core
 import Foundation
 import os.log
 
-private let logger = Core.AppLogger(subsystem: AppPaths.logSubsystem, category: "ProtocolTemplates")
+private let logger = Logger(subsystem: AppPaths.logSubsystem, category: "ProtocolTemplates")
 
 /// The rules for naming a new template. The name becomes the file name, so it
 /// must be one visible path component the store will list.

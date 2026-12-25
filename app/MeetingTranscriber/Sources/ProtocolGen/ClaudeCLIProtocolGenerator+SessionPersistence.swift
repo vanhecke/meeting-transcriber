@@ -4,7 +4,7 @@ import Core
     import Foundation
     import os
 
-    private let logger = Core.AppLogger(subsystem: AppPaths.logSubsystem, category: "ClaudeCLIProtocolGenerator")
+    private let logger = Logger(subsystem: AppPaths.logSubsystem, category: "ClaudeCLIProtocolGenerator")
 
     /// Keeping the meeting out of the Claude CLI's own session store.
     ///

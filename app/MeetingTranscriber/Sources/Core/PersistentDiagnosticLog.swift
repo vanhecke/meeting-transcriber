@@ -1,7 +1,7 @@
 import Foundation
 import os.log
 
-private let logger = AppLogger(
+private let logger = Logger(
     subsystem: AppPaths.logSubsystem, category: "PersistentDiagnosticLog",
 )
 

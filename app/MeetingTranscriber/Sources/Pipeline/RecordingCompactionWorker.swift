@@ -3,7 +3,7 @@ import Core
 import Foundation
 import os.log
 
-private let logger = Core.AppLogger(subsystem: AppPaths.logSubsystem, category: "RecordingCompaction")
+private let logger = Logger(subsystem: AppPaths.logSubsystem, category: "RecordingCompaction")
 
 /// The file work of a compaction run, off the main actor. Every step is a
 /// closure so a test can block one, fail one, or copy the folder and the

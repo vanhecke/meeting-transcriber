@@ -6,7 +6,7 @@ import Foundation
 import os
 import SpeechProcessing
 
-private let logger = Core.AppLogger(subsystem: AppPaths.logSubsystem, category: "LiveTranscription")
+private let logger = Logger(subsystem: AppPaths.logSubsystem, category: "LiveTranscription")
 
 protocol LiveCaptionHopCancelling: AnyObject {
     var hopLength: Int { get }
