@@ -264,8 +264,6 @@ struct OutputSettingsView: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .accessibilityIdentifier(A11yID.claudeAPIKeyBillingNote)
-
-                claudeCLIFlagsRows
         #endif
 
         case .openAICompatible:
@@ -440,24 +438,4 @@ private extension OutputSettingsView {
     var modelPickerOptions: [String] {
         OutputSettingsLogic.mergePickerOptions(available: availableModels, selected: settings.openAIModel)
     }
-
-    #if !APPSTORE
-        var claudeCLIFlagsRows: some View {
-            VStack(alignment: .leading, spacing: 6) {
-                HStack(spacing: 4) {
-                    Text("CLI Flags")
-                    HelpBadge(text: SettingsHelp.claudeCLIFlags)
-                    Spacer()
-                    Button("Reset") {
-                        settings.claudeCLIFlags = ClaudeCLIFlags.defaultFlags
-                    }
-                    .disabled(settings.claudeCLIFlags == ClaudeCLIFlags.defaultFlags)
-                    .accessibilityIdentifier(A11yID.claudeCLIFlagsResetButton)
-                }
-                TextField("", text: $settings.claudeCLIFlags)
-                    .font(.system(.body, design: .monospaced))
-                    .accessibilityIdentifier(A11yID.claudeCLIFlagsField)
-            }
-        }
-    #endif
 }

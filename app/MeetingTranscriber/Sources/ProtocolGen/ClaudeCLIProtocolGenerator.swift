@@ -41,10 +41,6 @@ import Core
         /// (`helpProbeTimeoutSeconds` in production).
         let helpProbeTimeout: TimeInterval
 
-        /// Flags passed after the binary name, from Settings
-        /// (`AppSettings.claudeCLIFlags`). Blank uses `ClaudeCLIFlags.defaultFlags`.
-        let cliFlags: String
-
         package init(
             claudeBin: String,
             language: String,
@@ -54,7 +50,6 @@ import Core
             outputDrainGrace: TimeInterval = ProcessOutput.defaultDrainGrace,
             clock: any Clock<Duration> = SuspendingClock(),
             helpProbeTimeout: TimeInterval = Self.helpProbeTimeoutSeconds,
-            cliFlags: String = ClaudeCLIFlags.defaultFlags,
         ) {
             self.claudeBin = claudeBin
             self.language = language
@@ -64,7 +59,6 @@ import Core
             self.outputDrainGrace = outputDrainGrace
             self.clock = clock
             self.helpProbeTimeout = helpProbeTimeout
-            self.cliFlags = cliFlags
         }
 
         static let timeoutSeconds: TimeInterval = 600
@@ -392,19 +386,20 @@ import Core
 
         /// Build the CLI argument vector. When `resolvedBin` is the
         /// `/usr/bin/env` fallback, prepend `claudeBin` so env can resolve
-        /// it from PATH. `cliFlags` is the Settings string; blank uses the
-        /// default flags, which still include `noToolsArguments` after the
-        /// prompt marker. `noSessionPersistence` adds
-        /// `noSessionPersistenceFlag` unless `cliFlags` already has it; pass
-        /// what the CLI's `--help` lists it (see `launchConfiguration`).
+        /// it from PATH. The tool restriction is always there, after the
+        /// prompt marker: `safeModeArguments` when the CLI's `--help` lists
+        /// `--safe-mode`, otherwise `noToolsArguments`. `noSessionPersistence`
+        /// adds `noSessionPersistenceFlag`; pass what the CLI's `--help`
+        /// lists it (see `launchConfiguration`).
         static func buildSubprocessArgs(
             claudeBin: String,
             resolvedBin: String,
             noSessionPersistence: Bool,
-            cliFlags: String = ClaudeCLIFlags.defaultFlags,
+            safeMode: Bool = false,
         ) -> [String] {
-            var args = ClaudeCLIFlags.resolvedArguments(from: cliFlags)
-            if noSessionPersistence, !args.contains(noSessionPersistenceFlag) {
+            var args = ["-p", "-", "--output-format", "stream-json", "--verbose", "--model", "sonnet"]
+                + (safeMode ? safeModeArguments : noToolsArguments)
+            if noSessionPersistence {
                 args.append(noSessionPersistenceFlag)
             }
             if resolvedBin == "/usr/bin/env" {
