@@ -1,11 +1,38 @@
 import Foundation
-import os.log
+
+/// Privacy of one interpolated log value.
+///
+/// Call sites keep writing `privacy: .public` the way they did with
+/// `OSLogPrivacy`. These cases are ours, so a change to Apple's internal
+/// type cannot turn a public value into `<private>` in an installed app.
+package enum LogPrivacy: Sendable {
+    case auto
+    case `public`
+    case `private`
+    case sensitive
+}
+
+/// Float rendering for one interpolated log value.
+///
+/// Call sites keep writing `format: .fixed(precision:)`. The precision is
+/// stored on the enum, so the diagnostic line honours what was asked for.
+package enum LogFloatFormat: Sendable, Equatable {
+    case fixedPrecision(Int?)
+
+    package static var fixed: Self {
+        .fixedPrecision(nil)
+    }
+
+    package static func fixed(precision: Int) -> Self {
+        .fixedPrecision(precision)
+    }
+}
 
 /// A log line whose interpolations keep os_log privacy.
 ///
 /// A value with no `privacy:` is private when os_log would redact it: dynamic
 /// strings and objects. Integers, floating-point values and booleans stay
-/// visible, matching `OSLogPrivacy.auto`. `privacy: .public` keeps a value
+/// visible, matching `.auto`. `privacy: .public` keeps a value
 /// visible. Anything else is stored and written to the unified log as
 /// `<private>`.
 package struct DiagnosticLogMessage: ExpressibleByStringLiteral, ExpressibleByStringInterpolation, Sendable {
@@ -36,22 +63,22 @@ package struct DiagnosticLogMessage: ExpressibleByStringLiteral, ExpressibleBySt
             text += literal
         }
 
-        package mutating func appendInterpolation(_ value: some Any, privacy: OSLogPrivacy = .auto) {
+        package mutating func appendInterpolation(_ value: some Any, privacy: LogPrivacy = .auto) {
             text += DiagnosticLogRedaction.render(value, privacy: privacy)
         }
 
         package mutating func appendInterpolation(
             _ value: Double,
-            format: OSLogFloatFormatting,
-            privacy: OSLogPrivacy = .auto,
+            format: LogFloatFormat,
+            privacy: LogPrivacy = .auto,
         ) {
             text += DiagnosticLogRedaction.render(value, format: format, privacy: privacy)
         }
 
         package mutating func appendInterpolation(
             _ value: Float,
-            format: OSLogFloatFormatting,
-            privacy: OSLogPrivacy = .auto,
+            format: LogFloatFormat,
+            privacy: LogPrivacy = .auto,
         ) {
             text += DiagnosticLogRedaction.render(Double(value), format: format, privacy: privacy)
         }
@@ -61,53 +88,28 @@ package struct DiagnosticLogMessage: ExpressibleByStringLiteral, ExpressibleBySt
 /// Renders one interpolation the way the diagnostic store and the unified log
 /// should show it.
 enum DiagnosticLogRedaction {
-    static func render(_ value: some Any, privacy: OSLogPrivacy) -> String {
+    static func render(_ value: some Any, privacy: LogPrivacy) -> String {
         shows(value, privacy: privacy) ? describe(value) : "<private>"
     }
 
-    static func render(_ value: Double, format: OSLogFloatFormatting, privacy: OSLogPrivacy) -> String {
+    static func render(_ value: Double, format: LogFloatFormat, privacy: LogPrivacy) -> String {
         guard shows(value, privacy: privacy) else { return "<private>" }
-        // Every current call site asks for one decimal (`precision: 1`).
-        // `OSLogFloatFormatting` keeps the precision internal, and reading it
-        // back through `Mirror` does not return the value that was passed.
-        _ = format
-        return String(format: "%.1f", value)
+        return format.render(value)
     }
 
     /// `.public` is always visible. `.auto` follows os_log: scalars are
     /// visible, strings and objects are not. `.private` and `.sensitive` hide
     /// the value.
-    static func shows(_ value: some Any, privacy: OSLogPrivacy) -> Bool {
-        switch kind(of: privacy) {
-        case .visible:
+    static func shows(_ value: some Any, privacy: LogPrivacy) -> Bool {
+        switch privacy {
+        case .public:
             true
 
-        case .hidden:
+        case .private, .sensitive:
             false
 
-        case .automatic:
+        case .auto:
             isScalar(value)
-        }
-    }
-
-    private enum Kind {
-        case visible
-        case hidden
-        case automatic
-    }
-
-    private static func kind(of privacy: OSLogPrivacy) -> Kind {
-        let label = Mirror(reflecting: privacy).children.first { $0.label == "privacy" }
-            .map { String(describing: $0.value) }
-        switch label {
-        case "public":
-            return .visible
-
-        case "private", "sensitive":
-            return .hidden
-
-        default:
-            return .automatic
         }
     }
 
@@ -124,5 +126,18 @@ enum DiagnosticLogRedaction {
     private static func describe(_ value: some Any) -> String {
         if let string = value as? String { return string }
         return String(describing: value)
+    }
+}
+
+extension LogFloatFormat {
+    /// C `%f` uses six digits after the decimal when none is asked for.
+    static let defaultFixedPrecision = 6
+
+    func render(_ value: Double) -> String {
+        switch self {
+        case let .fixedPrecision(precision):
+            let digits = precision ?? Self.defaultFixedPrecision
+            return String(format: "%.\(digits)f", value)
+        }
     }
 }

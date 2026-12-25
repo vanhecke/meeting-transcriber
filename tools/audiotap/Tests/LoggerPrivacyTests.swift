@@ -9,6 +9,24 @@ final class LoggerPrivacyTests: XCTestCase {
         XCTAssertEqual(message.text, "title=<private> channel=mic count=2")
     }
 
+    func testPublicFloatFormatKeepsTheRequestedPrecision() {
+        let oneDecimal = TapLogMessage(
+            "gain=\(1.26, format: .fixed(precision: 1), privacy: .public)",
+        )
+        let twoDecimals = TapLogMessage(
+            "gain=\(1.26, format: .fixed(precision: 2), privacy: .public)",
+        )
+        XCTAssertEqual(oneDecimal.text, "gain=1.3")
+        XCTAssertEqual(twoDecimals.text, "gain=1.26")
+    }
+
+    func testSensitiveAndPrivateValuesAreHidden() {
+        let message = TapLogMessage(
+            "secret=\("token", privacy: .sensitive) hidden=\("token", privacy: .private)",
+        )
+        XCTAssertEqual(message.text, "secret=<private> hidden=<private>")
+    }
+
     func testInstalledSinkReceivesTheRedactedLine() {
         let received = RecordBox()
         AudioTapLogSink.install { record in

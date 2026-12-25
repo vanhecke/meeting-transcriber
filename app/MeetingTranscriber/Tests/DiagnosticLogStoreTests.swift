@@ -101,6 +101,17 @@ final class DiagnosticLogStoreTests: XCTestCase {
             "gain=\(1.26, format: .fixed(precision: 1), privacy: .public)",
         )
         XCTAssertEqual(message.text, "gain=1.3")
+        let twoDecimals = DiagnosticLogMessage(
+            "gain=\(1.26, format: .fixed(precision: 2), privacy: .public)",
+        )
+        XCTAssertEqual(twoDecimals.text, "gain=1.26")
+    }
+
+    func testSensitiveAndPrivateValuesAreHidden() {
+        let message = DiagnosticLogMessage(
+            "secret=\("token", privacy: .sensitive) hidden=\("token", privacy: .private)",
+        )
+        XCTAssertEqual(message.text, "secret=<private> hidden=<private>")
     }
 
     func testDebugLinesStayInMemoryAndAreNotWrittenToDisk() throws {
