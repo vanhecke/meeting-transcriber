@@ -291,4 +291,166 @@ final class DiagnosticLogStoreTests: XCTestCase {
         XCTAssertLessThan(first.lowerBound, external.lowerBound)
         XCTAssertLessThan(external.lowerBound, second.lowerBound)
     }
+
+    func testFixedFloatFormatWithoutPrecisionUsesSixDecimals() {
+        let value: Float = 1.25
+        let message = DiagnosticLogMessage(
+            "gain=\(value, format: .fixed, privacy: .public)",
+        )
+        XCTAssertEqual(message.text, "gain=1.250000")
+    }
+
+    func testPreRenderedLineKeepsItsText() {
+        let rendered = "already-rendered-line"
+        XCTAssertEqual(DiagnosticLogMessage(rendered).text, rendered)
+    }
+
+    func testSecondStartWritingKeepsTheFirstDirectory() throws {
+        let first = try makeTempDirectory(prefix: "DiagnosticLogStoreFirstStart")
+        let second = try makeTempDirectory(prefix: "DiagnosticLogStoreSecondStart")
+        let store = DiagnosticLogStore()
+        try store.startWriting(to: first)
+        defer { store.stopWriting() }
+
+        try store.startWriting(to: second)
+        store.record(
+            level: "info", subsystem: AppPaths.logSubsystem, category: "t",
+            message: "after-second-start",
+        )
+        store.flush()
+
+        let firstFile = first.appendingPathComponent(PersistentDiagnosticLog.logFileName(for: Date()))
+        let secondFile = second.appendingPathComponent(PersistentDiagnosticLog.logFileName(for: Date()))
+        XCTAssertTrue(try String(contentsOf: firstFile).contains("after-second-start"))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: secondFile.path))
+    }
+
+    func testStartWritingThrowsWhenTheLogPathCannotBeOpened() throws {
+        let blocked = try makeTempDirectory(prefix: "DiagnosticLogStoreBlockedOpen")
+        let logPath = blocked.appendingPathComponent(PersistentDiagnosticLog.logFileName(for: Date()))
+        try FileManager.default.createDirectory(at: logPath, withIntermediateDirectories: true)
+
+        let store = DiagnosticLogStore()
+        XCTAssertThrowsError(try store.startWriting(to: blocked))
+
+        let recovered = try makeTempDirectory(prefix: "DiagnosticLogStoreRecoveredOpen")
+        try store.startWriting(to: recovered)
+        defer { store.stopWriting() }
+        store.record(
+            level: "info", subsystem: AppPaths.logSubsystem, category: "t",
+            message: "after-failed-start",
+        )
+        store.flush()
+
+        let text = try String(
+            contentsOf: recovered.appendingPathComponent(PersistentDiagnosticLog.logFileName(for: Date())),
+        )
+        XCTAssertTrue(text.contains("after-failed-start"), text)
+    }
+
+    func testOpenFailureOnANewDayKeepsWritingToThePreviousFile() throws {
+        let tmp = try makeTempDirectory(prefix: "DiagnosticLogStoreOpenRotateFail")
+        let day1 = try XCTUnwrap(ISO8601DateFormatter().date(from: "2026-05-04T23:50:00Z"))
+        let day2 = try XCTUnwrap(ISO8601DateFormatter().date(from: "2026-05-05T00:10:00Z"))
+        let clock = Clock(now: day1)
+        let store = DiagnosticLogStore(now: clock.current)
+        try store.startWriting(to: tmp)
+        defer { store.stopWriting() }
+
+        store.record(
+            level: "info", subsystem: AppPaths.logSubsystem, category: "t",
+            message: "before-midnight", date: day1,
+        )
+        store.flush()
+
+        let nextDayFile = tmp.appendingPathComponent("diagnostics-2026-05-05.log")
+        try FileManager.default.createDirectory(at: nextDayFile, withIntermediateDirectories: true)
+        clock.now = day2
+        store.record(
+            level: "info", subsystem: AppPaths.logSubsystem, category: "t",
+            message: "after-failed-open", date: day2,
+        )
+        store.flush()
+
+        let day1Text = try String(contentsOf: tmp.appendingPathComponent("diagnostics-2026-05-04.log"))
+        XCTAssertTrue(day1Text.contains("before-midnight"), day1Text)
+        XCTAssertTrue(day1Text.contains("after-failed-open"), day1Text)
+        XCTAssertEqual(store.snapshot(since: .distantPast).map(\.message), ["before-midnight", "after-failed-open"])
+    }
+
+    func testWriteFailureDoesNotDropTheInMemoryLine() throws {
+        let tmp = try makeTempDirectory(prefix: "DiagnosticLogStoreWriteFail")
+        let fifo = tmp.appendingPathComponent(PersistentDiagnosticLog.logFileName(for: Date()))
+        XCTAssertEqual(mkfifo(fifo.path, 0o600), 0)
+
+        let reader = FileDescriptorBox()
+        let readerOpened = DispatchSemaphore(value: 0)
+        DispatchQueue.global().async {
+            reader.value = open(fifo.path, O_RDONLY)
+            readerOpened.signal()
+        }
+
+        let store = DiagnosticLogStore()
+        try store.startWriting(to: tmp)
+        defer { store.stopWriting() }
+        XCTAssertEqual(readerOpened.wait(timeout: .now() + 5), .success)
+        XCTAssertGreaterThanOrEqual(reader.value, 0)
+        close(reader.value)
+
+        let previous = signal(SIGPIPE, SIG_IGN)
+        defer { signal(SIGPIPE, previous) }
+
+        store.record(
+            level: "info", subsystem: AppPaths.logSubsystem, category: "t",
+            message: "after-broken-pipe",
+        )
+        store.flush()
+
+        XCTAssertEqual(store.snapshot(since: .distantPast).map(\.message), ["after-broken-pipe"])
+    }
+
+    func testChmodFailureStillLeavesTheWriterUsable() throws {
+        let tmp = try makeTempDirectory(prefix: "DiagnosticLogStoreChmodFail")
+        let logFile = tmp.appendingPathComponent(PersistentDiagnosticLog.logFileName(for: Date()))
+        try FileManager.default.createSymbolicLink(atPath: logFile.path, withDestinationPath: "/dev/null")
+
+        let store = DiagnosticLogStore()
+        try store.startWriting(to: tmp)
+        defer { store.stopWriting() }
+
+        store.record(
+            level: "info", subsystem: AppPaths.logSubsystem, category: "t",
+            message: "after-chmod-failure",
+        )
+        store.flush()
+
+        XCTAssertEqual(store.snapshot(since: .distantPast).map(\.message), ["after-chmod-failure"])
+    }
+
+    func testPosixErrnoUsesThePOSIXCodeAndFallsBackForOtherErrors() {
+        let store = DiagnosticLogStore()
+        XCTAssertEqual(store.posixErrno(from: POSIXError(.EACCES)), String(POSIXError.EACCES.rawValue))
+
+        let other = NSError(domain: "DiagnosticLogStoreTests", code: 7)
+        XCTAssertEqual(store.posixErrno(from: other), DiagnosticExporter.errorCode(other))
+    }
+}
+
+/// Mutable clock for the day-rotation failure path. Tests mutate `now`
+/// between records; the store reads it from the writer queue.
+private final class Clock: @unchecked Sendable {
+    var now: Date
+
+    init(now: Date) {
+        self.now = now
+    }
+
+    func current() -> Date {
+        now
+    }
+}
+
+/// Holds the FIFO reader so the background open can publish the descriptor.
+private final class FileDescriptorBox: @unchecked Sendable {
+    var value: Int32 = -1
 }
