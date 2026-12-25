@@ -40,9 +40,11 @@ import Core
         private static let binariesAcceptingNoSessionPersistence = OSAllocatedUnfairLock<Set<String>>(initialState: [])
 
         /// Last `--help` answer about `--safe-mode`, keyed the same way.
-        /// Remembered so a later `--help` that times out keeps the
-        /// restriction the CLI already advertised, including the
-        /// `--safe-mode` path a managed Mac needs.
+        /// Once a probe has been read, a later timeout or unreadable help
+        /// keeps that cached answer, including the `--safe-mode` path a
+        /// managed Mac needs. An unread probe before anything is cached
+        /// counts as not listed, so the run uses the legacy
+        /// `--strict-mcp-config` flags.
         private static let binariesSafeModeHelp = OSAllocatedUnfairLock<[String: Bool]>(initialState: [:])
 
         typealias LaunchConfiguration = (resolvedBin: String, arguments: [String], environment: [String: String])
@@ -96,6 +98,19 @@ import Core
 
         private static func cacheKey(resolvedBin: String, claudeBin: String) -> String {
             "\(resolvedBin)\u{0}\(claudeBin)"
+        }
+
+        /// Test seam for the help-cache case a live CLI cannot reach on its
+        /// own: a remembered yes for `--no-session-persistence`, and no
+        /// `--safe-mode` answer yet.
+        package static func cacheSessionYesWithoutSafeModeHelpForTests(claudeBin: String) {
+            let key = cacheKey(resolvedBin: resolveClaudePath(claudeBin), claudeBin: claudeBin)
+            _ = binariesAcceptingNoSessionPersistence.withLock { keys in
+                keys.insert(key)
+            }
+            _ = binariesSafeModeHelp.withLock { answers in
+                answers.removeValue(forKey: key)
+            }
         }
 
         /// What `--help` says about the flag.

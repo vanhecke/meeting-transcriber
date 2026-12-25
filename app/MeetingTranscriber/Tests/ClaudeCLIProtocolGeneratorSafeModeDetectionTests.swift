@@ -47,6 +47,24 @@
             XCTAssertFalse(ClaudeCLIProtocolGenerator.helpListsSafeMode(
                 "  --strict-mcp-config                   Only use MCP servers from --mcp-config",
             ))
+            XCTAssertFalse(ClaudeCLIProtocolGenerator.helpListsSafeMode(
+                "  --safe-mode-foo                       Not the safe-mode flag",
+            ))
+        }
+
+        /// Session persistence already cached, `--safe-mode` not yet
+        /// answered, and this probe unreadable: keep the session flag and
+        /// fall back to the legacy `--strict-mcp-config` restriction.
+        func testAnUnreadProbeBeforeSafeModeIsCachedUsesLegacyFlags() async throws {
+            let cli = try makeCLI(listsSafeMode: true, helpReadable: false)
+            ClaudeCLIProtocolGenerator.cacheSessionYesWithoutSafeModeHelpForTests(claudeBin: cli)
+
+            let result = try await generate(claudeBin: cli)
+
+            XCTAssertTrue(result.contains("[--no-session-persistence]"), "arguments were: \(result)")
+            XCTAssertTrue(result.contains("[--tools][][--strict-mcp-config]"), "arguments were: \(result)")
+            XCTAssertFalse(result.contains("[--safe-mode]"), "arguments were: \(result)")
+            XCTAssertFalse(result.contains("[--disallowedTools]"), "arguments were: \(result)")
         }
 
         /// A CLI whose `--help` lists `--safe-mode` gets the managed-Mac
@@ -122,10 +140,18 @@
         /// `--safe-mode`. A run records `CLAUDE_CODE_SAFE_MODE`, refuses
         /// `--strict-mcp-config` with the managed-Mac message when asked,
         /// and otherwise replies with every argument in brackets.
-        private func makeCLI(listsSafeMode: Bool, refusesStrictMCPConfig: Bool = false) throws -> String {
+        private func makeCLI(
+            listsSafeMode: Bool, refusesStrictMCPConfig: Bool = false, helpReadable: Bool = true,
+        ) throws -> String {
             let safeModeHelp = listsSafeMode
                 ? "printf '%s\\n' '  --safe-mode  Start in safe mode'"
                 : ":"
+            let helpBody = helpReadable
+                ? """
+                printf '%s\\n' '  --no-session-persistence  Disable session persistence'
+                \(safeModeHelp)
+                """
+                : "printf '\\377\\n'"
             let refuse = refusesStrictMCPConfig
                 ? """
                 for arg in "$@"; do
@@ -138,8 +164,7 @@
                 : ""
             return try makeExecutableScript(in: folder, name: "claude", body: """
             if [ "$1" = "--help" ]; then
-                printf '%s\\n' '  --no-session-persistence  Disable session persistence'
-                \(safeModeHelp)
+                \(helpBody)
                 exit 0
             fi
             printf '%s\\n' "$\(ClaudeCLIProtocolGenerator.safeModeVariable)" > '\(envPath)'

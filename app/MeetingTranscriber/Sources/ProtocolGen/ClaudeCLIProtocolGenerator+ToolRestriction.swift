@@ -15,16 +15,19 @@
     /// `--help`. A CLI that lists `--safe-mode` gets
     /// `--tools "" --disallowedTools "mcp__*" --safe-mode`. That combination
     /// is what a managed Mac needs: an enterprise MCP config
-    /// (`managed-mcp.json`) makes Claude Code refuse `--strict-mcp-config`,
-    /// and `--safe-mode` plus `--disallowedTools "mcp__*"` keeps those
-    /// servers from starting. A CLI whose `--help` does not list
-    /// `--safe-mode` (Claude Code 2.1.165, for one) keeps
-    /// `--strict-mcp-config`, which drops every MCP server not given with
-    /// `--mcp-config`, which this app passes none of. Neither path changes
-    /// which settings, credentials or environment the CLI reads, so a CLI
-    /// routed through the user's own settings (API key, proxy) keeps
-    /// working. `CLAUDE_CODE_SAFE_MODE=1` stays in the environment either
-    /// way.
+    /// (`managed-mcp.json`) makes Claude Code refuse `--strict-mcp-config`.
+    /// Measured with a managed MCP config: CLI 2.1.354 answered
+    /// `tools: []`, `mcp_servers: []` and `is_error: false`; CLI 2.1.173
+    /// and 2.1.358, with a stand-in for the API, did not start the managed
+    /// test server and offered the model no tool. Whether `mcp__*` is
+    /// documented wildcard behaviour or only observed was not checked. A
+    /// CLI whose `--help` does not list `--safe-mode` (Claude Code 2.1.165,
+    /// for one) keeps `--strict-mcp-config`, which drops every MCP server
+    /// not given with `--mcp-config`, which this app passes none of.
+    /// Neither path changes which settings, credentials or environment the
+    /// CLI reads, so a CLI routed through the user's own settings (API
+    /// key, proxy) keeps working. `CLAUDE_CODE_SAFE_MODE=1` stays in the
+    /// environment either way.
     ///
     /// A CLI older than these options refuses them as unknown. Unlike
     /// `noSessionPersistenceFlag`, there is no second run without them: that
@@ -62,8 +65,23 @@
                 + "Update the Claude CLI and try again. The CLI said: \(cliMessage)"
         }
 
+        /// Whether `--help` lists `--safe-mode` as its own flag. A longer
+        /// name such as `--safe-mode-foo` does not count.
         static func helpListsSafeMode(_ help: String) -> Bool {
-            help.contains(safeModeFlag)
+            var search = help.startIndex
+            while let range = help.range(of: safeModeFlag, range: search ..< help.endIndex) {
+                let beforeOK = range.lowerBound == help.startIndex
+                    || !isOptionNameCharacter(help[help.index(before: range.lowerBound)])
+                let afterOK = range.upperBound == help.endIndex
+                    || !isOptionNameCharacter(help[range.upperBound])
+                if beforeOK, afterOK { return true }
+                search = range.upperBound
+            }
+            return false
+        }
+
+        private static func isOptionNameCharacter(_ character: Character) -> Bool {
+            character.isLetter || character.isNumber || character == "-" || character == "_"
         }
     }
 
