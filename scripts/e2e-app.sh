@@ -5474,12 +5474,19 @@ _qf_has_streamer() { [ -n "$(_qf_streamers_of "$1")" ]; }
 _QF_OSA_BOUND_S=60
 _qf_quit() { run_bounded "$_QF_OSA_BOUND_S" osascript -e "tell application id \"$DEV_BUNDLE_ID\" to quit"; }
 
-# Today's persistent diagnostic file exists and has grown a line since launch.
-# The app writes it in-process; a `log stream` child would mean an older build.
+# Today's persistent diagnostic file exists and carries a line from the
+# process this lane just launched. A leftover file from an earlier run of
+# the same day is not enough. The app writes it in-process; a `log stream`
+# child would mean an older build.
 _qf_diag_file() {
     printf '%s/Library/Logs/MeetingTranscriber/diagnostics-%s.log' "$HOME" "$(date -u +%Y-%m-%d)"
 }
-_qf_has_diag_file() { [ -s "$(_qf_diag_file)" ]; }
+_qf_has_diag_file() {
+    local file pid
+    file="$(_qf_diag_file)"
+    pid="$(_qf_app_pid)"
+    [ -n "$pid" ] && [ -s "$file" ] && grep -qF "[${pid}]:" "$file"
+}
 _qf_assert_one_streamer() {
     local label="$1" app_pid pids
     app_pid="$(_qf_app_pid)"

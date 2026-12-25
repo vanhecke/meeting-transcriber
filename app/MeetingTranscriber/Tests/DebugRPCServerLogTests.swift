@@ -6,7 +6,7 @@
     import XCTest
 
     /// `GET /log`: the debug route that hands a driver script the app's own
-    /// recent unified-log entries, so a driver script can read the capture
+    /// recent diagnostic-log entries, so a driver script can read the capture
     /// log over the API instead of through `log show`.
     final class DebugRPCServerLogTests: XCTestCase {
         private static let token = "log-route-token"
@@ -198,8 +198,8 @@
             XCTAssertEqual(reader.calls.count, 2, "the refused request did not read the store")
         }
 
-        /// `OSLogStore.getEntries` can take seconds over a long-running process;
-        /// on the main actor that would freeze the app's UI for as long.
+        /// A snapshot of a long-running process can take long enough that
+        /// reading it on the main actor would freeze the app's UI.
         @MainActor
         func testTheReaderRunsOffTheMainThread() async throws {
             let reader = RecordingReader(entries: [])
@@ -307,14 +307,16 @@
         func testTheDefaultServerReadsThisProcessesOwnLog() async throws {
             let server = DebugRPCServer(port: 0, token: Self.token) { try RPCStateSnapshot.empty.jsonData() }
             let marker = "log-route-marker-\(UUID().uuidString)"
+            let secret = "Speaker A \(UUID().uuidString)"
             Logger(subsystem: AppPaths.logSubsystem, category: "DebugRPCServerLogTests")
-                .error("\(marker, privacy: .public) mine <private>")
+                .error("\(marker, privacy: .public) mine \(secret, privacy: .private)")
             Logger(subsystem: "com.example.foreign", category: "DebugRPCServerLogTests")
                 .error("\(marker, privacy: .public) theirs")
 
             let response = await server.route(get("/log?since=30"))
             let body = String(bytes: response.body, encoding: .utf8) ?? ""
             XCTAssertEqual(response.status, 200, body)
+            XCTAssertFalse(body.contains(secret), body)
             let found = try decode(response).entries.filter { $0.message.contains(marker) }
             XCTAssertEqual(found.map(\.message), ["\(marker) mine <private>"])
             XCTAssertEqual(found.first?.subsystem, AppPaths.logSubsystem)
