@@ -5,7 +5,7 @@ import Core
     import os
     import UniformTypeIdentifiers
 
-    private let logger = Core.AppLogger(subsystem: AppPaths.logSubsystem, category: "UploadStore")
+    private let logger = Logger(subsystem: AppPaths.logSubsystem, category: "UploadStore")
 
     /// Where the body of one `POST /v1/upload` is written while it arrives.
     /// `finish` and `discard` are the only ways a sink ends; whichever comes

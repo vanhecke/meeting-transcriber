@@ -2,7 +2,7 @@ import Core
 import Foundation
 import os
 
-private let logger = Core.AppLogger(subsystem: AppPaths.logSubsystem, category: "ModelWarmupQueue")
+private let logger = Logger(subsystem: AppPaths.logSubsystem, category: "ModelWarmupQueue")
 
 /// Serial gate that runs model warm-up loads one at a time, FIFO.
 ///

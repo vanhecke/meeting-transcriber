@@ -3,7 +3,7 @@ import Core
 import Foundation
 import os
 
-private let logger = Core.AppLogger(subsystem: AppPaths.logSubsystem, category: "NemotronCaptions")
+private let logger = Logger(subsystem: AppPaths.logSubsystem, category: "NemotronCaptions")
 
 // MARK: - Seams
 

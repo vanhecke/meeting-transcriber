@@ -3,7 +3,7 @@ import Core
 import Foundation
 import os.log
 
-private let logger = Core.AppLogger(subsystem: AppPaths.logSubsystem, category: "KeptRecordingCodecProbe")
+private let logger = Logger(subsystem: AppPaths.logSubsystem, category: "KeptRecordingCodecProbe")
 
 /// Whether this Mac can write the lossless container kept recordings are
 /// compressed to. Found out once per launch by `KeptRecordingCodecProbe`,

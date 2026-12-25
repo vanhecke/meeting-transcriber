@@ -73,7 +73,7 @@ final class DiagnosticLogStoreTests: XCTestCase {
 
     func testAppLoggerRecordsPrivateMarkerWithoutTheSecret() {
         let store = DiagnosticLogStore()
-        let logger = Core.AppLogger(
+        let logger = Logger(
             subsystem: AppPaths.logSubsystem, category: "DiagnosticLogStoreTests", store: store,
         )
         logger.error("visible <private>")
@@ -83,7 +83,7 @@ final class DiagnosticLogStoreTests: XCTestCase {
 
     func testUnannotatedStringIsPrivateAndPublicStringStaysVisible() {
         let store = DiagnosticLogStore()
-        let logger = Core.AppLogger(
+        let logger = Logger(
             subsystem: AppPaths.logSubsystem, category: "DiagnosticLogStoreTests", store: store,
         )
         let secret = "meeting-title-secret"
@@ -203,7 +203,7 @@ final class DiagnosticLogStoreTests: XCTestCase {
         defer { AudioTapLogSink.install(nil) }
 
         let marker = "tap-sink-\(UUID().uuidString)"
-        TapLogger(subsystem: "com.meetingtranscriber.audiotap", category: "DiagnosticLogStoreTests")
+        AudioTapLib.Logger(subsystem: "com.meetingtranscriber.audiotap", category: "DiagnosticLogStoreTests")
             .info("tap \(marker, privacy: .public) secret=\("hidden-title")")
 
         XCTAssertEqual(

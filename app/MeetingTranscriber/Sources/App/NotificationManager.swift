@@ -5,7 +5,7 @@ import os.log
 import Pipeline
 import UserNotifications
 
-private let logger = Core.AppLogger(subsystem: AppPaths.logSubsystem, category: "NotificationManager")
+private let logger = Logger(subsystem: AppPaths.logSubsystem, category: "NotificationManager")
 
 /// Sends macOS notifications for meeting state transitions. Marked
 /// `@unchecked Sendable` because:

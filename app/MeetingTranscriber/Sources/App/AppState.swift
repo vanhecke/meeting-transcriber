@@ -245,7 +245,7 @@ final class AppState {
         do {
             persistentLogStreamer = try PersistentDiagnosticLog.startForToday(in: directory)
         } catch {
-            Core.AppLogger(subsystem: AppPaths.logSubsystem, category: "AppState")
+            Logger(subsystem: AppPaths.logSubsystem, category: "AppState")
                 .error("persistent_log_writer_failed_to_start error=\(error.localizedDescription, privacy: .public)")
             persistentLogStreamer = nil
         }

@@ -307,9 +307,9 @@
         func testTheDefaultServerReadsThisProcessesOwnLog() async throws {
             let server = DebugRPCServer(port: 0, token: Self.token) { try RPCStateSnapshot.empty.jsonData() }
             let marker = "log-route-marker-\(UUID().uuidString)"
-            Core.AppLogger(subsystem: AppPaths.logSubsystem, category: "DebugRPCServerLogTests")
+            Logger(subsystem: AppPaths.logSubsystem, category: "DebugRPCServerLogTests")
                 .error("\(marker, privacy: .public) mine <private>")
-            Core.AppLogger(subsystem: "com.example.foreign", category: "DebugRPCServerLogTests")
+            Logger(subsystem: "com.example.foreign", category: "DebugRPCServerLogTests")
                 .error("\(marker, privacy: .public) theirs")
 
             let response = await server.route(get("/log?since=30"))

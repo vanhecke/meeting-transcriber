@@ -1,7 +1,7 @@
 import Foundation
 import os.log
 
-private let logger = TapLogger(subsystem: "com.meetingtranscriber.audiotap", category: "MicCapture")
+private let logger = Logger(subsystem: "com.meetingtranscriber.audiotap", category: "MicCapture")
 
 /// The gain a recording's raw-array boost earned on one input device
 /// (`MicRawArrayGain.earnedGainDB`), for the app to remember and hand back

@@ -3,7 +3,7 @@ import Foundation
 import os.log
 import ProtocolGen
 
-private let logger = Core.AppLogger(subsystem: AppPaths.logSubsystem, category: "PipelineQueue")
+private let logger = Logger(subsystem: AppPaths.logSubsystem, category: "PipelineQueue")
 
 /// One settings read supplies the destination and output policy for an export.
 package struct NotionExportConfiguration {

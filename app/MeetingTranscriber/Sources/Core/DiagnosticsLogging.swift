@@ -24,10 +24,10 @@ package protocol DiagnosticsLogging: Sendable {
 /// reads the persistent file `AppLogger` writes, which does not need that
 /// access.
 package struct OSLogDiagnostics: DiagnosticsLogging {
-    private let logger: AppLogger
+    private let logger: Logger
 
     package init(category: String) {
-        logger = AppLogger(subsystem: AppPaths.logSubsystem, category: category)
+        logger = Logger(subsystem: AppPaths.logSubsystem, category: category)
     }
 
     package func notice(_ line: String) {

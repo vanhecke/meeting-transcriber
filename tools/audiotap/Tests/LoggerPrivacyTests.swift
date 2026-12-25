@@ -1,7 +1,7 @@
 @testable import AudioTapLib
 import XCTest
 
-final class TapLoggerPrivacyTests: XCTestCase {
+final class LoggerPrivacyTests: XCTestCase {
     func testUnannotatedStringIsPrivateAndPublicStringStaysVisible() {
         let message = TapLogMessage(
             "title=\("meeting-title") channel=\("mic", privacy: .public) count=\(2)",
@@ -16,7 +16,7 @@ final class TapLoggerPrivacyTests: XCTestCase {
         }
         defer { AudioTapLogSink.install(nil) }
 
-        TapLogger(subsystem: "com.meetingtranscriber.audiotap", category: "TapLoggerPrivacyTests")
+        Logger(subsystem: "com.meetingtranscriber.audiotap", category: "LoggerPrivacyTests")
             .info("device=\("Built-in Microphone")")
 
         XCTAssertEqual(received.messages, ["device=<private>"])

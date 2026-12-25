@@ -302,7 +302,7 @@ final class PersistentDiagnosticLogTests: XCTestCase {
         )
     }
 
-    /// A line logged through `Core.AppLogger` lands in today's file without any
+    /// A line logged through `Logger` lands in today's file without any
     /// unified-log read. This is the path a standard user depends on.
     func test_streamer_writesAppLoggerLinesToTodaysFile() throws {
         let tmp = try makeTempDirectory(prefix: "StreamerAppLogger")
@@ -312,7 +312,7 @@ final class PersistentDiagnosticLogTests: XCTestCase {
         defer { streamer.stop() }
 
         let marker = "diag-store-\(UUID().uuidString)"
-        Core.AppLogger(subsystem: AppPaths.logSubsystem, category: "PersistentDiagnosticLogTests", store: store)
+        Logger(subsystem: AppPaths.logSubsystem, category: "PersistentDiagnosticLogTests", store: store)
             .error("\(marker, privacy: .public)")
         store.flush()
 

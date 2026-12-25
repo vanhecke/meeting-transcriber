@@ -147,13 +147,13 @@ enum TapLogRedaction {
 
 /// Capture-library logger: unified log plus `AudioTapLogSink` when the app
 /// has installed one. Private interpolations are written as `<private>`.
-struct TapLogger: Sendable {
-    private let logger: Logger
+struct Logger: Sendable {
+    private let logger: os.Logger
     let subsystem: String
     let category: String
 
     init(subsystem: String, category: String) {
-        logger = Logger(subsystem: subsystem, category: category)
+        logger = os.Logger(subsystem: subsystem, category: category)
         self.subsystem = subsystem
         self.category = category
     }

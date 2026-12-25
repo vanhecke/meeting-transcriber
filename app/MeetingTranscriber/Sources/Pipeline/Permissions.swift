@@ -7,7 +7,7 @@ import CoreGraphics
 import Foundation
 import os
 
-private let logger = Core.AppLogger(subsystem: AppPaths.logSubsystem, category: "Permissions")
+private let logger = Logger(subsystem: AppPaths.logSubsystem, category: "Permissions")
 
 package enum Permissions {
     /// Bridge the C global `kAXTrustedCheckOptionPrompt` once at type init.

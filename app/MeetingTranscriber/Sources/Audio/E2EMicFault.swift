@@ -46,7 +46,7 @@ import Core
                 return .withholdingBuffers(after: deliverySecondsBeforeStall)
 
             case let other?:
-                Core.AppLogger(subsystem: AppPaths.logSubsystem, category: "E2EMicFault").error(
+                Logger(subsystem: AppPaths.logSubsystem, category: "E2EMicFault").error(
                     "[debug-fault] unknown \(environmentKey, privacy: .public)=\(other, privacy: .public), injecting no fault",
                 )
                 return nil

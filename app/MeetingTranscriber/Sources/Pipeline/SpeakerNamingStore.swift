@@ -3,7 +3,7 @@ import Foundation
 import os.log
 import ProtocolGen
 
-private let logger = Core.AppLogger(subsystem: AppPaths.logSubsystem, category: "SpeakerNamingStore")
+private let logger = Logger(subsystem: AppPaths.logSubsystem, category: "SpeakerNamingStore")
 
 /// Disk persistence for a job's speaker-naming sidecars, keyed by a per-job
 /// `slug`. Pure I/O over a single `outputDir` (the protocol output folder) —

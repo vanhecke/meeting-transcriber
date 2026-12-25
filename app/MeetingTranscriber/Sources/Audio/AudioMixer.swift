@@ -6,7 +6,7 @@ import Core
 import Foundation
 import os.log
 
-private let logger = Core.AppLogger(subsystem: AppPaths.logSubsystem, category: "AudioMixer")
+private let logger = Logger(subsystem: AppPaths.logSubsystem, category: "AudioMixer")
 
 /// Audio mixing, echo suppression, mute masking, and resampling utilities.
 package enum AudioMixer {

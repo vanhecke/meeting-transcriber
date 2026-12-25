@@ -5,7 +5,7 @@ import Core
     import os.log
     import Pipeline
 
-    private let logger = Core.AppLogger(subsystem: AppPaths.logSubsystem, category: "DebugRPCServer")
+    private let logger = Logger(subsystem: AppPaths.logSubsystem, category: "DebugRPCServer")
 
     /// What `POST /v1/upload` needs from the app, wired in
     /// `AppState.buildDebugRPCServer`. Without a `store`, the default, the

@@ -5,7 +5,7 @@ import Core
     import Foundation
     import os.log
 
-    private let logger = Core.AppLogger(subsystem: AppPaths.logSubsystem, category: "ClaudeCLIProtocolGenerator")
+    private let logger = Logger(subsystem: AppPaths.logSubsystem, category: "ClaudeCLIProtocolGenerator")
 
     /// Claude CLI implementation that generates protocols via subprocess.
     package struct ClaudeCLIProtocolGenerator: ProtocolGenerating {

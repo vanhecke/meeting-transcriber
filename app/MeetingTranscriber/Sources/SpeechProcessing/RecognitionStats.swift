@@ -2,7 +2,7 @@ import Core
 import Foundation
 import os.log
 
-private let logger = Core.AppLogger(subsystem: AppPaths.logSubsystem, category: "RecognitionStats")
+private let logger = Logger(subsystem: AppPaths.logSubsystem, category: "RecognitionStats")
 
 /// What the user did with the matcher's auto-name suggestion for one speaker label.
 package enum RecognitionAction: String, Codable, CaseIterable {

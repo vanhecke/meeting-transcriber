@@ -2,7 +2,7 @@ import Core
 import Foundation
 import os
 
-private let logger = Core.AppLogger(subsystem: AppPaths.logSubsystem, category: "WhisperKitModelMigration")
+private let logger = Logger(subsystem: AppPaths.logSubsystem, category: "WhisperKitModelMigration")
 
 /// Moves WhisperKit models that earlier builds downloaded into
 /// `Documents/huggingface` over to `WhisperKitLocalSnapshot.downloadBase` (why the

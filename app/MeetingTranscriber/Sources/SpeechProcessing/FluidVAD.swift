@@ -4,7 +4,7 @@ import FluidAudio
 import Foundation
 import os.log
 
-private let logger = Core.AppLogger(subsystem: AppPaths.logSubsystem, category: "FluidVAD")
+private let logger = Logger(subsystem: AppPaths.logSubsystem, category: "FluidVAD")
 
 // MARK: - VADConfig
 

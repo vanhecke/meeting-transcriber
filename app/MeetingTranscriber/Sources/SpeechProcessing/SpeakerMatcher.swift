@@ -9,7 +9,7 @@ import Core
 import Foundation
 import os.log
 
-private let logger = Core.AppLogger(subsystem: AppPaths.logSubsystem, category: "SpeakerMatcher")
+private let logger = Logger(subsystem: AppPaths.logSubsystem, category: "SpeakerMatcher")
 
 package class SpeakerMatcher {
     private let dbPath: URL

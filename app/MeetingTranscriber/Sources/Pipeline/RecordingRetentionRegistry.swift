@@ -2,7 +2,7 @@ import Core
 import Foundation
 import os.log
 
-private let logger = Core.AppLogger(subsystem: AppPaths.logSubsystem, category: "RecordingRetentionRegistry")
+private let logger = Logger(subsystem: AppPaths.logSubsystem, category: "RecordingRetentionRegistry")
 
 /// File-backed list of the recordings the pipeline relocated into the output
 /// folder, the only thing the retention cleaner ever deletes from.

@@ -4,7 +4,7 @@ import FluidAudio
 import Foundation
 import os.log
 
-private let logger = Core.AppLogger(subsystem: AppPaths.logSubsystem, category: "LiveSpeakerMatcher")
+private let logger = Logger(subsystem: AppPaths.logSubsystem, category: "LiveSpeakerMatcher")
 
 /// Protocol-injection seam so `LiveTranscriptionController` can take a
 /// fake matcher in tests (returns canned names without loading a real

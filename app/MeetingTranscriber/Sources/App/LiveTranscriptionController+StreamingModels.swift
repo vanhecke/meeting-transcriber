@@ -4,7 +4,7 @@ import Foundation
 import os
 import SpeechProcessing
 
-private let logger = Core.AppLogger(subsystem: AppPaths.logSubsystem, category: "LiveTranscription")
+private let logger = Logger(subsystem: AppPaths.logSubsystem, category: "LiveTranscription")
 
 // The streaming caption models (Nemotron, Parakeet EOU): which set a controller
 // loads, how its files are downloaded ahead of `prepare()` without two controllers

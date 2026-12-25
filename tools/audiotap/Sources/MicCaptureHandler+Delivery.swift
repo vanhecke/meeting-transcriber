@@ -2,7 +2,7 @@
 import Foundation
 import os.log
 
-private let logger = TapLogger(subsystem: "com.meetingtranscriber.audiotap", category: "MicCapture")
+private let logger = Logger(subsystem: "com.meetingtranscriber.audiotap", category: "MicCapture")
 
 /// The delivery watch (issue #1107): an engine that keeps delivering after its
 /// device went away, with neither notification to say so. Judged at the

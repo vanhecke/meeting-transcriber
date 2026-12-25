@@ -2,7 +2,7 @@ import Core
 import Foundation
 import os.log
 
-private let logger = Core.AppLogger(subsystem: AppPaths.logSubsystem, category: "TerminalJobStore")
+private let logger = Logger(subsystem: AppPaths.logSubsystem, category: "TerminalJobStore")
 
 /// File-backed store of recent finished-job statuses, keyed by jobID with a
 /// bounded FIFO so it can't grow without limit.

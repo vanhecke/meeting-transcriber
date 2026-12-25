@@ -10,7 +10,7 @@ import os.log
 /// read the unified log back, so the store is the source for Export
 /// Diagnostics and `GET /log`.
 package struct AppLogger: Sendable {
-    private let logger: Logger
+    private let logger: os.Logger
     package let subsystem: String
     package let category: String
     private let store: DiagnosticLogStore
@@ -20,7 +20,7 @@ package struct AppLogger: Sendable {
         category: String,
         store: DiagnosticLogStore = .shared,
     ) {
-        logger = Logger(subsystem: subsystem, category: category)
+        logger = os.Logger(subsystem: subsystem, category: category)
         self.subsystem = subsystem
         self.category = category
         self.store = store
