@@ -15,8 +15,10 @@ import Core
         let message: String
     }
 
-    /// The body of `GET /log`: the entries, oldest first, and whether `limit`
-    /// cut older ones off.
+    /// The body of `GET /log`: the entries, oldest first, and whether older
+    /// ones in the requested window are missing. `truncated` is set when
+    /// `limit` cut them, or when `DiagnosticLogStore` has dropped a line
+    /// whose date is not before `since`.
     struct RPCLogResponse: Encodable {
         let entries: [RPCLogEntry]
         let truncated: Bool
@@ -59,6 +61,30 @@ import Core
         }
     }
 
+    /// Holds the newest dropped-line date for the `GET /log` walk in flight.
+    /// `LogReader` stays `Void` so this route does not change the default
+    /// argument of `DebugRPCServer.init`.
+    final class LogDropReport: @unchecked Sendable {
+        private let lock = NSLock()
+        private var date: Date?
+
+        func set(_ value: Date?) {
+            lock.lock()
+            date = value
+            lock.unlock()
+        }
+
+        func get() -> Date? {
+            lock.lock()
+            defer { lock.unlock() }
+            return date
+        }
+    }
+
+    enum LogReadDrop {
+        @TaskLocal static var report: LogDropReport?
+    }
+
     /// Collects what `GET /log` returns from the entries a reader hands it:
     /// the app's own subsystems only, from `since` on, and of those the
     /// newest `limit`, oldest first. Filtering before keeping is what stops a
@@ -86,6 +112,13 @@ import Core
             RPCLogResponse(entries: Array(held.suffix(limit)), truncated: accepted > limit)
         }
 
+        /// True when the store dropped a line whose date is still inside the
+        /// requested window: `since` is not after that newest dropped date.
+        static func windowMissesDroppedLines(since: Date, newestDropped: Date?) -> Bool {
+            guard let newestDropped else { return false }
+            return since <= newestDropped
+        }
+
         /// `com.meetingtranscriber` and its children (`.audiotap`), not a
         /// lookalike such as `com.meetingtranscriberx`.
         static func isAppLogSubsystem(_ subsystem: String) -> Bool {
@@ -96,7 +129,9 @@ import Core
     extension DebugRPCServer {
         /// Hands `visit` the entries from `since` on, oldest first, one at a
         /// time, so the caller decides what to keep. The production reader is
-        /// `diagnosticLogReader`; tests inject their own.
+        /// `diagnosticLogReader`; tests inject their own. A reader that knows
+        /// the store dropped lines reports that through
+        /// `reportNewestDroppedLogDate`.
         package typealias LogReader = @Sendable (_ since: Date, _ visit: (RPCLogEntry) -> Void) throws -> Void
 
         /// `GET /log` handler. Debug only and deliberately not under `/v1`:
@@ -128,10 +163,21 @@ import Core
             let since = Date().addingTimeInterval(-query.sinceSeconds)
             let reader = logReader
             let outcome = await Task.detached(priority: .utility) { () -> Result<Data, any Error> in
-                Result {
-                    var collector = RPCLogCollector(since: since, limit: query.limit)
-                    try reader(since) { collector.add($0) }
-                    return try Self.logEncoder.encode(collector.response)
+                let report = LogDropReport()
+                return LogReadDrop.$report.withValue(report) {
+                    Result {
+                        var collector = RPCLogCollector(since: since, limit: query.limit)
+                        try reader(since) { collector.add($0) }
+                        let collected = collector.response
+                        let droppedInWindow = RPCLogCollector.windowMissesDroppedLines(
+                            since: since, newestDropped: report.get(),
+                        )
+                        let response = RPCLogResponse(
+                            entries: collected.entries,
+                            truncated: collected.truncated || droppedInWindow,
+                        )
+                        return try Self.logEncoder.encode(response)
+                    }
                 }
             }.value
             switch outcome {
@@ -153,12 +199,32 @@ import Core
         /// lines `Logger` recorded. The diagnostics export reads the same
         /// lines from the persistent file (`DiagnosticExporter`).
         nonisolated static let diagnosticLogReader: LogReader = { since, visit in
-            for entry in DiagnosticLogStore.shared.snapshot(since: since) {
+            reportNewestDroppedLogDate(
+                readDiagnosticLog(store: .shared, since: since, visit: visit),
+            )
+        }
+
+        /// Records the newest line the current `GET /log` walk's store has
+        /// dropped. No-op outside that walk.
+        nonisolated static func reportNewestDroppedLogDate(_ date: Date?) {
+            LogReadDrop.report?.set(date)
+        }
+
+        /// Reads `store` for `GET /log`. Tests pass a store of their own so
+        /// eviction in this process cannot change another test's `truncated`.
+        nonisolated static func readDiagnosticLog(
+            store: DiagnosticLogStore,
+            since: Date,
+            visit: (RPCLogEntry) -> Void,
+        ) -> Date? {
+            let read = store.read(since: since)
+            for entry in read.entries {
                 visit(RPCLogEntry(
                     date: entry.date, level: entry.level,
                     subsystem: entry.subsystem, category: entry.category, message: entry.message,
                 ))
             }
+            return read.newestDroppedDate
         }
 
         nonisolated private static let logDateStyle = Date.ISO8601FormatStyle(includingFractionalSeconds: true)

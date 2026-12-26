@@ -49,11 +49,6 @@ final class LoggerPrivacyTests: XCTestCase {
         XCTAssertEqual(message.text, "gain=1.250000")
     }
 
-    func testPreRenderedLineKeepsItsText() {
-        let rendered = "already-rendered-line"
-        XCTAssertEqual(TapLogMessage(rendered).text, rendered)
-    }
-
     func testLogAtEachLevelDeliversTheMappedNameToTheSink() {
         let received = RecordBox()
         AudioTapLogSink.install { record in

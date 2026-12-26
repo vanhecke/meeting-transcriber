@@ -155,6 +155,85 @@
             XCTAssertTrue(body.truncated)
         }
 
+        func testWindowMissesDroppedLinesWhenSinceIsBeforeOrEqualToTheNewestDrop() {
+            let dropped = Date()
+            XCTAssertTrue(
+                RPCLogCollector.windowMissesDroppedLines(
+                    since: dropped.addingTimeInterval(-1), newestDropped: dropped,
+                ),
+            )
+            XCTAssertTrue(
+                RPCLogCollector.windowMissesDroppedLines(since: dropped, newestDropped: dropped),
+            )
+            XCTAssertFalse(
+                RPCLogCollector.windowMissesDroppedLines(
+                    since: dropped.addingTimeInterval(1), newestDropped: dropped,
+                ),
+            )
+            XCTAssertFalse(
+                RPCLogCollector.windowMissesDroppedLines(since: dropped, newestDropped: nil),
+            )
+        }
+
+        /// A line the store dropped is missing from the window when `since`
+        /// is not after that line's date, even if the remaining entries fit
+        /// in `limit`.
+        @MainActor
+        func testRouteSetsTruncatedWhenSinceIsNotAfterTheNewestDroppedLine() async throws {
+            let dropped = Date()
+            let kept = entry("kept", at: dropped.addingTimeInterval(1))
+            let reader = RecordingReader(entries: [kept], newestDropped: dropped)
+            let server = makeServer(reader)
+
+            let before = await server.route(get("/log?since=60&limit=10"))
+            XCTAssertTrue(try decode(before).truncated)
+        }
+
+        @MainActor
+        func testRouteLeavesTruncatedFalseWhenSinceIsAfterTheNewestDroppedLine() async throws {
+            let dropped = Date().addingTimeInterval(-120)
+            let kept = entry("kept", at: Date())
+            let reader = RecordingReader(entries: [kept], newestDropped: dropped)
+            let server = makeServer(reader)
+
+            let response = await server.route(get("/log?since=30&limit=10"))
+            let body = try decode(response)
+            XCTAssertEqual(body.entries.map(\.message), ["kept"])
+            XCTAssertFalse(body.truncated)
+        }
+
+        /// The production reader reports the store's newest dropped date, so
+        /// replacing that return with nil would leave `truncated` false.
+        @MainActor
+        func testTheProductionReaderSetsTruncatedWhenTheStoreDroppedALineInTheWindow() async throws {
+            let store = DiagnosticLogStore()
+            let start = Date()
+            let cap = DiagnosticLogStore.memoryCapacity
+            for i in 0 ..< (2 * cap) {
+                store.record(
+                    level: "info",
+                    subsystem: AppPaths.logSubsystem,
+                    category: "DebugRPCServerLogTests",
+                    message: "line-\(i)",
+                    date: start.addingTimeInterval(Double(i) / 1000),
+                )
+            }
+            let server = DebugRPCServer(
+                port: 0, token: Self.token, snapshot: { try RPCStateSnapshot.empty.jsonData() },
+                logReader: { since, visit in
+                    DebugRPCServer.reportNewestDroppedLogDate(
+                        DebugRPCServer.readDiagnosticLog(store: store, since: since, visit: visit),
+                    )
+                },
+            )
+
+            let response = await server.route(get("/log?since=3600&limit=5000"))
+            let body = try decode(response)
+            XCTAssertEqual(body.entries.count, cap)
+            XCTAssertEqual(body.entries.first?.message, "line-\(cap)")
+            XCTAssertTrue(body.truncated)
+        }
+
         @MainActor
         func testRouteHandsTheReaderACutoffSinceSecondsAgo() async throws {
             let reader = RecordingReader(entries: [])
@@ -412,12 +491,19 @@
         private let entries: [RPCLogEntry]
         private let failure: NSError?
         private let gate: Gate?
+        private let newestDropped: Date?
         private let recorded = OSAllocatedUnfairLock<[Call]>(initialState: [])
 
-        init(entries: [RPCLogEntry], failure: NSError? = nil, gate: Gate? = nil) {
+        init(
+            entries: [RPCLogEntry],
+            failure: NSError? = nil,
+            gate: Gate? = nil,
+            newestDropped: Date? = nil,
+        ) {
             self.entries = entries
             self.failure = failure
             self.gate = gate
+            self.newestDropped = newestDropped
         }
 
         var calls: [Call] {
@@ -431,6 +517,7 @@
                 if let gate, !gate.wait() { throw NSError(domain: "RecordingReader.gateTimedOut", code: 1) }
                 if let failure { throw failure }
                 entries.forEach(visit)
+                DebugRPCServer.reportNewestDroppedLogDate(newestDropped)
             }
         }
     }

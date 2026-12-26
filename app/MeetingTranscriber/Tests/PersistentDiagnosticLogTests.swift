@@ -212,20 +212,25 @@ final class PersistentDiagnosticLogTests: XCTestCase {
         var clock = try XCTUnwrap(
             ISO8601DateFormatter().date(from: "2026-05-04T23:59:50Z"),
         )
-        let (streamer, _) = try makeStreamer(directory: tmp) { clock }
+        let (streamer, store) = try makeStreamer(directory: tmp) { clock }
+        defer { streamer.stop() }
 
-        streamer.append(Data("before-midnight\n".utf8))
+        record(store, "before-midnight", at: clock)
 
         clock = try XCTUnwrap(
             ISO8601DateFormatter().date(from: "2026-05-05T00:00:10Z"),
         )
-        streamer.append(Data("after-midnight\n".utf8))
+        record(store, "after-midnight", at: clock)
 
         let day1 = tmp.appendingPathComponent("diagnostics-2026-05-04.log")
         let day2 = tmp.appendingPathComponent("diagnostics-2026-05-05.log")
+        let day1Text = try String(contentsOf: day1)
+        let day2Text = try String(contentsOf: day2)
 
-        XCTAssertEqual(try String(contentsOf: day1), "before-midnight\n")
-        XCTAssertEqual(try String(contentsOf: day2), "after-midnight\n")
+        XCTAssertTrue(day1Text.contains("before-midnight"), day1Text)
+        XCTAssertFalse(day1Text.contains("after-midnight"), day1Text)
+        XCTAssertTrue(day2Text.contains("after-midnight"), day2Text)
+        XCTAssertFalse(day2Text.contains("before-midnight"), day2Text)
     }
 
     func test_streamer_keepsSameFileWhenDayUnchanged() throws {
@@ -234,16 +239,19 @@ final class PersistentDiagnosticLogTests: XCTestCase {
         var clock = try XCTUnwrap(
             ISO8601DateFormatter().date(from: "2026-05-04T08:00:00Z"),
         )
-        let (streamer, _) = try makeStreamer(directory: tmp) { clock }
+        let (streamer, store) = try makeStreamer(directory: tmp) { clock }
+        defer { streamer.stop() }
 
-        streamer.append(Data("a\n".utf8))
+        record(store, "morning-line", at: clock)
         clock = try XCTUnwrap(
             ISO8601DateFormatter().date(from: "2026-05-04T20:00:00Z"),
         )
-        streamer.append(Data("b\n".utf8))
+        record(store, "evening-line", at: clock)
 
         let day1 = tmp.appendingPathComponent("diagnostics-2026-05-04.log")
-        XCTAssertEqual(try String(contentsOf: day1), "a\nb\n")
+        let text = try String(contentsOf: day1)
+        XCTAssertTrue(text.contains("morning-line"), text)
+        XCTAssertTrue(text.contains("evening-line"), text)
         // No second file should appear.
         let entries = try FileManager.default.contentsOfDirectory(atPath: tmp.path)
         XCTAssertEqual(entries.sorted(), ["diagnostics-2026-05-04.log"])
@@ -266,8 +274,9 @@ final class PersistentDiagnosticLogTests: XCTestCase {
         var clock = try XCTUnwrap(
             ISO8601DateFormatter().date(from: "2026-05-04T23:59:50Z"),
         )
-        let (streamer, _) = try makeStreamer(directory: tmp) { clock }
-        streamer.append(Data("before\n".utf8))
+        let (streamer, store) = try makeStreamer(directory: tmp) { clock }
+        defer { streamer.stop() }
+        record(store, "before-rotate-fail", at: clock)
 
         // Make the directory read-only so creating tomorrow's file fails.
         try FileManager.default.setAttributes(
@@ -277,11 +286,13 @@ final class PersistentDiagnosticLogTests: XCTestCase {
         clock = try XCTUnwrap(
             ISO8601DateFormatter().date(from: "2026-05-05T00:00:10Z"),
         )
-        streamer.append(Data("after\n".utf8))
+        record(store, "after-rotate-fail", at: clock)
 
         // Old file kept being writable — entry landed there, not dropped.
         let day1 = tmp.appendingPathComponent("diagnostics-2026-05-04.log")
-        XCTAssertEqual(try String(contentsOf: day1), "before\nafter\n")
+        let text = try String(contentsOf: day1)
+        XCTAssertTrue(text.contains("before-rotate-fail"), text)
+        XCTAssertTrue(text.contains("after-rotate-fail"), text)
     }
 
     /// Starting the writer must not spawn `/usr/bin/log`. That command is
@@ -320,6 +331,19 @@ final class PersistentDiagnosticLogTests: XCTestCase {
         let text = try String(contentsOf: file)
         XCTAssertTrue(text.contains(marker), text)
         XCTAssertNotNil(DiagnosticExporter.parseLineDate(text.split(separator: "\n").first ?? ""))
+    }
+
+    /// Records through the same `record(date:)` path the app uses, then
+    /// drains the writer so the daily file holds the line.
+    private func record(_ store: DiagnosticLogStore, _ message: String, at date: Date) {
+        store.record(
+            level: "info",
+            subsystem: AppPaths.logSubsystem,
+            category: "PersistentDiagnosticLogTests",
+            message: message,
+            date: date,
+        )
+        store.flush()
     }
 
     private func processChildren(of pid: Int32) throws -> [String] {
