@@ -221,7 +221,9 @@
             let server = DebugRPCServer(
                 port: 0, token: Self.token, snapshot: { try RPCStateSnapshot.empty.jsonData() },
                 logReader: { since, visit in
-                    DebugRPCServer.readDiagnosticLog(store: store, since: since, visit: visit)
+                    DebugRPCServer.reportNewestDroppedLogDate(
+                        DebugRPCServer.readDiagnosticLog(store: store, since: since, visit: visit),
+                    )
                 },
             )
 
@@ -515,7 +517,7 @@
                 if let gate, !gate.wait() { throw NSError(domain: "RecordingReader.gateTimedOut", code: 1) }
                 if let failure { throw failure }
                 entries.forEach(visit)
-                return newestDropped
+                DebugRPCServer.reportNewestDroppedLogDate(newestDropped)
             }
         }
     }
