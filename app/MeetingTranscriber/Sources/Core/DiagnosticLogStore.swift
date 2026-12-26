@@ -164,15 +164,6 @@ package final class DiagnosticLogStore: @unchecked Sendable {
         }
     }
 
-    /// Test seam: append raw bytes to the current file, rotating first when
-    /// the UTC day has changed. Used by the day-rotation tests.
-    func appendRaw(_ data: Data) {
-        writer.sync {
-            rotateIfNeeded(to: now())
-            writeBytes(data)
-        }
-    }
-
     /// Format one entry the way `DiagnosticExporter.parseLineDate` expects:
     /// a syslog-style timestamp, then the rest of the line. Call only from
     /// `writer`; `stampFormatter` is not thread-safe.
@@ -238,19 +229,6 @@ package final class DiagnosticLogStore: @unchecked Sendable {
         loggedWriteFailure = false
         if chmodFailed {
             logWriteFailure("diagnostic log chmod failed errno=\(chmodErrno)")
-        }
-    }
-
-    private func rotateIfNeeded(to date: Date) {
-        guard fileHandle != nil else { return }
-        let today = PersistentDiagnosticLog.dateString(for: date)
-        guard today != openedDateString else { return }
-        // Open the new handle before closing the old one. If open fails,
-        // keep writing to the old file rather than dropping every later line.
-        do {
-            try openFile(for: date)
-        } catch {
-            logWriteFailure("diagnostic log rotate failed errno=\(posixErrno(from: error))")
         }
     }
 

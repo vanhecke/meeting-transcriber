@@ -55,6 +55,22 @@ final class DiagnosticLogStoreTests: XCTestCase {
         XCTAssertNotNil(DiagnosticExporter.parseLineDate(text.split(separator: "\n").first ?? ""))
     }
 
+    func testLineRecordedRightBeforeStopWritingIsInTheFile() throws {
+        let tmp = try makeTempDirectory(prefix: "DiagnosticLogStoreStopFlush")
+        let store = DiagnosticLogStore()
+        try store.startWriting(to: tmp)
+
+        store.record(
+            level: "info", subsystem: AppPaths.logSubsystem, category: "t",
+            message: "just-before-stop",
+        )
+        store.stopWriting()
+
+        let file = tmp.appendingPathComponent(PersistentDiagnosticLog.logFileName(for: Date()))
+        let text = try String(contentsOf: file)
+        XCTAssertTrue(text.contains("just-before-stop"), text)
+    }
+
     func testAppLoggerRecordsPrivateMarkerWithoutTheSecret() {
         let store = DiagnosticLogStore()
         let logger = Logger(
