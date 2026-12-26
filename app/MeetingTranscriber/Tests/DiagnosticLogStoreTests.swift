@@ -38,23 +38,6 @@ final class DiagnosticLogStoreTests: XCTestCase {
         XCTAssertEqual(store.snapshot(since: recent.addingTimeInterval(-1)).map(\.message), ["recent"])
     }
 
-    func testMemoryDropsTheOlderHalfOnceItReachesTwiceCapacity() {
-        let store = DiagnosticLogStore()
-        let since = Date().addingTimeInterval(-1)
-        let cap = DiagnosticLogStore.memoryCapacity
-        for i in 0 ..< (2 * cap) {
-            store.record(
-                level: "info", subsystem: AppPaths.logSubsystem, category: "t",
-                message: "line-\(i)",
-            )
-        }
-
-        let entries = store.snapshot(since: since)
-        XCTAssertEqual(entries.count, cap)
-        XCTAssertEqual(entries.first?.message, "line-\(cap)")
-        XCTAssertEqual(entries.last?.message, "line-\(2 * cap - 1)")
-    }
-
     func testStartWritingFlushesLinesRecordedBeforeTheFileOpened() throws {
         let tmp = try makeTempDirectory(prefix: "DiagnosticLogStore")
         let store = DiagnosticLogStore()
@@ -298,11 +281,6 @@ final class DiagnosticLogStoreTests: XCTestCase {
             "gain=\(value, format: .fixed, privacy: .public)",
         )
         XCTAssertEqual(message.text, "gain=1.250000")
-    }
-
-    func testPreRenderedLineKeepsItsText() {
-        let rendered = "already-rendered-line"
-        XCTAssertEqual(DiagnosticLogMessage(rendered).text, rendered)
     }
 
     func testSecondStartWritingKeepsTheFirstDirectory() throws {

@@ -47,11 +47,6 @@ package struct DiagnosticLogMessage: ExpressibleByStringLiteral, ExpressibleBySt
         text = stringInterpolation.text
     }
 
-    /// A line that is already rendered and contains nothing private.
-    package init(_ text: String) {
-        self.text = text
-    }
-
     package struct StringInterpolation: StringInterpolationProtocol {
         var text = ""
 

@@ -81,10 +81,6 @@ struct TapLogMessage: ExpressibleByStringLiteral, ExpressibleByStringInterpolati
         text = stringInterpolation.text
     }
 
-    init(_ text: String) {
-        self.text = text
-    }
-
     struct StringInterpolation: StringInterpolationProtocol {
         var text = ""
 
