@@ -86,6 +86,26 @@ import Core
             ) + transcript
             let launch = await launchConfiguration()
             try Task.checkCancellation()
+            return try await runRetryingRejectedFlags(prompt: prompt, launch: launch)
+        }
+
+        /// One run, then at most one retry for a refused `--safe-mode` and
+        /// at most one retry for a refused session flag. The `--safe-mode`
+        /// retry still carries a tool restriction (`noToolsArguments`).
+        private func runRetryingRejectedFlags(prompt: String, launch: LaunchConfiguration) async throws -> String {
+            do {
+                return try await runRetryingRejectedSessionFlag(prompt: prompt, launch: launch)
+            } catch let rejection as SafeModeRejected {
+                let retry = await launchWithoutRejectedSafeMode(after: launch)
+                try Task.checkCancellation()
+                guard let retry else { throw rejection.error }
+                return try await runRetryingRejectedSessionFlag(prompt: prompt, launch: retry)
+            }
+        }
+
+        /// One run, then at most one retry without `--no-session-persistence`
+        /// when the CLI refused that flag.
+        private func runRetryingRejectedSessionFlag(prompt: String, launch: LaunchConfiguration) async throws -> String {
             do {
                 return try await run(prompt: prompt, launch: launch)
             } catch let rejection as NoSessionPersistenceRejected {
@@ -129,8 +149,10 @@ import Core
         /// error `generate()` throws on a nonzero exit — pulled out of
         /// `generate()` itself to keep that function's body short. A run
         /// with `arguments` that the CLI refused `noSessionPersistenceFlag`
-        /// gets its error wrapped as `NoSessionPersistenceRejected`; one that
-        /// refused the tool restriction gets a message asking for a newer CLI.
+        /// gets its error wrapped as `NoSessionPersistenceRejected`; one
+        /// that refused `--safe-mode` is wrapped as `SafeModeRejected`;
+        /// any other refused tool restriction gets a message asking for a
+        /// newer CLI.
         static func handleFailure(
             exitCode: Int32, stderrData: Data, text: String, resultEvent: ResultEventInfo?, arguments: [String],
         ) -> any Error {
@@ -155,8 +177,24 @@ import Core
             logger.error(
                 "claude_cli_failed_reason exit=\(exitCode, privacy: .public) reason=\(publicMessage, privacy: .public)",
             )
-            // Checked first and never retried: a CLI that refuses the tool
-            // restriction gets no run at all (see `noToolsArguments`).
+            if refusedStrictMCPConfigForManagedMCP(
+                stderr: stderrText, message: publicMessage, arguments: arguments,
+            ) {
+                logger.error(
+                    "claude_cli_managed_mcp_config_refused_strict_mcp_config — updating the Claude CLI so --help lists --safe-mode fixes this",
+                )
+            }
+            // A refusal of `--safe-mode` is retried only after `--help` is
+            // read again and no longer lists the flag. Any other refusal
+            // of the tool restriction is not retried: that run would hand
+            // the transcript to an unrestricted session.
+            if rejectedSafeMode(stderr: stderrText, message: publicMessage, arguments: arguments) {
+                logger.error("claude_cli_rejected_safe_mode exit=\(exitCode, privacy: .public)")
+                let error = makeFailureError(
+                    exitCode: exitCode, stderrText: toolRestrictionRejectedMessage(publicMessage),
+                )
+                return SafeModeRejected(error: error)
+            }
             if rejectedToolRestriction(stderr: stderrText, message: publicMessage, arguments: arguments) {
                 logger.error("claude_cli_rejected_tool_restriction exit=\(exitCode, privacy: .public)")
                 return makeFailureError(exitCode: exitCode, stderrText: toolRestrictionRejectedMessage(publicMessage))
