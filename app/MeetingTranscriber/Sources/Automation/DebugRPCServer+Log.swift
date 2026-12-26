@@ -15,8 +15,10 @@ import Core
         let message: String
     }
 
-    /// The body of `GET /log`: the entries, oldest first, and whether `limit`
-    /// cut older ones off.
+    /// The body of `GET /log`: the entries, oldest first, and whether older
+    /// ones in the requested window are missing. `truncated` is set when
+    /// `limit` cut them, or when `DiagnosticLogStore` has dropped a line
+    /// whose date is not before `since`.
     struct RPCLogResponse: Encodable {
         let entries: [RPCLogEntry]
         let truncated: Bool
@@ -86,6 +88,13 @@ import Core
             RPCLogResponse(entries: Array(held.suffix(limit)), truncated: accepted > limit)
         }
 
+        /// True when the store dropped a line whose date is still inside the
+        /// requested window: `since` is not after that newest dropped date.
+        static func windowMissesDroppedLines(since: Date, newestDropped: Date?) -> Bool {
+            guard let newestDropped else { return false }
+            return since <= newestDropped
+        }
+
         /// `com.meetingtranscriber` and its children (`.audiotap`), not a
         /// lookalike such as `com.meetingtranscriberx`.
         static func isAppLogSubsystem(_ subsystem: String) -> Bool {
@@ -95,9 +104,11 @@ import Core
 
     extension DebugRPCServer {
         /// Hands `visit` the entries from `since` on, oldest first, one at a
-        /// time, so the caller decides what to keep. The production reader is
-        /// `diagnosticLogReader`; tests inject their own.
-        package typealias LogReader = @Sendable (_ since: Date, _ visit: (RPCLogEntry) -> Void) throws -> Void
+        /// time, so the caller decides what to keep. Returns the date of the
+        /// newest line the store has dropped, or nil when it has dropped
+        /// none. The production reader is `diagnosticLogReader`; tests inject
+        /// their own.
+        package typealias LogReader = @Sendable (_ since: Date, _ visit: (RPCLogEntry) -> Void) throws -> Date?
 
         /// `GET /log` handler. Debug only and deliberately not under `/v1`:
         /// log lines can carry meeting titles and participant names, so they
@@ -130,8 +141,16 @@ import Core
             let outcome = await Task.detached(priority: .utility) { () -> Result<Data, any Error> in
                 Result {
                     var collector = RPCLogCollector(since: since, limit: query.limit)
-                    try reader(since) { collector.add($0) }
-                    return try Self.logEncoder.encode(collector.response)
+                    let newestDropped = try reader(since) { collector.add($0) }
+                    let collected = collector.response
+                    let droppedInWindow = RPCLogCollector.windowMissesDroppedLines(
+                        since: since, newestDropped: newestDropped,
+                    )
+                    let response = RPCLogResponse(
+                        entries: collected.entries,
+                        truncated: collected.truncated || droppedInWindow,
+                    )
+                    return try Self.logEncoder.encode(response)
                 }
             }.value
             switch outcome {
@@ -153,12 +172,24 @@ import Core
         /// lines `Logger` recorded. The diagnostics export reads the same
         /// lines from the persistent file (`DiagnosticExporter`).
         nonisolated static let diagnosticLogReader: LogReader = { since, visit in
-            for entry in DiagnosticLogStore.shared.snapshot(since: since) {
+            readDiagnosticLog(store: .shared, since: since, visit: visit)
+        }
+
+        /// Reads `store` for `GET /log`. Tests pass a store of their own so
+        /// eviction in this process cannot change another test's `truncated`.
+        nonisolated static func readDiagnosticLog(
+            store: DiagnosticLogStore,
+            since: Date,
+            visit: (RPCLogEntry) -> Void,
+        ) -> Date? {
+            let read = store.read(since: since)
+            for entry in read.entries {
                 visit(RPCLogEntry(
                     date: entry.date, level: entry.level,
                     subsystem: entry.subsystem, category: entry.category, message: entry.message,
                 ))
             }
+            return read.newestDroppedDate
         }
 
         nonisolated private static let logDateStyle = Date.ISO8601FormatStyle(includingFractionalSeconds: true)

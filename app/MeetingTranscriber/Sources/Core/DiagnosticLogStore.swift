@@ -47,6 +47,10 @@ package final class DiagnosticLogStore: @unchecked Sendable {
 
     private let lock = NSLock()
     private var entries: [DiagnosticLogEntry] = []
+    /// Date of the newest line dropped from the in-memory window. Nil until
+    /// the first batch drop. `GET /log` uses it to set `truncated` when the
+    /// requested window reaches a line the store no longer holds.
+    private var newestDroppedDate: Date?
     private var writing = false
     private let writer = DispatchQueue(label: "com.meetingtranscriber.diagnostic-log-store.writer")
     private var fileDirectory: URL?
@@ -95,7 +99,12 @@ package final class DiagnosticLogStore: @unchecked Sendable {
         lock.lock()
         entries.append(entry)
         if entries.count >= 2 * Self.memoryCapacity {
-            entries.removeFirst(entries.count - Self.memoryCapacity)
+            let dropCount = entries.count - Self.memoryCapacity
+            if let dropped = entries.prefix(dropCount).map(\.date).max(),
+               newestDroppedDate.map({ dropped > $0 }) ?? true {
+                newestDroppedDate = dropped
+            }
+            entries.removeFirst(dropCount)
         }
         if writing, level != "debug" {
             writer.async { self.writeOnWriter(entry) }
@@ -107,9 +116,15 @@ package final class DiagnosticLogStore: @unchecked Sendable {
     /// `memoryCapacity` lines until the next batch drop; callers that need a
     /// hard cap, such as `GET /log`, apply their own limit.
     package func snapshot(since: Date) -> [DiagnosticLogEntry] {
+        read(since: since).entries
+    }
+
+    /// Snapshot plus the newest dropped line's date, taken under one lock so
+    /// a drop cannot land between the two reads and hide a missing line.
+    package func read(since: Date) -> (entries: [DiagnosticLogEntry], newestDroppedDate: Date?) {
         lock.lock()
         defer { lock.unlock() }
-        return entries.filter { $0.date >= since }
+        return (entries.filter { $0.date >= since }, newestDroppedDate)
     }
 
     /// Open today's file in `directory` and write lines recorded before
