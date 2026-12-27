@@ -61,30 +61,6 @@ import Core
         }
     }
 
-    /// Holds the newest dropped-line date for the `GET /log` walk in flight.
-    /// `LogReader` stays `Void` so this route does not change the default
-    /// argument of `DebugRPCServer.init`.
-    final class LogDropReport: @unchecked Sendable {
-        private let lock = NSLock()
-        private var date: Date?
-
-        func set(_ value: Date?) {
-            lock.lock()
-            date = value
-            lock.unlock()
-        }
-
-        func get() -> Date? {
-            lock.lock()
-            defer { lock.unlock() }
-            return date
-        }
-    }
-
-    enum LogReadDrop {
-        @TaskLocal static var report: LogDropReport?
-    }
-
     /// Collects what `GET /log` returns from the entries a reader hands it:
     /// the app's own subsystems only, from `since` on, and of those the
     /// newest `limit`, oldest first. Filtering before keeping is what stops a
@@ -128,11 +104,11 @@ import Core
 
     extension DebugRPCServer {
         /// Hands `visit` the entries from `since` on, oldest first, one at a
-        /// time, so the caller decides what to keep. The production reader is
-        /// `diagnosticLogReader`; tests inject their own. A reader that knows
-        /// the store dropped lines reports that through
-        /// `reportNewestDroppedLogDate`.
-        package typealias LogReader = @Sendable (_ since: Date, _ visit: (RPCLogEntry) -> Void) throws -> Void
+        /// time, so the caller decides what to keep. Returns the newest date
+        /// of a line the store has dropped, or nil when none was dropped.
+        /// The production reader is `diagnosticLogReader`; tests inject their
+        /// own.
+        package typealias LogReader = @Sendable (_ since: Date, _ visit: (RPCLogEntry) -> Void) throws -> Date?
 
         /// `GET /log` handler. Debug only and deliberately not under `/v1`:
         /// log lines can carry meeting titles and participant names, so they
@@ -163,21 +139,18 @@ import Core
             let since = Date().addingTimeInterval(-query.sinceSeconds)
             let reader = logReader
             let outcome = await Task.detached(priority: .utility) { () -> Result<Data, any Error> in
-                let report = LogDropReport()
-                return LogReadDrop.$report.withValue(report) {
-                    Result {
-                        var collector = RPCLogCollector(since: since, limit: query.limit)
-                        try reader(since) { collector.add($0) }
-                        let collected = collector.response
-                        let droppedInWindow = RPCLogCollector.windowMissesDroppedLines(
-                            since: since, newestDropped: report.get(),
-                        )
-                        let response = RPCLogResponse(
-                            entries: collected.entries,
-                            truncated: collected.truncated || droppedInWindow,
-                        )
-                        return try Self.logEncoder.encode(response)
-                    }
+                Result {
+                    var collector = RPCLogCollector(since: since, limit: query.limit)
+                    let newestDropped = try reader(since) { collector.add($0) }
+                    let collected = collector.response
+                    let droppedInWindow = RPCLogCollector.windowMissesDroppedLines(
+                        since: since, newestDropped: newestDropped,
+                    )
+                    let response = RPCLogResponse(
+                        entries: collected.entries,
+                        truncated: collected.truncated || droppedInWindow,
+                    )
+                    return try Self.logEncoder.encode(response)
                 }
             }.value
             switch outcome {
@@ -199,15 +172,7 @@ import Core
         /// lines `Logger` recorded. The diagnostics export reads the same
         /// lines from the persistent file (`DiagnosticExporter`).
         nonisolated static let diagnosticLogReader: LogReader = { since, visit in
-            reportNewestDroppedLogDate(
-                readDiagnosticLog(store: .shared, since: since, visit: visit),
-            )
-        }
-
-        /// Records the newest line the current `GET /log` walk's store has
-        /// dropped. No-op outside that walk.
-        nonisolated static func reportNewestDroppedLogDate(_ date: Date?) {
-            LogReadDrop.report?.set(date)
+            readDiagnosticLog(store: .shared, since: since, visit: visit)
         }
 
         /// Reads `store` for `GET /log`. Tests pass a store of their own so
