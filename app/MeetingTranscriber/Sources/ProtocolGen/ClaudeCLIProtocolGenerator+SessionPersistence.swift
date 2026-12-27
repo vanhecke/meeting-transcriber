@@ -117,7 +117,7 @@ import Core
             _ = Self.binariesListingSafeMode.withLock { $0.remove(key) }
             let answers = await askHelpFlags(resolvedBin: failed.resolvedBin, environment: failed.environment)
             logger.warning(
-                "claude_cli_rejected_safe_mode help=\(String(describing: answers.safeMode), privacy: .public) retry=\(answers.safeMode == .notListed, privacy: .public)",
+                "claude_cli_safe_mode_retry_decision help=\(String(describing: answers.safeMode), privacy: .public) retry=\(answers.safeMode == .notListed, privacy: .public)",
             )
             guard answers.safeMode == .notListed else { return nil }
             let arguments = Self.buildSubprocessArgs(

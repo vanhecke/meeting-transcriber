@@ -99,6 +99,19 @@
             XCTAssertFalse(result.contains("[--disallowedTools]"), "arguments were: \(result)")
         }
 
+        /// After a `--safe-mode` downgrade, the retry uses
+        /// `--strict-mcp-config`. On a managed Mac that retry is itself
+        /// refused: the CLI's error is surfaced and the generator does
+        /// not loop.
+        func testASafeModeDowngradeRetryRefusedByManagedMCPSurfacesTheErrorAndDoesNotLoop() async throws {
+            let cli = try makeCLI(listsSafeMode: true)
+            _ = try await generate(claudeBin: cli)
+
+            _ = try makeCLI(listsSafeMode: false, refusesStrictMCPConfig: true, rejectsSafeMode: true)
+            await assertFails(claudeBin: cli, containing: "enterprise MCP config")
+            XCTAssertEqual(try runCount(), 2, "one refused --safe-mode run and one refused retry")
+        }
+
         /// A CLI whose `--help` still lists `--safe-mode` keeps getting
         /// it, even when its run refuses it: there is no retry with the
         /// legacy flags.
@@ -178,6 +191,10 @@
             folder.appendingPathComponent("safe-mode.env").path
         }
 
+        private var runCountPath: String {
+            folder.appendingPathComponent("run-count").path
+        }
+
         private func generate(claudeBin: String) async throws -> String {
             try await ClaudeCLIProtocolGenerator(claudeBin: claudeBin, language: "German", clock: ManualClock())
                 .generate(transcript: "Speaker 1: hello", title: "Sync", diarized: false)
@@ -214,6 +231,12 @@
         private func environmentValue() throws -> String {
             try String(contentsOfFile: envPath, encoding: .utf8)
                 .trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+
+        private func runCount() throws -> Int {
+            let text = try String(contentsOfFile: runCountPath, encoding: .utf8)
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            return try XCTUnwrap(Int(text))
         }
 
         /// Fake `claude`: `--help` lists the session flag and, when asked,
@@ -256,12 +279,16 @@
                 done
                 """
                 : ""
+            try? FileManager.default.removeItem(atPath: runCountPath)
             return try makeExecutableScript(in: folder, name: "claude", body: """
             if [ "$1" = "--help" ]; then
                 \(helpBody)
                 exit 0
             fi
             printf '%s\\n' "$\(ClaudeCLIProtocolGenerator.safeModeVariable)" > '\(envPath)'
+            n=0
+            if [ -f '\(runCountPath)' ]; then n=$(cat '\(runCountPath)'); fi
+            printf '%s\\n' "$((n + 1))" > '\(runCountPath)'
             cat > /dev/null
             \(refuse)
             \(rejectSafeMode)

@@ -66,8 +66,8 @@
 
         /// Whether a failed run was refused `--strict-mcp-config` because
         /// an enterprise MCP config is present. Claude Code 2.1.165 on a
-        /// managed Mac fails this way; a newer CLI whose `--help` lists
-        /// `--safe-mode` is started without `--strict-mcp-config`.
+        /// managed Mac fails this way (#1180); a newer CLI whose `--help`
+        /// lists `--safe-mode` is started without `--strict-mcp-config`.
         static func refusedStrictMCPConfigForManagedMCP(
             stderr: String, message: String, arguments: [String],
         ) -> Bool {
