@@ -1439,18 +1439,17 @@ _qf_release_lock() {
 
 if [ "$QUIT_FLUSH" = true ]; then
     # First, before any build, quit, backup or settings change: the unified-log
-    # precondition (see the lane header). Both modes are checked so both
-    # reasons come out at once.
+    # precondition (see the lane header). The double-quit cycle reads AppKit's
+    # own log through `log show`.
     _qf_refused="" _qf_failed=""
-    for _qf_mode in show; do
-        _qf_status=0
-        _qf_reason="$(unified_log_unusable "$_qf_mode")" || _qf_status=$?
-        case "$_qf_status" in
-            1) ;;
-            0) _qf_refused="$_qf_refused 'log $_qf_mode': $_qf_reason;" ;;
-            *) _qf_failed="$_qf_failed 'log $_qf_mode': $_qf_reason;" ;;
-        esac
-    done
+    _qf_mode=show
+    _qf_status=0
+    _qf_reason="$(unified_log_unusable "$_qf_mode")" || _qf_status=$?
+    case "$_qf_status" in
+        1) ;;
+        0) _qf_refused=" 'log $_qf_mode': $_qf_reason;" ;;
+        *) _qf_failed=" 'log $_qf_mode': $_qf_reason;" ;;
+    esac
     [ -z "$_qf_refused" ] \
         || fail "--quit-flush: this user ($(id -un)) may not read the unified log:$_qf_refused$_qf_failed it needs an admin user on macOS 26 (see the lane header)."
     [ -z "$_qf_failed" ] \
@@ -5421,7 +5420,6 @@ _QF_SNAPSHOT="$HOME/Library/Application Support/MeetingTranscriber/ipc/pipeline_
 _QF_EXIT_DEADLINE_S=20
 _QF_RECORD_S=8
 _QF_AFPLAY_PID=""
-_QF_STREAMER_PID=""
 _QF_JOB_ID=""
 _QF_JOBS=()
 # Every file path this run's jobs were seen to name, collected before the
@@ -5467,7 +5465,6 @@ _qf_app_pid() {
 }
 _qf_app_gone() { [ -z "$(_qf_app_pid)" ]; }
 _qf_streamers_of() { ps -axo pid=,ppid=,command= | streamer_pids "$1"; }
-_qf_has_streamer() { [ -n "$(_qf_streamers_of "$1")" ]; }
 # The quits below are timed by the lane (see the double-quit cycle), so they
 # keep their shape and only get a generous cap: a pending Automation prompt
 # would otherwise hold osascript, and the step, open. A capped one reports 124.
@@ -5487,7 +5484,7 @@ _qf_has_diag_file() {
     pid="$(_qf_app_pid)"
     [ -n "$pid" ] && [ -s "$file" ] && grep -qF "[${pid}]:" "$file"
 }
-_qf_assert_one_streamer() {
+_qf_assert_diag_file_and_no_streamer() {
     local label="$1" app_pid pids
     app_pid="$(_qf_app_pid)"
     [ -n "$app_pid" ] || fail "$label: the dev app is not running"
@@ -5527,7 +5524,7 @@ _qf_cycle() {
     local app_pid status new n t0 t_exit q1 s1=0
     local out1="/tmp/e2e-quit-flush-q1.$$"
 
-    _qf_assert_one_streamer "$label"
+    _qf_assert_diag_file_and_no_streamer "$label"
     app_pid="$(_qf_app_pid)"
 
     log "$label: starting a manual recording over POST /v1/record"
@@ -5727,7 +5724,7 @@ run_quit_flush() {
 
     _qf_cycle "[quit-flush 1/2 one quit]" single
     _qf_cycle "[quit-flush 2/2 two quits]" double
-    _qf_assert_one_streamer "[quit-flush after relaunch]"
+    _qf_assert_diag_file_and_no_streamer "[quit-flush after relaunch]"
 
     _qf_release_jobs
     log "[quit-flush] PASS"

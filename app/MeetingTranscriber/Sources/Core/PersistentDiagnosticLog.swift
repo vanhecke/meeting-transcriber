@@ -229,7 +229,7 @@ package enum PersistentDiagnosticLog {
     /// it. The file rotates when the store first sees a new UTC day.
     ///
     /// `@unchecked Sendable` because `AppState` holds it across isolation
-    /// domains; start/stop/append are serialised by the store's lock.
+    /// domains; start/stop are serialised by the store's lock.
     package final class Streamer: @unchecked Sendable {
         private let logDirectory: URL
         private let store: DiagnosticLogStore
@@ -258,12 +258,6 @@ package enum PersistentDiagnosticLog {
             try store.startWriting(to: logDirectory)
             _isRunning = true
             logger.info("persistent_log_writer_started")
-        }
-
-        /// Append `data` to the current day's file, rotating first if the UTC
-        /// date has changed. Test seam for the day-rotation cases.
-        func append(_ data: Data) {
-            store.appendRaw(data)
         }
 
         package func stop() {
