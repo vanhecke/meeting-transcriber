@@ -179,27 +179,18 @@
         /// is not after that line's date, even if the remaining entries fit
         /// in `limit`.
         @MainActor
-        func testRouteSetsTruncatedWhenSinceIsNotAfterTheNewestDroppedLine() async throws {
-            let dropped = Date()
-            let kept = entry("kept", at: dropped.addingTimeInterval(1))
-            let reader = RecordingReader(entries: [kept], newestDropped: dropped)
-            let server = makeServer(reader)
+        func testRouteSetsTruncatedWhenSinceIsBeforeTheNewestDroppedLine() async throws {
+            try await assertRouteTruncated(newestDroppedOffsetFromSince: 1, expected: true)
+        }
 
-            let before = await server.route(get("/log?since=60&limit=10"))
-            XCTAssertTrue(try decode(before).truncated)
+        @MainActor
+        func testRouteSetsTruncatedWhenSinceEqualsTheNewestDroppedLine() async throws {
+            try await assertRouteTruncated(newestDroppedOffsetFromSince: 0, expected: true)
         }
 
         @MainActor
         func testRouteLeavesTruncatedFalseWhenSinceIsAfterTheNewestDroppedLine() async throws {
-            let dropped = Date().addingTimeInterval(-120)
-            let kept = entry("kept", at: Date())
-            let reader = RecordingReader(entries: [kept], newestDropped: dropped)
-            let server = makeServer(reader)
-
-            let response = await server.route(get("/log?since=30&limit=10"))
-            let body = try decode(response)
-            XCTAssertEqual(body.entries.map(\.message), ["kept"])
-            XCTAssertFalse(body.truncated)
+            try await assertRouteTruncated(newestDroppedOffsetFromSince: -1, expected: false)
         }
 
         /// The production reader reports the store's newest dropped date, so
@@ -221,9 +212,7 @@
             let server = DebugRPCServer(
                 port: 0, token: Self.token, snapshot: { try RPCStateSnapshot.empty.jsonData() },
                 logReader: { since, visit in
-                    DebugRPCServer.reportNewestDroppedLogDate(
-                        DebugRPCServer.readDiagnosticLog(store: store, since: since, visit: visit),
-                    )
+                    DebugRPCServer.readDiagnosticLog(store: store, since: since, visit: visit)
                 },
             )
 
@@ -436,6 +425,23 @@
             DebugRPCServer(port: 0, token: Self.token, snapshot: { try RPCStateSnapshot.empty.jsonData() }, logReader: reader.read)
         }
 
+        /// `newestDroppedOffsetFromSince` is seconds from the cutoff the route
+        /// hands the reader: positive when the drop is after `since`, zero
+        /// when they are equal, negative when `since` is after the drop.
+        @MainActor
+        private func assertRouteTruncated(
+            newestDroppedOffsetFromSince offset: TimeInterval, expected: Bool,
+        ) async throws {
+            let kept = entry("kept", at: Date())
+            let reader = RecordingReader(entries: [kept], newestDroppedOffsetFromSince: offset)
+            let server = makeServer(reader)
+
+            let response = await server.route(get("/log?since=60&limit=10"))
+            let body = try decode(response)
+            XCTAssertEqual(body.entries.map(\.message), ["kept"])
+            XCTAssertEqual(body.truncated, expected)
+        }
+
         /// What the route returns for `entries` handed over by a reader.
         private func collect(_ entries: [RPCLogEntry], since: Date, limit: Int) -> RPCLogResponse {
             var collector = RPCLogCollector(since: since, limit: limit)
@@ -491,19 +497,19 @@
         private let entries: [RPCLogEntry]
         private let failure: NSError?
         private let gate: Gate?
-        private let newestDropped: Date?
+        private let newestDroppedOffsetFromSince: TimeInterval?
         private let recorded = OSAllocatedUnfairLock<[Call]>(initialState: [])
 
         init(
             entries: [RPCLogEntry],
             failure: NSError? = nil,
             gate: Gate? = nil,
-            newestDropped: Date? = nil,
+            newestDroppedOffsetFromSince: TimeInterval? = nil,
         ) {
             self.entries = entries
             self.failure = failure
             self.gate = gate
-            self.newestDropped = newestDropped
+            self.newestDroppedOffsetFromSince = newestDroppedOffsetFromSince
         }
 
         var calls: [Call] {
@@ -517,7 +523,7 @@
                 if let gate, !gate.wait() { throw NSError(domain: "RecordingReader.gateTimedOut", code: 1) }
                 if let failure { throw failure }
                 entries.forEach(visit)
-                DebugRPCServer.reportNewestDroppedLogDate(newestDropped)
+                return newestDroppedOffsetFromSince.map { since.addingTimeInterval($0) }
             }
         }
     }
