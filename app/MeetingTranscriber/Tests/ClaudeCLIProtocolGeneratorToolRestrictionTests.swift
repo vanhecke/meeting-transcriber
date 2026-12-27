@@ -113,6 +113,31 @@
             ))
         }
 
+        /// A managed Mac with a CLI from before `--safe-mode` refuses
+        /// `--strict-mcp-config` with Claude Code's own enterprise-config
+        /// message. That is the case a diagnostics export should name as
+        /// fixed by updating the CLI.
+        func testManagedMCPConfigRefusalOfStrictMCPConfigIsRecognised() {
+            let message = "You cannot use --strict-mcp-config when an enterprise MCP config is present"
+            XCTAssertTrue(ClaudeCLIProtocolGenerator.refusedStrictMCPConfigForManagedMCP(
+                stderr: message, message: "", arguments: ClaudeCLIProtocolGenerator.noToolsArguments,
+            ))
+            XCTAssertTrue(ClaudeCLIProtocolGenerator.refusedStrictMCPConfigForManagedMCP(
+                stderr: "", message: message, arguments: ClaudeCLIProtocolGenerator.noToolsArguments,
+            ))
+            XCTAssertFalse(ClaudeCLIProtocolGenerator.refusedStrictMCPConfigForManagedMCP(
+                stderr: message, message: "", arguments: ClaudeCLIProtocolGenerator.safeModeArguments,
+            ))
+            XCTAssertFalse(ClaudeCLIProtocolGenerator.refusedStrictMCPConfigForManagedMCP(
+                stderr: "error: unknown option '--strict-mcp-config'", message: "",
+                arguments: ClaudeCLIProtocolGenerator.noToolsArguments,
+            ))
+            XCTAssertFalse(ClaudeCLIProtocolGenerator.refusedStrictMCPConfigForManagedMCP(
+                stderr: "error: rate limited", message: "",
+                arguments: ClaudeCLIProtocolGenerator.noToolsArguments,
+            ))
+        }
+
         /// A run refused the session flag, not the restriction, is still
         /// reported as that: it gets its retry, which keeps the restriction,
         /// instead of the message asking for a newer CLI.

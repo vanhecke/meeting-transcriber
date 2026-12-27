@@ -29,12 +29,14 @@
     /// key, proxy) keeps working. `CLAUDE_CODE_SAFE_MODE=1` stays in the
     /// environment either way.
     ///
-    /// A CLI older than these options refuses them as unknown. Unlike
-    /// `noSessionPersistenceFlag`, there is no second run without them: that
-    /// run would hand the transcript to an unrestricted session, which is
-    /// what the options are there to prevent, and a fallback nobody sees
-    /// would quietly undo it. The run fails instead, with a message asking
-    /// for a newer CLI.
+    /// A CLI older than these options refuses them as unknown. A run
+    /// refused `--safe-mode` asks `--help` again and, only when that help
+    /// was read and no longer lists the flag, retries once with
+    /// `noToolsArguments`. Any other refusal of the restriction, and a
+    /// `--safe-mode` refusal whose `--help` still lists the flag or
+    /// cannot be read, fails with a message asking for a newer CLI.
+    /// There is never a run without a tool restriction: that would hand
+    /// the transcript to an unrestricted session.
     extension ClaudeCLIProtocolGenerator {
         /// The empty tool list is an argument of its own. `--tools` takes a
         /// variadic list, so it must be followed by another option or end
@@ -50,10 +52,30 @@
 
         static let safeModeFlag = "--safe-mode"
 
+        /// Whether a run given `--safe-mode` was refused it.
+        static func rejectedSafeMode(stderr: String, message: String, arguments: [String]) -> Bool {
+            rejectedOption(safeModeFlag, stderr: stderr, message: message, arguments: arguments)
+        }
+
         /// Whether a run given the restriction was refused it.
         static func rejectedToolRestriction(stderr: String, message: String, arguments: [String]) -> Bool {
             ["--tools", "--strict-mcp-config", "--disallowedTools", "--safe-mode"].contains { option in
                 rejectedOption(option, stderr: stderr, message: message, arguments: arguments)
+            }
+        }
+
+        /// Whether a failed run was refused `--strict-mcp-config` because
+        /// an enterprise MCP config is present. Claude Code 2.1.165 on a
+        /// managed Mac fails this way; a newer CLI whose `--help` lists
+        /// `--safe-mode` is started without `--strict-mcp-config`.
+        static func refusedStrictMCPConfigForManagedMCP(
+            stderr: String, message: String, arguments: [String],
+        ) -> Bool {
+            guard arguments.contains("--strict-mcp-config") else { return false }
+            return [stderr, message].contains { text in
+                let lower = text.lowercased()
+                return lower.contains("--strict-mcp-config")
+                    && (lower.contains("enterprise mcp") || lower.contains("managed-mcp"))
             }
         }
 
