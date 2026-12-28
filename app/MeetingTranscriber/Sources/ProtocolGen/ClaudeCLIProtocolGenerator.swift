@@ -98,14 +98,12 @@ import Core
             var launch = launch
             var refusedSafeMode = false
             var refusedSession = false
-            var retries = 0
             while true {
                 do {
                     return try await run(prompt: prompt, launch: launch)
                 } catch let rejection as SafeModeRejected {
-                    guard !refusedSafeMode, retries < 2 else { throw rejection.error }
+                    guard !refusedSafeMode else { throw rejection.error }
                     refusedSafeMode = true
-                    retries += 1
                     let retry = await launchWithoutRejectedSafeMode(
                         after: launch, sessionAlreadyRefused: refusedSession,
                     )
@@ -113,9 +111,8 @@ import Core
                     guard let retry else { throw rejection.error }
                     launch = retry
                 } catch let rejection as NoSessionPersistenceRejected {
-                    guard !refusedSession, retries < 2 else { throw rejection.error }
+                    guard !refusedSession else { throw rejection.error }
                     refusedSession = true
-                    retries += 1
                     let retry = await launchWithoutRejectedFlag(
                         after: launch, safeModeAlreadyRefused: refusedSafeMode,
                     )
@@ -164,9 +161,9 @@ import Core
         /// that refused `--safe-mode` is wrapped as `SafeModeRejected`;
         /// any other refused tool restriction gets a message asking for a
         /// newer CLI.
-        static func handleFailure(
+        static func handleFailure( // swiftlint:disable:this function_parameter_count
             exitCode: Int32, stderrData: Data, text: String, resultEvent: ResultEventInfo?, arguments: [String],
-            helpWasRead: Bool = false, safeModeListed: Bool = true,
+            helpWasRead: Bool, safeModeListed: Bool,
         ) -> any Error {
             let stderrText = String(data: stderrData, encoding: .utf8)?
                 .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""

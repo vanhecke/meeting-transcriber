@@ -148,6 +148,7 @@
             let error = ClaudeCLIProtocolGenerator.handleFailure(
                 exitCode: 1, stderrData: Data("error: unknown option '\(Self.sessionFlag)'".utf8),
                 text: "", resultEvent: nil, arguments: arguments,
+                helpWasRead: false, safeModeListed: true,
             )
             XCTAssertTrue(error is ClaudeCLIProtocolGenerator.NoSessionPersistenceRejected, "error was: \(error)")
         }
