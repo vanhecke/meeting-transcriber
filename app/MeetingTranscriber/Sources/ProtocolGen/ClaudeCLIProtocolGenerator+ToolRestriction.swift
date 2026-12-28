@@ -31,8 +31,11 @@
     ///
     /// A CLI older than these options refuses them as unknown. A run
     /// refused `--safe-mode` asks `--help` again and, only when that help
-    /// was read and no longer lists the flag, retries once with
-    /// `noToolsArguments`. Any other refusal of the restriction, and a
+    /// was read and no longer lists the flag, retries with
+    /// `noToolsArguments`. A CLI older than `--no-session-persistence` as
+    /// well can refuse that flag on the retry, and then one more run
+    /// without it follows. A flag that was refused is not passed again
+    /// for the same protocol. Any other refusal of the restriction, and a
     /// `--safe-mode` refusal whose `--help` still lists the flag or
     /// cannot be read, fails with a message asking for a newer CLI.
     /// There is never a run without a tool restriction: that would hand

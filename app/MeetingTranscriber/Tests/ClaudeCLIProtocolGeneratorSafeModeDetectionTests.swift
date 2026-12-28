@@ -74,7 +74,7 @@
         /// succeeds without restarting the app.
         func testACLIUpdatedAtTheSamePathIsAskedAgainAndUsesSafeMode() async throws {
             let cli = try makeCLI(listsSafeMode: false, refusesStrictMCPConfig: true)
-            await assertFails(claudeBin: cli, containing: "enterprise MCP config")
+            await assertFailsNeedingACLIUpdate(claudeBin: cli)
 
             _ = try makeCLI(listsSafeMode: true, refusesStrictMCPConfig: true)
             let result = try await generate(claudeBin: cli)
@@ -108,8 +108,90 @@
             _ = try await generate(claudeBin: cli)
 
             _ = try makeCLI(listsSafeMode: false, refusesStrictMCPConfig: true, rejectsSafeMode: true)
-            await assertFails(claudeBin: cli, containing: "enterprise MCP config")
+            await assertFailsNeedingACLIUpdate(claudeBin: cli)
             XCTAssertEqual(try runCount(), 2, "one refused --safe-mode run and one refused retry")
+        }
+
+        /// A CLI replaced at the same path by one older than both
+        /// `--safe-mode` and `--no-session-persistence` refuses each flag
+        /// in turn. Two retries follow, and a refused flag is not passed
+        /// again.
+        func testACLIDowngradedOlderThanBothFlagsIsRetriedTwiceWithoutResendingThem() async throws {
+            let cli = try makeCLI(listsSafeMode: true)
+            _ = try await generate(claudeBin: cli)
+
+            _ = try makeCLI(listsSafeMode: false, listsSession: false, rejectsSafeMode: true, rejectsSession: true)
+            let result = try await generate(claudeBin: cli)
+
+            XCTAssertEqual(try runCount(), 3, "the refused run and two retries")
+            let runs = try recordedRuns()
+            XCTAssertEqual(runs.count, 3, "runs were: \(runs)")
+            XCTAssertTrue(runs[0].contains("--safe-mode"), "first run: \(runs[0])")
+            XCTAssertTrue(runs[0].contains("--no-session-persistence"), "first run: \(runs[0])")
+            XCTAssertFalse(runs[1].contains("--safe-mode"), "a refused --safe-mode must not be passed again: \(runs[1])")
+            XCTAssertTrue(runs[1].contains("--no-session-persistence"), "second run: \(runs[1])")
+            XCTAssertFalse(runs[2].contains("--safe-mode"), "third run: \(runs[2])")
+            XCTAssertFalse(
+                runs[2].contains("--no-session-persistence"),
+                "a refused session flag must not be passed again: \(runs[2])",
+            )
+            XCTAssertTrue(result.contains("[--tools][][--strict-mcp-config]"), "arguments were: \(result)")
+        }
+
+        /// After `--safe-mode` is refused, a later retry of the same
+        /// protocol does not pass it again, even if a following refusal
+        /// of the session flag rebuilds the arguments.
+        func testARefusedSafeModeFlagIsNeverPassedAgainForTheSameProtocol() async throws {
+            let cli = try makeCLI(listsSafeMode: true)
+            _ = try await generate(claudeBin: cli)
+
+            _ = try makeCLI(listsSafeMode: false, listsSession: false, rejectsSafeMode: true, rejectsSession: true)
+            _ = try await generate(claudeBin: cli)
+
+            let later = try recordedRuns().dropFirst()
+            XCTAssertFalse(later.isEmpty, "the downgrade must retry")
+            for run in later {
+                XCTAssertFalse(run.contains("--safe-mode"), "refused --safe-mode was passed again: \(run)")
+            }
+        }
+
+        /// `--help` could not be read, so the CLI may already know
+        /// `--safe-mode`. A managed-MCP refusal of `--strict-mcp-config`
+        /// then stays a generic CLI failure, without the update case.
+        func testAnUnreadHelpProbeDoesNotReportTheCLIAsTooOld() async throws {
+            let cli = try makeCLI(listsSafeMode: true, refusesStrictMCPConfig: true, helpReadable: false)
+            do {
+                let result = try await generate(claudeBin: cli)
+                XCTFail("the run should have failed, it returned: \(result)")
+            } catch ProtocolError.cliNeedsSafeModeUpdate {
+                XCTFail("an unread --help must not be reported as a CLI that needs --safe-mode")
+            } catch let ProtocolError.cliFailed(_, message) {
+                XCTAssertTrue(message.contains("enterprise MCP config"), message)
+            } catch {
+                XCTFail("unexpected error \(error)")
+            }
+        }
+
+        /// A readable `--help` that does not list `--safe-mode`, on a
+        /// managed Mac, is the dedicated update error.
+        func testAReadableHelpWithoutSafeModeReportsTheCLIAsTooOld() async throws {
+            let cli = try makeCLI(listsSafeMode: false, refusesStrictMCPConfig: true)
+            await assertFailsNeedingACLIUpdate(claudeBin: cli)
+        }
+
+        func testLaunchLogLineNamesTheFlagsAndWhetherHelpWasRead() {
+            XCTAssertEqual(
+                ClaudeCLIProtocolGenerator.launchLogLine(safeMode: true, session: true, help: .cached),
+                "claude_cli_launch safeMode=true session=true help=cached",
+            )
+            XCTAssertEqual(
+                ClaudeCLIProtocolGenerator.launchLogLine(safeMode: false, session: false, help: .probed),
+                "claude_cli_launch safeMode=false session=false help=probed",
+            )
+            XCTAssertEqual(
+                ClaudeCLIProtocolGenerator.launchLogLine(safeMode: false, session: true, help: .unread),
+                "claude_cli_launch safeMode=false session=true help=unread",
+            )
         }
 
         /// A CLI whose `--help` still lists `--safe-mode` keeps getting
@@ -195,19 +277,23 @@
             folder.appendingPathComponent("run-count").path
         }
 
+        private var runLogPath: String {
+            folder.appendingPathComponent("runs.log").path
+        }
+
         private func generate(claudeBin: String) async throws -> String {
             try await ClaudeCLIProtocolGenerator(claudeBin: claudeBin, language: "German", clock: ManualClock())
                 .generate(transcript: "Speaker 1: hello", title: "Sync", diarized: false)
         }
 
-        private func assertFails(
-            claudeBin: String, containing expected: String, file: StaticString = #filePath, line: UInt = #line,
+        private func assertFailsNeedingACLIUpdate(
+            claudeBin: String, file: StaticString = #filePath, line: UInt = #line,
         ) async {
             do {
                 let result = try await generate(claudeBin: claudeBin)
                 XCTFail("the run should have failed, it returned: \(result)", file: file, line: line)
-            } catch let ProtocolError.cliFailed(_, message) {
-                XCTAssertTrue(message.contains(expected), message, file: file, line: line)
+            } catch ProtocolError.cliNeedsSafeModeUpdate {
+                return
             } catch {
                 XCTFail("unexpected error \(error)", file: file, line: line)
             }
@@ -239,6 +325,10 @@
             return try XCTUnwrap(Int(text))
         }
 
+        private func recordedRuns() throws -> [String] {
+            try String(contentsOfFile: runLogPath, encoding: .utf8).split(separator: "\n").map(String.init)
+        }
+
         /// Fake `claude`: `--help` lists the session flag and, when asked,
         /// `--safe-mode`. A run records `CLAUDE_CODE_SAFE_MODE`, refuses
         /// `--strict-mcp-config` with the managed-Mac message when asked,
@@ -247,39 +337,38 @@
         /// new file over any earlier one, as an installer replacing a
         /// binary does.
         private func makeCLI(
-            listsSafeMode: Bool, refusesStrictMCPConfig: Bool = false, helpReadable: Bool = true,
-            rejectsSafeMode: Bool = false,
+            listsSafeMode: Bool, listsSession: Bool = true, refusesStrictMCPConfig: Bool = false,
+            helpReadable: Bool = true, rejectsSafeMode: Bool = false, rejectsSession: Bool = false,
         ) throws -> String {
+            let sessionHelp = listsSession
+                ? "printf '%s\\n' '  --no-session-persistence  Disable session persistence'"
+                : ":"
             let safeModeHelp = listsSafeMode
                 ? "printf '%s\\n' '  --safe-mode  Start in safe mode'"
                 : ":"
             let helpBody = helpReadable
                 ? """
-                printf '%s\\n' '  --no-session-persistence  Disable session persistence'
+                \(sessionHelp)
                 \(safeModeHelp)
                 """
                 : "printf '\\377\\n'"
             let refuse = refusesStrictMCPConfig
-                ? """
-                for arg in "$@"; do
-                    if [ "$arg" = '--strict-mcp-config' ]; then
-                        printf '%s\\n' 'You cannot use --strict-mcp-config when an enterprise MCP config is present' >&2
-                        exit 1
-                    fi
-                done
-                """
+                ? Self.refuseArgument(
+                    "--strict-mcp-config",
+                    message: "You cannot use --strict-mcp-config when an enterprise MCP config is present",
+                )
                 : ""
             let rejectSafeMode = rejectsSafeMode
-                ? """
-                for arg in "$@"; do
-                    if [ "$arg" = '--safe-mode' ]; then
-                        printf '%s\\n' "error: unknown option '--safe-mode'" >&2
-                        exit 1
-                    fi
-                done
-                """
+                ? Self.refuseArgument("--safe-mode", message: "error: unknown option '--safe-mode'")
+                : ""
+            let rejectSession = rejectsSession
+                ? Self.refuseArgument(
+                    "--no-session-persistence",
+                    message: "error: unknown option '--no-session-persistence'",
+                )
                 : ""
             try? FileManager.default.removeItem(atPath: runCountPath)
+            try? FileManager.default.removeItem(atPath: runLogPath)
             return try makeExecutableScript(in: folder, name: "claude", body: """
             if [ "$1" = "--help" ]; then
                 \(helpBody)
@@ -289,13 +378,26 @@
             n=0
             if [ -f '\(runCountPath)' ]; then n=$(cat '\(runCountPath)'); fi
             printf '%s\\n' "$((n + 1))" > '\(runCountPath)'
+            printf '%s\\n' "$*" >> '\(runLogPath)'
             cat > /dev/null
             \(refuse)
             \(rejectSafeMode)
+            \(rejectSession)
             out=''
             for arg in "$@"; do out="$out[$arg]"; done
             printf '{"type":"content_block_delta","delta":{"type":"text_delta","text":"%s"}}\\n' "$out"
             """)
+        }
+
+        private static func refuseArgument(_ option: String, message: String) -> String {
+            """
+            for arg in "$@"; do
+                if [ "$arg" = '\(option)' ]; then
+                    printf '%s\\n' "\(message)" >&2
+                    exit 1
+                fi
+            done
+            """
         }
     }
 #endif

@@ -89,30 +89,40 @@ import Core
             return try await runRetryingRejectedFlags(prompt: prompt, launch: launch)
         }
 
-        /// One run, then at most one retry for a refused `--safe-mode` and
-        /// at most one retry for a refused session flag. The `--safe-mode`
-        /// retry still carries a tool restriction (`noToolsArguments`).
+        /// One run, then at most two retries when a remembered flag is
+        /// refused. A CLI older than both `--safe-mode` and
+        /// `--no-session-persistence` can refuse each in turn. A flag that
+        /// was refused is not passed again for this protocol. Each retry
+        /// still carries a tool restriction.
         private func runRetryingRejectedFlags(prompt: String, launch: LaunchConfiguration) async throws -> String {
-            do {
-                return try await runRetryingRejectedSessionFlag(prompt: prompt, launch: launch)
-            } catch let rejection as SafeModeRejected {
-                let retry = await launchWithoutRejectedSafeMode(after: launch)
-                try Task.checkCancellation()
-                guard let retry else { throw rejection.error }
-                return try await runRetryingRejectedSessionFlag(prompt: prompt, launch: retry)
-            }
-        }
-
-        /// One run, then at most one retry without `--no-session-persistence`
-        /// when the CLI refused that flag.
-        private func runRetryingRejectedSessionFlag(prompt: String, launch: LaunchConfiguration) async throws -> String {
-            do {
-                return try await run(prompt: prompt, launch: launch)
-            } catch let rejection as NoSessionPersistenceRejected {
-                let retry = await launchWithoutRejectedFlag(after: launch)
-                try Task.checkCancellation()
-                guard let retry else { throw rejection.error }
-                return try await run(prompt: prompt, launch: retry)
+            var launch = launch
+            var refusedSafeMode = false
+            var refusedSession = false
+            var retries = 0
+            while true {
+                do {
+                    return try await run(prompt: prompt, launch: launch)
+                } catch let rejection as SafeModeRejected {
+                    guard !refusedSafeMode, retries < 2 else { throw rejection.error }
+                    refusedSafeMode = true
+                    retries += 1
+                    let retry = await launchWithoutRejectedSafeMode(
+                        after: launch, sessionAlreadyRefused: refusedSession,
+                    )
+                    try Task.checkCancellation()
+                    guard let retry else { throw rejection.error }
+                    launch = retry
+                } catch let rejection as NoSessionPersistenceRejected {
+                    guard !refusedSession, retries < 2 else { throw rejection.error }
+                    refusedSession = true
+                    retries += 1
+                    let retry = await launchWithoutRejectedFlag(
+                        after: launch, safeModeAlreadyRefused: refusedSafeMode,
+                    )
+                    try Task.checkCancellation()
+                    guard let retry else { throw rejection.error }
+                    launch = retry
+                }
             }
         }
 
@@ -133,6 +143,7 @@ import Core
                 throw Self.handleFailure(
                     exitCode: output.exitCode, stderrData: output.stderrData,
                     text: output.text, resultEvent: output.resultEvent, arguments: launch.arguments,
+                    helpWasRead: launch.helpWasRead, safeModeListed: launch.safeModeListed,
                 )
             }
 
@@ -155,6 +166,7 @@ import Core
         /// newer CLI.
         static func handleFailure(
             exitCode: Int32, stderrData: Data, text: String, resultEvent: ResultEventInfo?, arguments: [String],
+            helpWasRead: Bool = false, safeModeListed: Bool = true,
         ) -> any Error {
             let stderrText = String(data: stderrData, encoding: .utf8)?
                 .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
@@ -180,8 +192,17 @@ import Core
             if refusedStrictMCPConfigForManagedMCP(
                 stderr: stderrText, message: publicMessage, arguments: arguments,
             ) {
+                // The update hint is for a CLI whose `--help` was read and
+                // did not list `--safe-mode`. An unread probe may belong to
+                // a CLI that already knows the flag.
+                if helpWasRead, !safeModeListed {
+                    logger.error(
+                        "claude_cli_managed_mcp_config_refused_strict_mcp_config — updating the Claude CLI so --help lists --safe-mode fixes this",
+                    )
+                    return ProtocolError.cliNeedsSafeModeUpdate
+                }
                 logger.error(
-                    "claude_cli_managed_mcp_config_refused_strict_mcp_config — updating the Claude CLI so --help lists --safe-mode fixes this",
+                    "claude_cli_managed_mcp_config_refused_strict_mcp_config helpRead=\(helpWasRead, privacy: .public)",
                 )
             }
             // A refusal of `--safe-mode` is retried only after `--help` is

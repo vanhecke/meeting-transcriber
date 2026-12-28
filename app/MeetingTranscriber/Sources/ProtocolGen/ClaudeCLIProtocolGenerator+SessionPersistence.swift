@@ -50,7 +50,24 @@ import Core
         /// the yes.
         private static let binariesListingSafeMode = OSAllocatedUnfairLock<Set<String>>(initialState: [])
 
-        typealias LaunchConfiguration = (resolvedBin: String, arguments: [String], environment: [String: String])
+        /// Executable, arguments, environment, and what `--help` said for
+        /// one run.
+        struct LaunchConfiguration {
+            let resolvedBin: String
+            let arguments: [String]
+            let environment: [String: String]
+            /// True when this launch read `--help`. False on a cache hit of
+            /// both remembered yeses, and when the probe could not be read.
+            let helpWasRead: Bool
+            let safeModeListed: Bool
+        }
+
+        /// Whether this launch skipped `--help`, read it, or could not.
+        enum HelpProbe: String {
+            case cached
+            case probed
+            case unread
+        }
 
         /// Executable, arguments and environment for one run. The session
         /// flag goes in only when `--help` lists it, since a CLI older than
@@ -71,33 +88,33 @@ import Core
                     "claude_cli_session_persistence_on helpRead=\(answers.session != .unread, privacy: .public) — the CLI keeps this run's session, transcript included",
                 )
             }
-            let arguments = Self.buildSubprocessArgs(
-                claudeBin: claudeBin, resolvedBin: resolvedBin, noSessionPersistence: answers.session == .listed,
-                safeMode: answers.safeMode == .listed,
+            return makeLaunch(
+                resolvedBin: resolvedBin, environment: environment, answers: answers,
+                noSessionPersistence: answers.session == .listed, safeMode: answers.safeMode == .listed,
             )
-            return (resolvedBin, arguments, environment)
         }
 
         /// The launch for one more run after `failed` was refused the flag,
         /// or nil for none. Drops the remembered yes and asks `--help` again:
         /// only a help text that was read and does not list the flag earns a
-        /// run without it, with the same executable and environment. The
-        /// tool restriction follows the `--safe-mode` answer from that same
-        /// help text.
-        func launchWithoutRejectedFlag(after failed: LaunchConfiguration) async -> LaunchConfiguration? {
+        /// run without it, with the same executable and environment. A
+        /// `--safe-mode` already refused for this protocol is not passed
+        /// again, even when the new help lists it.
+        func launchWithoutRejectedFlag(
+            after failed: LaunchConfiguration, safeModeAlreadyRefused: Bool,
+        ) async -> LaunchConfiguration? {
             let key = Self.cacheKey(resolvedBin: failed.resolvedBin, claudeBin: claudeBin)
             _ = Self.binariesAcceptingNoSessionPersistence.withLock { $0.remove(key) }
-            _ = Self.binariesListingSafeMode.withLock { $0.remove(key) }
             let answers = await askHelpFlags(resolvedBin: failed.resolvedBin, environment: failed.environment)
             logger.warning(
                 "claude_cli_rejected_no_session_persistence help=\(String(describing: answers.session), privacy: .public) retry=\(answers.session == .notListed, privacy: .public)",
             )
             guard answers.session == .notListed else { return nil }
-            let arguments = Self.buildSubprocessArgs(
-                claudeBin: claudeBin, resolvedBin: failed.resolvedBin, noSessionPersistence: false,
-                safeMode: answers.safeMode == .listed,
+            let keepSafeMode = !safeModeAlreadyRefused && answers.safeMode == .listed
+            return makeLaunch(
+                resolvedBin: failed.resolvedBin, environment: failed.environment, answers: answers,
+                noSessionPersistence: false, safeMode: keepSafeMode,
             )
-            return (failed.resolvedBin, arguments, failed.environment)
         }
 
         private static func cacheKey(resolvedBin: String, claudeBin: String) -> String {
@@ -109,10 +126,13 @@ import Core
         /// asks `--help` again: only a help text that was read and does
         /// not list `--safe-mode` earns a run with `noToolsArguments`,
         /// with the same executable and environment. The session flag
-        /// follows the answer from that same help text. A help text that
-        /// still lists `--safe-mode`, or that could not be read, earns
-        /// no second run.
-        func launchWithoutRejectedSafeMode(after failed: LaunchConfiguration) async -> LaunchConfiguration? {
+        /// stays if the failed run had it and it was not already refused
+        /// for this protocol: a CLI older than both flags then refuses
+        /// the session flag on the next run. A help text that still lists
+        /// `--safe-mode`, or that could not be read, earns no second run.
+        func launchWithoutRejectedSafeMode(
+            after failed: LaunchConfiguration, sessionAlreadyRefused: Bool,
+        ) async -> LaunchConfiguration? {
             let key = Self.cacheKey(resolvedBin: failed.resolvedBin, claudeBin: claudeBin)
             _ = Self.binariesListingSafeMode.withLock { $0.remove(key) }
             let answers = await askHelpFlags(resolvedBin: failed.resolvedBin, environment: failed.environment)
@@ -120,11 +140,36 @@ import Core
                 "claude_cli_safe_mode_retry_decision help=\(String(describing: answers.safeMode), privacy: .public) retry=\(answers.safeMode == .notListed, privacy: .public)",
             )
             guard answers.safeMode == .notListed else { return nil }
-            let arguments = Self.buildSubprocessArgs(
-                claudeBin: claudeBin, resolvedBin: failed.resolvedBin,
-                noSessionPersistence: answers.session == .listed, safeMode: false,
+            let keepSession = !sessionAlreadyRefused
+                && failed.arguments.contains(Self.noSessionPersistenceFlag)
+            return makeLaunch(
+                resolvedBin: failed.resolvedBin, environment: failed.environment, answers: answers,
+                noSessionPersistence: keepSession, safeMode: false,
             )
-            return (failed.resolvedBin, arguments, failed.environment)
+        }
+
+        /// Builds one launch and writes the per-run flag line.
+        private func makeLaunch(
+            resolvedBin: String, environment: [String: String], answers: HelpFlags,
+            noSessionPersistence: Bool, safeMode: Bool,
+        ) -> LaunchConfiguration {
+            let arguments = Self.buildSubprocessArgs(
+                claudeBin: claudeBin, resolvedBin: resolvedBin,
+                noSessionPersistence: noSessionPersistence, safeMode: safeMode,
+            )
+            logger.info(
+                "\(Self.launchLogLine(safeMode: safeMode, session: noSessionPersistence, help: answers.probe), privacy: .public)",
+            )
+            return LaunchConfiguration(
+                resolvedBin: resolvedBin, arguments: arguments, environment: environment,
+                helpWasRead: answers.probe == .probed, safeModeListed: answers.safeMode == .listed,
+            )
+        }
+
+        /// One line per CLI run: which restriction flags were chosen and
+        /// whether `--help` was read.
+        static func launchLogLine(safeMode: Bool, session: Bool, help: HelpProbe) -> String {
+            "claude_cli_launch safeMode=\(safeMode) session=\(session) help=\(help.rawValue)"
         }
 
         /// What `--help` says about the flag.
@@ -135,27 +180,33 @@ import Core
             case unread
         }
 
+        /// What `--help` said about both flags, and how that answer was got.
+        struct HelpFlags {
+            let session: HelpAnswer
+            let safeMode: HelpAnswer
+            let probe: HelpProbe
+        }
+
         /// What the CLI's `--help` says about the session flag and
         /// `--safe-mode`, or a remembered yes. One probe answers both. The
         /// probe is bounded like a run: `helpProbeTimeout` on the
         /// generator's clock, then its termination grace. Only a yes for
         /// both flags skips the probe.
-        private func askHelpFlags(resolvedBin: String, environment: [String: String]) async -> (
-            session: HelpAnswer, safeMode: HelpAnswer,
-        ) {
+        private func askHelpFlags(resolvedBin: String, environment: [String: String]) async -> HelpFlags {
             let key = Self.cacheKey(resolvedBin: resolvedBin, claudeBin: claudeBin)
             let sessionCached = Self.binariesAcceptingNoSessionPersistence.withLock { $0.contains(key) }
             let safeModeCached = Self.binariesListingSafeMode.withLock { $0.contains(key) }
             if sessionCached, safeModeCached {
-                return (.listed, .listed)
+                return HelpFlags(session: .listed, safeMode: .listed, probe: .cached)
             }
             let help = await readHelp(resolvedBin: resolvedBin, environment: environment)
             // A probe ended by a cancelled job says nothing about the CLI;
             // the job ends right after.
             guard let help, !Task.isCancelled else {
-                return (
-                    sessionCached ? .listed : .unread,
-                    safeModeCached ? .listed : .unread,
+                return HelpFlags(
+                    session: sessionCached ? .listed : .unread,
+                    safeMode: safeModeCached ? .listed : .unread,
+                    probe: .unread,
                 )
             }
             let session: HelpAnswer = Self.helpListsNoSessionPersistence(help) ? .listed : .notListed
@@ -170,7 +221,11 @@ import Core
                     keys.remove(key)
                 }
             }
-            return (sessionCached ? .listed : session, safeModeListed ? .listed : .notListed)
+            return HelpFlags(
+                session: sessionCached ? .listed : session,
+                safeMode: safeModeListed ? .listed : .notListed,
+                probe: .probed,
+            )
         }
 
         /// A failed run whose CLI refused the flag. `error` is what the run
