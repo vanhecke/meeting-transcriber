@@ -291,14 +291,6 @@ final class DiagnosticLogStoreTests: XCTestCase {
         XCTAssertLessThan(external.lowerBound, second.lowerBound)
     }
 
-    func testFixedFloatFormatWithoutPrecisionUsesSixDecimals() {
-        let value: Float = 1.25
-        let message = DiagnosticLogMessage(
-            "gain=\(value, format: .fixed, privacy: .public)",
-        )
-        XCTAssertEqual(message.text, "gain=1.250000")
-    }
-
     func testSecondStartWritingKeepsTheFirstDirectory() throws {
         let now = try fixedLogDate()
         let first = try makeTempDirectory(prefix: "DiagnosticLogStoreFirstStart")

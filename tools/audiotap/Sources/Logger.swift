@@ -55,11 +55,7 @@ enum LogPrivacy: Sendable {
 /// Call sites keep writing `format: .fixed(precision:)`. The precision is
 /// stored on the enum, so the diagnostic line honours what was asked for.
 enum LogFloatFormat: Sendable, Equatable {
-    case fixedPrecision(Int?)
-
-    static var fixed: Self {
-        .fixedPrecision(nil)
-    }
+    case fixedPrecision(Int)
 
     static func fixed(precision: Int) -> Self {
         .fixedPrecision(precision)
@@ -102,14 +98,6 @@ struct TapLogMessage: ExpressibleByStringLiteral, ExpressibleByStringInterpolati
             privacy: LogPrivacy = .auto,
         ) {
             text += TapLogRedaction.render(Double(value), format: format, privacy: privacy)
-        }
-
-        mutating func appendInterpolation(
-            _ value: Double,
-            format: LogFloatFormat,
-            privacy: LogPrivacy = .auto,
-        ) {
-            text += TapLogRedaction.render(value, format: format, privacy: privacy)
         }
     }
 }
@@ -154,14 +142,10 @@ enum TapLogRedaction {
 }
 
 extension LogFloatFormat {
-    /// C `%f` uses six digits after the decimal when none is asked for.
-    static let defaultFixedPrecision = 6
-
     func render(_ value: Double) -> String {
         switch self {
         case let .fixedPrecision(precision):
-            let digits = precision ?? Self.defaultFixedPrecision
-            return String(format: "%.\(digits)f", value)
+            String(format: "%.\(precision)f", value)
         }
     }
 }

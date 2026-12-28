@@ -17,11 +17,7 @@ package enum LogPrivacy: Sendable {
 /// Call sites keep writing `format: .fixed(precision:)`. The precision is
 /// stored on the enum, so the diagnostic line honours what was asked for.
 package enum LogFloatFormat: Sendable, Equatable {
-    case fixedPrecision(Int?)
-
-    package static var fixed: Self {
-        .fixedPrecision(nil)
-    }
+    case fixedPrecision(Int)
 
     package static func fixed(precision: Int) -> Self {
         .fixedPrecision(precision)
@@ -125,14 +121,10 @@ enum DiagnosticLogRedaction {
 }
 
 extension LogFloatFormat {
-    /// C `%f` uses six digits after the decimal when none is asked for.
-    static let defaultFixedPrecision = 6
-
     func render(_ value: Double) -> String {
         switch self {
         case let .fixedPrecision(precision):
-            let digits = precision ?? Self.defaultFixedPrecision
-            return String(format: "%.\(digits)f", value)
+            String(format: "%.\(precision)f", value)
         }
     }
 }
