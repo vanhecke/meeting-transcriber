@@ -23,7 +23,7 @@
 #              first use; the build needs network): detection, the meeting
 #              title and what the app track hears. Routes the guest's output
 #              into BlackHole for the run, so the microphone hears the meeting.
-#   --consent  also turn on Browser Web Meetings and hold a WebRTC power
+#   --consent  also turn on browser meetings and hold a WebRTC power
 #              assertion: the consent prompt parks and is answered from the menu
 #
 # Exit: 0 all checks passed, 1 a check failed, 2 usage, 3 the host lacks the
@@ -83,7 +83,7 @@ restore() {
     if [ "$BROWSER0" = true ] || [ "$BROWSER0" = false ]; then
         # Step 7 closed Settings after turning the switch on.
         open_settings >/dev/null 2>&1 || true
-        gd select-row --title General --window settings >/dev/null 2>&1 || true
+        gd select-row --id settings-tab-meetings --window settings >/dev/null 2>&1 || true
         gd wait-element --id watchBrowserToggle --window settings --timeout 5 >/dev/null 2>&1 || true
         [ "$(jstate .settings.detection.watchBrowserMeetings 2>/dev/null)" = "$BROWSER0" ] \
             || gd press --id watchBrowserToggle --window settings >/dev/null 2>&1 || true
@@ -155,9 +155,9 @@ WANT_MIC_OK="$(denied microphone && echo false || echo true)"
 GOT="$(rpc GET /v1/record | jq -r .microphoneHealthy)"
 [ "$GOT" = "$WANT_MIC_OK" ] && pass "microphoneHealthy = $GOT" || fail "microphoneHealthy = $GOT, expected $WANT_MIC_OK"
 
-# ---- 4. Settings > Advanced: the Microphone row --------------------------------
+# ---- 4. Settings > General: the Microphone row --------------------------------
 #
-# AdvancedSettingsView.swift (46-55): the row's detail reads "Granted" for an
+# PermissionsSection.swift: the row's detail reads "Granted" for an
 # authorized microphone and "Denied", then "click to open Settings", for a
 # denied one, followed by the help button whose popover opens the Microphone
 # pane (PermissionRow.swift).
@@ -165,14 +165,14 @@ GOT="$(rpc GET /v1/record | jq -r .microphoneHealthy)"
 # here; "Granted" is the Microphone row's alone (the other rows' details are
 # fixed texts).
 
-step "Settings > Advanced shows the microphone's state"
+step "Settings > General shows the microphone's state"
 # Read once, then matched: piped straight into grep -q under pipefail, a tree
 # print past one pipe buffer dies of SIGPIPE when the match comes early.
 settings_text() { local t; t="$(gd tree --window settings)" && grep -Eq "label=$1( value=|$)" <<<"$t"; }
 open_settings || fail "Settings window did not open"
-gd select-row --title Advanced --window settings >/dev/null
-gd wait-element --title Refresh --role AXButton --window settings --timeout 5 >/dev/null \
-    || fail "the Advanced tab did not show"
+gd select-row --id settings-tab-general --window settings >/dev/null
+gd wait-element --id permissionsRefreshButton --window settings --timeout 5 >/dev/null \
+    || fail "the General tab did not show"
 # The row as AX exposes it, for the log.
 gd tree --window settings | grep -A4 'label=Microphone value=' | sed 's/^ */    /'
 if denied microphone; then
@@ -298,19 +298,19 @@ fi
 #
 # detection.md (browser meetings, and the consent prompt's dependency on
 # notifications): any process holding a power assertion named "WebRTC has
-# active PeerConnections" is a browser meeting once Browser Web Meetings is on;
+# active PeerConnections" is a browser meeting once browser meetings is on;
 # it asks before recording, parks the question in /state.pendingConsentApp,
 # mirrors it as menu items ("Record This Meeting" / "Don't Record", MenuBarView)
 # and shows the userAction badge. NotificationManager.askToRecord (283-306)
 # parks it whatever the notification permission, so with notifications denied
 # the prompt is never seen but stays answerable from the menu. Settings >
-# General warns "Browser meetings cannot be recorded." for denied
+# Meetings warns "Browser meetings cannot be recorded." for denied
 # notifications (BrowserConsentReadiness.swift, evaluate and headline).
 
 if $CONSENT; then
-    step "Browser Web Meetings on: the notification warning"
+    step "browser meetings on: the notification warning"
     open_settings || fail "Settings window did not open"
-    gd select-row --title General --window settings >/dev/null
+    gd select-row --id settings-tab-meetings --window settings >/dev/null
     gd wait-element --id watchBrowserToggle --window settings --timeout 5 >/dev/null
     # The setting itself, not the control: a failed AX read would leave the
     # starting value empty, and the switch pressed but never put back.
@@ -318,7 +318,7 @@ if $CONSENT; then
     [ "$BROWSER0" = true ] || [ "$BROWSER0" = false ] || fail "/state did not report watchBrowserMeetings"
     [ "$BROWSER0" = false ] && gd press --id watchBrowserToggle --window settings >/dev/null
     gd wait-value --id watchBrowserToggle --window settings --value 1 --timeout 5 >/dev/null \
-        && pass "Browser Web Meetings on" || fail "Browser Web Meetings did not turn on"
+        && pass "browser meetings on" || fail "browser meetings did not turn on"
     HEADLINE="Browser meetings cannot be recorded."
     if denied notifications; then
         gd wait-element --title "$HEADLINE" --window settings --timeout 5 >/dev/null \

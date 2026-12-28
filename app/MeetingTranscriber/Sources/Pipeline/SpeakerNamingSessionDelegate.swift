@@ -28,6 +28,8 @@ protocol SpeakerNamingSessionDelegate: AnyObject {
     func setNamingMetadata(
         jobID: UUID, slug: String?, usedDiarizerMode: DiarizerMode?, wroteSidecarsIn: URL?,
     )
+    /// A late re-run rewrote the job's transcript with speaker labels in it.
+    func recordTranscriptHasSpeakers(jobID: UUID)
     /// Apply a speaker DB update AND refresh the queue's cached known-names in
     /// one step (issue #155): the write+refresh pairing must stay atomic.
     /// `jobID` lets the queue tell the user, once per job, about a voice the
@@ -37,6 +39,9 @@ protocol SpeakerNamingSessionDelegate: AnyObject {
         embeddings: [String: [Float]], speakingTimes: [String: TimeInterval],
         jobID: UUID,
     )
+    /// Keep the names the notes are to carry on the job, and return once they
+    /// are on disk or the wait for that has run out.
+    func saveNotesSpeakerNames(id: UUID, _ names: [String]) async
     /// Run the LLM protocol generator over a transcript (a queue pipeline stage).
     /// Throws only `CancellationError`, once the job has been cancelled or
     /// removed; nothing is saved for it then.

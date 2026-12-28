@@ -35,6 +35,10 @@ package protocol RecordingProvider: AnyObject {
     var appCaptureGaveUp: Bool { get }
     var micCaptureGaveUp: Bool { get }
 
+    /// Set with `appCaptureGaveUp` when the app track never started (issue
+    /// #693), which only the notice's wording depends on. Default nil.
+    var appCaptureStartFailure: AppStartFailure? { get }
+
     /// True when the microphone's first start did not return within its
     /// deadline (issue #778) and it has not recovered since (issue #1092). Not
     /// a give-up by itself: with one, it says the give-up was that start's,
@@ -52,9 +56,22 @@ package protocol RecordingProvider: AnyObject {
     /// #1107). Not a give-up: the channel still captures. Default false.
     var micDeliveryUnrecovered: Bool { get }
 
+    /// Why audio of the app track did not reach its file, for example a full
+    /// disk; nil when all of it did. Kept for the recording. Not a give-up:
+    /// the capture goes on and tries every buffer. Default nil.
+    var appWriteFailure: TrackWriteFailure? { get }
+    /// The same for the microphone track.
+    var micWriteFailure: TrackWriteFailure? { get }
+
     /// The app tap's noise-floor verdict (issue #699), see
     /// `AppNoiseFloorSensor`. Default false.
     var appCarriesOnlyNoiseFloor: Bool { get }
+
+    /// The app that runs microphone and playback at once, as a call does, while
+    /// the app track has never delivered a buffer (issue #1148): its name, for
+    /// the warning. Nil without one, and for a process that belongs to no app
+    /// the user could record instead. Default nil.
+    var otherAppInCall: String? { get }
 
     /// Whether this recording captured audio from the built-in mic's raw array
     /// (issue #1090), see `MicRawArrayDetector` in AudioTapLib. Latched for
@@ -138,6 +155,10 @@ extension RecordingProvider {
         false
     }
 
+    var appCaptureStartFailure: AppStartFailure? {
+        nil
+    }
+
     var micCaptureStartTimedOut: Bool {
         false
     }
@@ -150,8 +171,20 @@ extension RecordingProvider {
         false
     }
 
+    var appWriteFailure: TrackWriteFailure? {
+        nil
+    }
+
+    var micWriteFailure: TrackWriteFailure? {
+        nil
+    }
+
     var appCarriesOnlyNoiseFloor: Bool {
         false
+    }
+
+    var otherAppInCall: String? {
+        nil
     }
 
     var micEnteredRawArrayState: Bool {

@@ -92,8 +92,10 @@ struct NotionExportRun {
 }
 
 extension PipelineQueue {
+    /// Saved with the job and matched there once the export works. Names the pane
+    /// of its setting: when that moves, add the old wording to `earlierWarningTexts`.
     static let notionExportUnconfiguredWarning =
-        "Notion export skipped: add an API token and choose a database in Settings → Output"
+        "Notion export skipped: add an API token and choose a database in \(SettingID.notionDatabase.tab.location)"
     private static let notionExportFailurePrefix = "Notion export failed"
     private static let notionExportBackupNote = "saved locally as backup"
     private static let notionExportBackupMissingNote = "local backup could not be saved"
@@ -222,6 +224,10 @@ extension PipelineQueue {
 
     private func removeLocalProtocol(jobID: UUID) {
         guard let index = jobs.firstIndex(where: { $0.id == jobID }), let path = jobs[index].protocolPath else { return }
+        guard jobs[index].notesFileInUse != true else {
+            logger.info("[\(PipelineJob.shortID(for: jobID), privacy: .public)] protocol_backup_kept reason=in_use")
+            return
+        }
         do {
             try FileManager.default.removeItem(at: path)
             jobs[index].protocolPath = nil
@@ -382,7 +388,7 @@ extension PipelineQueue {
         addWarning(
             id: jobID,
             "Notion export omitted \(fields): the database has no recognized column for \(fields). "
-                + "Add one in Settings → Output → Notion Database Export.",
+                + "Add one in \(SettingsSection.notionExport.location).",
         )
     }
 }

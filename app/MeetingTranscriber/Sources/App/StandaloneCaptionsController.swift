@@ -122,7 +122,7 @@ final class StandaloneCaptionsController {
         isRecording: @escaping () -> Bool,
         captionsAvailable: @escaping () -> Bool,
         needsModelDownload: @escaping () -> Bool = { false },
-        makeCaptureSession: @escaping CaptureSessionFactory = { try LiveCaptureSession.make($0) },
+        makeCaptureSession: @escaping CaptureSessionFactory = { LiveCaptureSession.make($0) },
         resolveAppPIDs: @escaping @MainActor (String) -> ChromiumHelperFilter.Selection = { bundleID in
             StandaloneCaptionsController.runningAppSelection(bundleID: bundleID)
         },
@@ -311,6 +311,11 @@ final class StandaloneCaptionsController {
         needsRestart = false
         if wantsCapture, session == nil {
             await startCapture()
+        } else if !isEnabled, session == nil, yieldedTo == nil {
+            // With no capture open (paused, or its source gone) no stop's flush releases
+            // the model. Not while yielded: a recording still starting may use it. A flush
+            // in flight keeps it too: the idle work counts that as recording (`isRecording`).
+            coordinator.applyIdleWork()
         }
     }
 
@@ -404,6 +409,7 @@ final class StandaloneCaptionsController {
             sampleRate: DualSourceRecorder.defaultRecordRate,
             channels: DualSourceRecorder.defaultAppChannels,
             droppedHelpers: selection.dropped,
+            callAudioBundleIDs: selection.callAudioBundleIDs,
             micDeviceUID: micDeviceUID,
             debugLogging: settings.verboseDiagnostics,
             appLiveSink: watchForSound(sinks.app),
@@ -420,15 +426,16 @@ final class StandaloneCaptionsController {
             startHealthMonitor(for: session, includeMic: includeMic)
             logger.notice("Standalone live captions started (mic: \(includeMic, privacy: .public))")
         } catch {
-            failStart("Live captions could not start: \(error.localizedDescription)", remedy: .retry)
+            let failed = "Live captions could not start"
+            failStart("\(failed): \(error.localizedDescription)", remedy: .retry, logged: "\(failed): \(error.logText)")
         }
     }
 
     /// A start that failed after preparing the captions: no capture will flush
     /// them, so the transcript goes and the model may unload.
-    private func failStart(_ message: String, remedy: Failure.Remedy) {
+    private func failStart(_ message: String, remedy: Failure.Remedy, logged: String? = nil) {
         coordinator.discardTranscriptFile()
-        fail(message, remedy: remedy)
+        fail(message, remedy: remedy, logged: logged)
         coordinator.applyIdleWork()
     }
 
@@ -493,8 +500,9 @@ final class StandaloneCaptionsController {
         if let failure, messages.contains(failure) { lastFailure = nil }
     }
 
-    func fail(_ message: String, remedy: Failure.Remedy) {
-        logger.error("Standalone live captions: \(message, privacy: .public)")
+    /// `logged` stands in for a message that quotes an error's own text.
+    func fail(_ message: String, remedy: Failure.Remedy, logged: String? = nil) {
+        logger.error("Standalone live captions: \(logged ?? message, privacy: .public)")
         lastFailure = Failure(message: message, remedy: remedy)
         isEnabled = false
         coordinator.standaloneRequested = false

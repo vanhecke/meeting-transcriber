@@ -1,6 +1,7 @@
 import Audio
 import Core
 import Pipeline
+import SpeechProcessing
 import SwiftUI
 
 struct MenuBarView: View {
@@ -11,7 +12,7 @@ struct MenuBarView: View {
     let onStartStop: () -> Void
     let onRecordApp: () -> Void
     let onRecordMicrophone: () -> Void
-    /// Whether the user set "No Microphone (app audio only)". Only reaches the
+    /// Whether the user set "No microphone (app audio only)". Only reaches the
     /// microphone item, which it disables with a reason.
     let noMic: Bool
     /// The *wide* predicate: a manual recording that is running, or a start that
@@ -55,9 +56,12 @@ struct MenuBarView: View {
     var captionsPreparing: Bool = false
     /// Whether the active recording's captions are paused (bar hidden, no transcript file).
     var captionsPaused: Bool = false
-    /// Live captions without a recording.
+    /// The live captions item: the current recording's captions, else captions without a recording.
     var standaloneCaptions = StandaloneCaptionsMenuItem()
-    var onToggleStandaloneCaptions: () -> Void = {}
+    var onToggleLiveCaptions: () -> Void = {}
+    /// The selected engine, for the rows about its model.
+    var speechEngine: (any TranscribingEngine)?
+    var onRetrySpeechModel: () -> Void = {}
 
     private var state: TranscriberState {
         status?.state ?? .idle
@@ -81,12 +85,12 @@ struct MenuBarView: View {
 
     // The sections below are hoisted out of `body` into separate computed
     // properties so each is type-checked independently. Inlined as one
-    // expression, the `body` getter crossed the 300 ms type-check budget that
-    // the analyze build enforces (-warn-long-expression-type-checking=300 with
-    // -warnings-as-errors), failing the build on slower CI hardware. The view
+    // expression, the `body` getter crossed the type-check limit in
+    // Package.swift, where warnings are errors, and failed the build. The view
     // order, dividers, and conditionals are unchanged.
     var body: some View {
         statusHeader
+        speechModel
         meetingInfo
         errorInfo
         consentPrompt
@@ -143,6 +147,12 @@ struct MenuBarView: View {
             }
         }
         .padding(.horizontal, 4)
+    }
+
+    @ViewBuilder private var speechModel: some View {
+        if let speechEngine {
+            SpeechModelMenuSection(engine: speechEngine, onRetry: onRetrySpeechModel)
+        }
     }
 
     @ViewBuilder private var meetingInfo: some View {
@@ -277,13 +287,13 @@ struct MenuBarView: View {
 
     private var standaloneCaptionsButton: some View {
         Button {
-            onToggleStandaloneCaptions()
+            onToggleLiveCaptions()
         } label: {
-            Label(standaloneCaptions.title, systemImage: standaloneCaptions.isOn ? "captions.bubble.fill" : "captions.bubble")
+            Label(standaloneCaptions.title, systemImage: standaloneCaptions.showsStop ? "captions.bubble.fill" : "captions.bubble")
         }
         .keyboardShortcut("l")
         .disabled(standaloneCaptions.disabledReason != nil)
-        .help(standaloneCaptions.disabledReason ?? "Show live captions of the chosen app without recording")
+        .help(standaloneCaptions.help)
         .accessibilityIdentifier(A11yID.menuStandaloneCaptionsToggle)
     }
 
@@ -441,7 +451,7 @@ struct MenuBarView: View {
             }
             .accessibilityIdentifier(A11yID.jobNotionRetryButton(index))
             .disabled(!notionExportEnabled || !job.hasRetryableNotionBackup)
-            .help(notionExportEnabled ? "" : "Enable Notion export in Settings → Output to retry.")
+            .help(notionExportEnabled ? "" : "Enable Notion export in \(SettingID.notionExport.tab.location) to retry.")
         }
     }
 

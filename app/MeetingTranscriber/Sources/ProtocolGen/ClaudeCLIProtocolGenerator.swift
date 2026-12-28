@@ -12,7 +12,7 @@ import Core
         let claudeBin: String
         let language: String
 
-        /// User-supplied key from Settings → Output → AI Provider (`AppSettings.claudeAPIKey`),
+        /// User-supplied key from Settings → Meeting Notes → AI Provider (`AppSettings.claudeAPIKey`),
         /// injected only when the user has explicitly typed one in. Not
         /// auto-discovered: an implicit switch away from the CLI's own OAuth
         /// login would silently move a healthy subscription session onto
@@ -164,7 +164,7 @@ import Core
             // ever emitted) — never safe to log at .public. Kept .private,
             // unchanged from the redaction in PR #692's 4th commit.
             logger.error(
-                "claude_cli_failed exit=\(exitCode, privacy: .public) stderr=\(stderrText, privacy: .public) text=\(text, privacy: .private)",
+                "claude_cli_failed exit=\(exitCode, privacy: .public) stderr=\(AppPaths.abbreviatingHome(in: stderrText), privacy: .public) text=\(text, privacy: .private)",
             )
             // The terminal result event's own error fields are CLI-authored
             // diagnostic metadata, never generated content by construction —
@@ -175,7 +175,7 @@ import Core
             // place.
             let publicMessage = publicFailureMessage(resultEvent: resultEvent, stderrText: stderrText)
             logger.error(
-                "claude_cli_failed_reason exit=\(exitCode, privacy: .public) reason=\(publicMessage, privacy: .public)",
+                "claude_cli_failed_reason exit=\(exitCode, privacy: .public) reason=\(AppPaths.abbreviatingHome(in: publicMessage), privacy: .public)",
             )
             if refusedStrictMCPConfigForManagedMCP(
                 stderr: stderrText, message: publicMessage, arguments: arguments,

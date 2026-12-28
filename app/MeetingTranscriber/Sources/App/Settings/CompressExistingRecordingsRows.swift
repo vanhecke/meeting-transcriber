@@ -4,8 +4,8 @@ import Observation
 import Pipeline
 import SwiftUI
 
-/// What the "Compress Existing Recordings" rows in Settings → Output →
-/// Recording Storage read and do: count what the run would work on, ask
+/// What the "Compress Existing Recordings" rows in Settings → Recordings →
+/// Older Recordings read and do: count what the run would work on, ask
 /// for confirmation, start the run, cancel it. The run is the compactor's
 /// own (`PipelineController.compressExistingRecordings`), so its progress
 /// and summary come from `compaction`; an automatic run going on beside it
@@ -83,7 +83,7 @@ final class CompressExistingRecordingsState {
 
     /// The settings the count depends on beside the registry: the output
     /// folder it counts under and the retention that leaves out what it
-    /// deletes now. Both are in the Output tab beside the rows. Retention is
+    /// deletes now. Retention is
     /// read as set, not as settled: the count reads the settled settings, so
     /// a change in the deleting direction shows at the next refresh (a run
     /// or a job changing, or a press, which refreshes before it confirms).
@@ -144,7 +144,6 @@ final class CompressExistingRecordingsState {
 
 /// The texts of the rows. Pure, so each wording can be pinned on its own.
 enum CompressExistingRecordingsText {
-    static let buttonTitle = "Compress Existing Recordings\u{2026}"
     static let confirmationTitle = "Compress existing recordings?"
     static let confirmButtonTitle = "Compress"
 
@@ -263,7 +262,7 @@ enum CompressExistingRecordingsText {
 }
 
 /// The button, the confirmation, the progress with Cancel, and the last
-/// run's summary. Its own view so the Recording Storage section only places it.
+/// run's summary. Its own view so the pane only places it.
 struct CompressExistingRecordingsRows: View {
     let state: CompressExistingRecordingsState
 
@@ -276,9 +275,8 @@ struct CompressExistingRecordingsRows: View {
             ? nil
             : CompressExistingRecordingsText.unavailableReason(codec: compaction.codecStatus) { state.compressibleCount }
         HStack {
-            Button(CompressExistingRecordingsText.buttonTitle) { state.requestConfirmation() }
+            SettingButton(.compressExistingRecordings) { state.requestConfirmation() }
                 .disabled(state.isBusy || unavailable != nil)
-                .accessibilityIdentifier(A11yID.compressExistingRecordingsButton)
             Spacer()
             if compaction.requestedRun != .idle {
                 // Stops after the track in work; what is not converted stays WAV.

@@ -45,6 +45,9 @@ package class WatchLoop {
     /// Called by `stopAndEnqueue` once the recorder's stop returned or threw;
     /// the level poll no longer sees that recorder by then.
     package var onRecorderStopped: ((any RecordingProvider) -> Void)?
+    /// Called by `stopAndEnqueue` once a recording is safe: queued, or its
+    /// record-only sidecar committed. The loop waits for nothing behind it.
+    package var onRecordingFinished: ((FinishedRecording) -> Void)?
     /// The call whose recording the loop itself ended while muted; see `WatchLoop+MicMute.swift`.
     var mutedCallToContinue: MutedCall?
 
@@ -64,7 +67,7 @@ package class WatchLoop {
     let pollInterval: TimeInterval
     let endGracePeriod: TimeInterval
     let maxDuration: TimeInterval
-    /// "No Microphone" and the mic picker (nil = system default), read at recording
+    /// "No microphone" and the mic picker (nil = system default), read at recording
     /// start: a loop lives as long as watching does, so snapshots went stale (issue #706).
     let noMic: () -> Bool
     let micDeviceUID: () -> String?
@@ -105,8 +108,9 @@ package class WatchLoop {
     let pidAliveCheck: (pid_t) -> Bool
 
     /// Suppresses re-prompting after a browser-meeting decline (issue #503).
-    /// Internal so the consent gate can live in `WatchLoop+Consent.swift`.
-    var consentPolicy: BrowserConsentPolicy
+    /// Set internally so the consent gate can live in `WatchLoop+Consent.swift`;
+    /// read by a loop's owner to hand the answers on to its successor.
+    package internal(set) var consentPolicy: BrowserConsentPolicy
     let denyListStore: any ConsentDenyListStoring
 
     /// The app whose consent prompt is currently parked, nil when no question
@@ -374,7 +378,7 @@ package class WatchLoop {
     private func finishManualRecording(failure: (any Error)?) {
         var failureMessage: String?
         if let failure {
-            logger.error("Failed to stop manual recording: \(failure.localizedDescription, privacy: .public)")
+            logger.error("Failed to stop manual recording: \(failure.logText, privacy: .public)")
             if !isNothingRecordedAtQuit(failure) { failureMessage = failure.localizedDescription }
         }
 
@@ -404,7 +408,7 @@ package class WatchLoop {
             // meeting was recording, which blocks this loop for its duration —
             // by now the approved call can be long over.
             if let approved = takeApprovedConsentMeeting(), detector.isMeetingActive(approved) {
-                if await runMeeting(approved) { return }
+                if await runMeeting(approved, approved: true) { return }
             } else if let meeting = detector.checkOnce() {
                 // Browser meetings (issue #503) ask before recording; native
                 // meetings skip this (flag false). See WatchLoop+Consent.swift.
@@ -424,15 +428,20 @@ package class WatchLoop {
     }
 
     /// Record one meeting to completion and return to watching. True means the
-    /// loop was cancelled mid-recording and must exit.
-    private func runMeeting(_ meeting: DetectedMeeting) async -> Bool {
+    /// loop was cancelled mid-recording and must exit. `approved` says that the
+    /// user said yes to this meeting; without it one that asks is not recorded,
+    /// whichever way it got here.
+    private func runMeeting(_ meeting: DetectedMeeting, approved: Bool = false) async -> Bool {
+        guard approved || !meeting.pattern.requiresRecordingConsent else {
+            logger.error("Not recording \(meeting.pattern.appName, privacy: .public): it asks first and nobody has said yes")
+            return false
+        }
         var endReason = MeetingEndReason.ended
         do {
             endReason = try await handleMeeting(meeting)
         } catch {
             if error is CancellationError || isNothingRecordedAtQuit(error) { return true }
-            let msg = "Recording error: \(error.localizedDescription)"
-            logger.error("\(msg, privacy: .public)")
+            logger.error("Recording error: \(error.logText, privacy: .public)")
             update { next in
                 next.phase = .error
                 next.lastError = error.localizedDescription
@@ -447,7 +456,10 @@ package class WatchLoop {
         // confirms the new call at once instead of `confirmationCount` polls
         // later, which would cut its first seconds.
         if endReason == .replacedByNewCall {
-            if !Task.isCancelled, let next = detector.checkOnce() {
+            let next = Task.isCancelled ? nil : detector.checkOnce()
+            // Only the same app's next call goes on here. With its app turned
+            // off meanwhile, the poll can report another app's.
+            if let next, next.pattern == meeting.pattern, !next.pattern.requiresRecordingConsent {
                 // Leave `.recording` first, as every other recording start
                 // does, so `onStateChange` fires for the next call. Both
                 // transitions run in one main-actor stretch, so no UI
@@ -456,7 +468,9 @@ package class WatchLoop {
                 returnToWatching(cause: .callSplit)
                 return await runMeeting(next)
             }
-            detector.reset()
+            // Any other call goes through the next poll, which asks where it has
+            // to, and keeps its count until then.
+            if next == nil { detector.reset() }
         } else {
             detector.reset(appName: meeting.pattern.appName)
         }

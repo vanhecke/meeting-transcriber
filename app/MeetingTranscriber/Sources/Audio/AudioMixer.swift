@@ -12,28 +12,11 @@ private let logger = Logger(subsystem: AppPaths.logSubsystem, category: "AudioMi
 package enum AudioMixer {
     // MARK: - Mix
 
-    /// Maximum plausible mic-to-app delay (seconds). Values beyond this indicate
-    /// a corrupted timestamp (e.g. device restart mid-recording, see #99).
-    static let maxMicDelay: TimeInterval = 30
-
-    /// Clamps `delay` to ±`maxMicDelay`. Logs a warning if clamping occurred —
-    /// excessive deltas usually mean the output device was switched mid-recording,
-    /// resetting the first-frame timestamp on one but not the other source.
-    package static func clampMicDelay(_ delay: TimeInterval) -> TimeInterval {
-        let clamped = min(max(delay, -maxMicDelay), maxMicDelay)
-        if clamped != delay {
-            let delayStr = String(format: "%.2f", delay)
-            let clampedStr = String(format: "%.2f", clamped)
-            logger.warning(
-                "mic_delay_clamped original=\(delayStr, privacy: .public)s clamped=\(clampedStr, privacy: .public)s — possible output-device switch during recording",
-            )
-        }
-        return clamped
-    }
-
     /// Mix app and mic audio tracks into a single mono WAV.
     ///
     /// Applies echo suppression, delay alignment, then averages the two tracks.
+    /// `micDelay` is used as given, whatever its size: who measured or read it
+    /// has checked it (`MicDelayCheck`).
     package static func mix(
         appAudioPath: URL,
         micAudioPath: URL,
@@ -44,31 +27,24 @@ package enum AudioMixer {
         var appSamples = try loadAudioFileAsFloat32(url: appAudioPath)
         var micSamples = try loadAudioFileAsFloat32(url: micAudioPath)
 
-        let clampedDelay = clampMicDelay(micDelay)
-
         // Apply echo suppression
         if !appSamples.isEmpty && !micSamples.isEmpty {
             suppressEcho(
                 appSamples: appSamples,
                 micSamples: &micSamples,
                 sampleRate: sampleRate,
-                micDelay: clampedDelay,
+                micDelay: micDelay,
             )
         }
 
-        // Align by mic delay (shift mic samples)
-        if clampedDelay > 0 {
-            let delaySamples = Int(clampedDelay * Double(sampleRate))
-            if delaySamples > 0 && delaySamples < micSamples.count {
-                // Mic started later: prepend zeros
-                micSamples = [Float](repeating: 0, count: delaySamples) + micSamples
-            }
-        } else if clampedDelay < 0 {
-            let delaySamples = Int(-clampedDelay * Double(sampleRate))
-            if delaySamples > 0 && delaySamples < appSamples.count {
-                // App started later: prepend zeros to app
-                appSamples = [Float](repeating: 0, count: delaySamples) + appSamples
-            }
+        // Align by mic delay: zeros in front of the track that started later,
+        // which may well be shorter than the gap. An empty track stays empty,
+        // so the mix is the other one as it is.
+        let delaySamples = Int(micDelay * Double(sampleRate))
+        if delaySamples > 0, !micSamples.isEmpty {
+            micSamples = [Float](repeating: 0, count: delaySamples) + micSamples
+        } else if delaySamples < 0, !appSamples.isEmpty {
+            appSamples = [Float](repeating: 0, count: -delaySamples) + appSamples
         }
 
         // Average the two tracks, then let go of both before the write, which
@@ -221,7 +197,7 @@ package enum AudioMixer {
         }
 
         if let error {
-            logger.warning("AVAudioConverter failed: \(error.localizedDescription, privacy: .public), falling back")
+            logger.warning("AVAudioConverter failed: \(error.logText, privacy: .public), falling back")
             return resampleLinear(samples, from: sourceRate, to: targetRate)
         }
 
@@ -245,6 +221,12 @@ package enum AudioMixer {
     }
 
     // MARK: - Convenience
+
+    /// Length of the audio file in seconds, nil when it cannot be opened.
+    package static func duration(of url: URL) -> TimeInterval? {
+        guard let file = try? AVAudioFile(forReading: url), file.processingFormat.sampleRate > 0 else { return nil }
+        return Double(file.length) / file.processingFormat.sampleRate
+    }
 
     /// Load any audio or video file as mono Float32 samples.
     ///
@@ -284,7 +266,7 @@ package enum AudioMixer {
                 // MKV, a path given over the API), or a broken file.
                 logger
                     .info(
-                        "AVAsset failed for \(url.lastPathComponent, privacy: .private): \(assetError.localizedDescription, privacy: .public), trying ffmpeg fallback",
+                        "AVAsset failed for \(url.lastPathComponent, privacy: .private): \(assetError.logText, privacy: .public), trying ffmpeg fallback",
                     )
                 do {
                     return try await FFmpegHelper.loadAudioWithFFmpeg(url: url, binary: ffmpegBinary)
@@ -325,7 +307,7 @@ package enum AudioMixer {
                     return
                 } catch {
                     logger.info(
-                        "Streaming resample failed for \(source.lastPathComponent, privacy: .private): \(error.localizedDescription, privacy: .public), trying buffered fallbacks",
+                        "Streaming resample failed for \(source.lastPathComponent, privacy: .private): \(error.logText, privacy: .public), trying buffered fallbacks",
                     )
                 }
             }
@@ -586,6 +568,18 @@ package enum AudioMixerError: LocalizedError {
         case let .undecodable(reason): "Could not decode the audio file: \(Self.sentence(reason)) \(Self.ffmpegHint)"
         case .ffmpegNotAvailable: "ffmpeg not found. Install: brew install ffmpeg"
         case let .ffmpegFailed(detail): "ffmpeg failed: \(detail)"
+        }
+    }
+}
+
+extension AudioMixerError: LogSafeError {
+    /// Without the detail, which quotes a system error or ffmpeg and can name the file.
+    package var safeLogText: String {
+        switch self {
+        case .audioExtractionFailed: "Audio extraction failed"
+        case .undecodable: "Could not decode the audio file"
+        case .ffmpegFailed: "ffmpeg failed"
+        case .bufferCreationFailed, .noFloatData, .formatCreationFailed, .noAudioTrack, .ffmpegNotAvailable: localizedDescription
         }
     }
 }

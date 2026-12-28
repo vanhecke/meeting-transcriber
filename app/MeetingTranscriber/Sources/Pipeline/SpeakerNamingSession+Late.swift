@@ -160,6 +160,9 @@ extension SpeakerNamingSession {
             return
         }
         do {
+            // Once the sidecar is gone (below), only the saved job has the names.
+            await delegate.saveNotesSpeakerNames(id: jobID, Array(fullMapping.values))
+            guard delegate.isStillQueued(jobID) else { return }
             let transcript = SpeakerSlotRename.apply(
                 to: saved,
                 mapping: mapping,
@@ -194,7 +197,7 @@ extension SpeakerNamingSession {
             // left to finish.
             return
         } catch {
-            logger.error("Failed to re-apply speaker names: \(error.localizedDescription, privacy: .public)")
+            logger.error("Failed to re-apply speaker names: \(error.logText, privacy: .public)")
             delegate.addWarning(id: jobID, "Protocol not generated: rewriting the transcript with the speaker names failed")
         }
 
@@ -396,7 +399,7 @@ extension SpeakerNamingSession {
             // A cancelled job ends here when its diarizer honours cancellation.
             // Nothing failed, and there is no job left to roll back.
             guard isStillRerunning(jobID: jobID, delegate: delegate) else { return }
-            logger.error("Late re-diarization failed: \(error.localizedDescription, privacy: .public)")
+            logger.error("Late re-diarization failed: \(error.logText, privacy: .public)")
             returnToNaming(jobID: jobID, delegate: delegate, failure: .rerunFailed)
         }
     }
@@ -505,10 +508,11 @@ extension SpeakerNamingSession {
         guard let embeddings = diarization.embeddings else { return nil }
 
         let matcher = speakerMatcherFactory()
-        var autoNames = matcher.match(embeddings: embeddings)
+        let matches = matcher.matchVerbose(embeddings: embeddings)
+        var autoNames = matches.mapValues(\.assignedName)
         if !prior.participants.isEmpty {
             autoNames = SpeakerMatcher.preMatchParticipants(
-                mapping: autoNames,
+                matches: matches,
                 speakingTimes: diarization.speakingTimes,
                 participants: prior.participants,
             )
@@ -530,9 +534,8 @@ extension SpeakerNamingSession {
     /// Rewrite the persisted transcript so its speaker segmentation reflects a
     /// fresh late re-diarization. Re-labels the cached transcript segments
     /// (persisted as `<slug>_segments.json`) against the new run with the new
-    /// auto-names. A no-op when the cached segments are missing (older
-    /// recordings predating segment persistence) — the late-confirm rename then
-    /// falls back to the prior behaviour rather than wiping the transcript.
+    /// auto-names. A no-op when the cached segments are missing (recordings from
+    /// before they were kept): the late confirm then only renames the old labels.
     private func rewriteTranscriptFromLateRun(
         run: DiarizationRun, autoNames: [String: String],
         isDualSource: Bool, slug: String, jobID: UUID,
@@ -572,6 +575,7 @@ extension SpeakerNamingSession {
         ) else { return }
         do {
             try rebuilt.write(to: transcriptPath, atomically: true, encoding: .utf8)
+            delegate.recordTranscriptHasSpeakers(jobID: jobID)
             // Keep the rewritten transcript owner-only, matching the original save.
             try FileManager.default.restrictToOwner(transcriptPath)
         } catch {

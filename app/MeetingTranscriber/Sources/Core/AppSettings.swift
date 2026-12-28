@@ -221,6 +221,17 @@ package final class AppSettings { // swiftlint:disable:this type_body_length
     /// Keychain account backing `notionAPIKey`, same injection reasoning as above.
     @ObservationIgnored private let notionAPIKeyAccount: String
 
+    /// Where the keys of these accounts are kept: the Keychain, or a stand-in in tests.
+    @ObservationIgnored private let apiKeys: APIKeyStore
+
+    /// Defaults read in more than one place.
+    enum Defaults {
+        static let pollInterval = 3.0
+        static let endGrace = 15.0
+        static let vadThreshold: Float = 0.5
+        static let captionsSize = LiveCaptionsSize.medium
+    }
+
     // MARK: - Apps to Watch
 
     package var watchTeams: Bool {
@@ -237,7 +248,8 @@ package final class AppSettings { // swiftlint:disable:this type_body_length
 
     /// Watch for browser-based meetings, issue #503: Chromium browsers by their
     /// WebRTC power assertion, Safari by its WebKit GPU process holding the mic
-    /// (`MicInputDetector.safariPatterns`).
+    /// (`MicInputDetector.safariPatterns`), Firefox by its main process doing so
+    /// (`MicInputDetector.firefoxPatterns`).
     /// Off by default — opt-in, and browser meetings prompt before recording
     /// (the WebRTC signal isn't meeting-exclusive), unlike native auto-start.
     package var watchBrowserMeetings: Bool {
@@ -403,6 +415,43 @@ package final class AppSettings { // swiftlint:disable:this type_body_length
         didSet { defaults.set(liveCaptionsSize.rawValue, forKey: "liveCaptionsSize") }
     }
 
+    /// Caption bar colours, typeface, backing opacity and labels (see `LiveCaptionsStyle`).
+    /// Defaults reproduce the bar as it shipped before these options existed.
+    package var liveCaptionsTheme: LiveCaptionsTheme {
+        didSet { defaults.set(liveCaptionsTheme.rawValue, forKey: "liveCaptionsTheme") }
+    }
+
+    package var liveCaptionsFontDesign: LiveCaptionsFontDesign {
+        didSet { defaults.set(liveCaptionsFontDesign.rawValue, forKey: "liveCaptionsFontDesign") }
+    }
+
+    /// Clamped to `LiveCaptionsStyle.backgroundOpacityRange` on write.
+    package var liveCaptionsBackgroundOpacity: Double {
+        didSet {
+            let clamped = LiveCaptionsStyle.clampedOpacity(liveCaptionsBackgroundOpacity)
+            if clamped != liveCaptionsBackgroundOpacity { liveCaptionsBackgroundOpacity = clamped }
+            defaults.set(clamped, forKey: "liveCaptionsBackgroundOpacity")
+        }
+    }
+
+    package var liveCaptionsShowsSpeakerNames: Bool {
+        didSet { defaults.set(liveCaptionsShowsSpeakerNames, forKey: "liveCaptionsShowsSpeakerNames") }
+    }
+
+    package var liveCaptionsShowsEngine: Bool {
+        didSet { defaults.set(liveCaptionsShowsEngine, forKey: "liveCaptionsShowsEngine") }
+    }
+
+    package var liveCaptionsStyle: LiveCaptionsStyle {
+        LiveCaptionsStyle(
+            theme: liveCaptionsTheme,
+            fontDesign: liveCaptionsFontDesign,
+            backgroundOpacity: liveCaptionsBackgroundOpacity,
+            showsSpeakerNames: liveCaptionsShowsSpeakerNames,
+            showsEngine: liveCaptionsShowsEngine,
+        )
+    }
+
     /// Seconds of continuous asymmetric silence before the indicator + notification
     /// fire. Clamped to [30, 300] on write — short enough to surface a dead channel
     /// inside a meeting, long enough not to trigger on normal speaking pauses.
@@ -424,6 +473,14 @@ package final class AppSettings { // swiftlint:disable:this type_body_length
     /// whitespace-only name, and the reserved "Remote", to "Me".
     package var micName: String {
         didSet { defaults.set(micName, forKey: "micName") }
+    }
+
+    // MARK: - Settings window
+
+    /// The pane the Settings window shows, kept so that it opens where it was
+    /// left. A stored value this build does not know reads as General.
+    package var settingsPane: SettingsTab {
+        didSet { defaults.set(settingsPane.rawValue, forKey: "settingsPane") }
     }
 
     // MARK: - Transcription
@@ -692,7 +749,7 @@ package final class AppSettings { // swiftlint:disable:this type_body_length
     /// Source of truth for both `resetDiarizerTuning()` and tests.
     enum DiarizerTuningDefaults {
         static let clusterThreshold: Double = 0.6
-        static let warmStartFa: Double = 0.07
+        static let warmStartFa: Double = 0.1
         static let warmStartFb: Double = 0.8
         static let minSegmentDurationSeconds: Double = 0.0
         static let excludeOverlap: Bool = true
@@ -705,8 +762,10 @@ package final class AppSettings { // swiftlint:disable:this type_body_length
 
     /// VBx warm-start Fa parameter — controls precision (FluidAudio: clustering.warmStartFa).
     package var warmStartFa: Double {
-        didSet { defaults.set(warmStartFa, forKey: "diarizerWarmStartFa") }
+        didSet { defaults.set(warmStartFa, forKey: Self.warmStartFaKey) }
     }
+
+    static let warmStartFaKey = "diarizerWarmStartFa"
 
     /// VBx warm-start Fb parameter — controls recall (FluidAudio: clustering.warmStartFb).
     package var warmStartFb: Double {
@@ -741,10 +800,10 @@ package final class AppSettings { // swiftlint:disable:this type_body_length
 
     /// True when all 5 tuning knobs are at their default values.
     package var diarizerTuningIsAllDefaults: Bool {
-        clusterThreshold == DiarizerTuningDefaults.clusterThreshold
-            && warmStartFa == DiarizerTuningDefaults.warmStartFa
-            && warmStartFb == DiarizerTuningDefaults.warmStartFb
-            && minSegmentDurationSeconds == DiarizerTuningDefaults.minSegmentDurationSeconds
+        clusterThreshold.isSameSetting(as: DiarizerTuningDefaults.clusterThreshold)
+            && warmStartFa.isSameSetting(as: DiarizerTuningDefaults.warmStartFa)
+            && warmStartFb.isSameSetting(as: DiarizerTuningDefaults.warmStartFb)
+            && minSegmentDurationSeconds.isSameSetting(as: DiarizerTuningDefaults.minSegmentDurationSeconds)
             && excludeOverlap == DiarizerTuningDefaults.excludeOverlap
     }
 
@@ -780,7 +839,7 @@ package final class AppSettings { // swiftlint:disable:this type_body_length
     package static let defaultProtocolTemplateKey = "defaultProtocolTemplate"
 
     /// The app meeting-notes templates open in, by bundle identifier: the one
-    /// last chosen under Open With or Other… in Settings → Output. Absent until
+    /// last chosen under Open With or Other… in Settings → Meeting Notes. Absent until
     /// one is chosen, which means the Mac's default app for Markdown files
     /// (`TemplateEditor.resolve`).
     package var templateEditorBundleIdentifier: String? {
@@ -804,6 +863,20 @@ package final class AppSettings { // swiftlint:disable:this type_body_length
     package var useAITitleForFilenames: Bool {
         didSet { defaults.set(useAITitleForFilenames, forKey: "useAITitleForFilenames") }
     }
+
+    #if !APPSTORE
+        /// The programs the user added, in that order. Every change is saved and
+        /// told to `onHooksChanged` here, so no way of changing the list can
+        /// leave a program running that lost its consent.
+        package internal(set) var hooks: [HookConfiguration] {
+            didSet {
+                defaults.set(try? JSONEncoder().encode(hooks), forKey: "hooks")
+                onHooksChanged?()
+            }
+        }
+
+        @ObservationIgnored package var onHooksChanged: (() -> Void)?
+    #endif
 
     /// Write YAML frontmatter with what the app knows about the meeting above the notes in the local file.
     package var addFrontmatterToNotes: Bool {
@@ -891,6 +964,7 @@ package final class AppSettings { // swiftlint:disable:this type_body_length
     /// form (`.../v1`) and a full chat-completions URL are accepted on read
     /// (see `OpenAIProtocolGenerator.apiBaseURL`); the base form is canonical.
     package static let defaultOpenAIEndpoint = "http://localhost:11434/v1"
+    package static let defaultOpenAIModel = "llama3.1"
 
     package var openAIEndpoint: String {
         didSet { defaults.set(openAIEndpoint, forKey: "openAIEndpoint") }
@@ -938,16 +1012,31 @@ package final class AppSettings { // swiftlint:disable:this type_body_length
         didSet { defaults.set(openAIAPIKeyHeaderName, forKey: "openAIAPIKeyHeaderName") }
     }
 
-    /// API key of the selected connection.
+    /// API key of the selected connection. Waits for the Keychain, both ways;
+    /// `storedOpenAIKey` does not. The same goes for the two keys below.
     package var openAIAPIKey: String {
-        get { KeychainHelper.read(key: activeOpenAIKeyAccount) ?? "" }
-        set {
-            if newValue.isEmpty {
-                KeychainHelper.delete(key: activeOpenAIKeyAccount)
-            } else {
-                KeychainHelper.save(key: activeOpenAIKeyAccount, value: newValue)
-            }
-        }
+        get { storedOpenAIKey.blockingValue }
+        set { save(newValue, to: storedOpenAIKey) }
+    }
+
+    package var storedOpenAIKey: StoredAPIKey {
+        storedKey(activeOpenAIKeyAccount)
+    }
+
+    func storedKey(_ account: String) -> StoredAPIKey {
+        StoredAPIKey(account: account, store: apiKeys)
+    }
+
+    private func save(_ value: String, to key: StoredAPIKey) {
+        key.save(value)
+        apiKeys.finishSaves()
+    }
+
+    /// Waits until the keys handed over so far are in the Keychain. For a quit,
+    /// which would lose them, but which a question by macOS must not hold up for
+    /// good. `reserve` is what this call leaves of the seconds a quit has for it.
+    package func finishSavingAPIKeysBeforeQuit(reserve: TimeInterval = 0) {
+        apiKeys.finishSavesBeforeQuit(reserve: reserve)
     }
 
     /// Saved OpenAI-compatible connections; never empty. The selected one's
@@ -976,17 +1065,15 @@ package final class AppSettings { // swiftlint:disable:this type_body_length
 
     #if !APPSTORE
         /// API key for the Claude CLI protocol generator, entered by the user
-        /// in Settings → Output → AI Provider. Empty means use the CLI's own
+        /// in Settings → Meeting Notes → AI Provider. Empty means use the CLI's own
         /// `claude login` session; this is never populated automatically.
         package var claudeAPIKey: String {
-            get { KeychainHelper.read(key: claudeAPIKeyAccount) ?? "" }
-            set {
-                if newValue.isEmpty {
-                    KeychainHelper.delete(key: claudeAPIKeyAccount)
-                } else {
-                    KeychainHelper.save(key: claudeAPIKeyAccount, value: newValue)
-                }
-            }
+            get { storedClaudeKey.blockingValue }
+            set { save(newValue, to: storedClaudeKey) }
+        }
+
+        package var storedClaudeKey: StoredAPIKey {
+            storedKey(claudeAPIKeyAccount)
         }
     #endif
 
@@ -1009,19 +1096,12 @@ package final class AppSettings { // swiftlint:disable:this type_body_length
     }
 
     package var notionAPIKey: String {
-        get {
-            access(keyPath: \.notionAPIKey)
-            return KeychainHelper.read(key: notionAPIKeyAccount) ?? ""
-        }
-        set {
-            withMutation(keyPath: \.notionAPIKey) {
-                if newValue.isEmpty {
-                    KeychainHelper.delete(key: notionAPIKeyAccount)
-                } else {
-                    KeychainHelper.save(key: notionAPIKeyAccount, value: newValue)
-                }
-            }
-        }
+        get { storedNotionKey.blockingValue }
+        set { save(newValue, to: storedNotionKey) }
+    }
+
+    package var storedNotionKey: StoredAPIKey {
+        storedKey(notionAPIKeyAccount)
     }
 
     // MARK: - Output Directory
@@ -1047,7 +1127,7 @@ package final class AppSettings { // swiftlint:disable:this type_body_length
     /// (top-2 candidates + margins), and protocol generation. Off by
     /// default. Logs go to `com.meetingtranscriber` and
     /// `com.meetingtranscriber.audiotap`. Use the "Export Diagnostics"
-    /// button in Settings → Advanced to attach a log to a bug report.
+    /// button in Settings → Diagnostics to attach a log to a bug report.
     package var verboseDiagnostics: Bool {
         didSet { defaults.set(verboseDiagnostics, forKey: "verboseDiagnostics") }
     }
@@ -1080,6 +1160,7 @@ package final class AppSettings { // swiftlint:disable:this type_body_length
         apiKeyAccount: String = "openAIAPIKey",
         claudeAPIKeyAccount: String = "claudeAPIKey",
         notionAPIKeyAccount: String = "notionAPIKey",
+        keychain: KeychainAccess = .live,
         defaultOutputDir: URL = AppPaths.downloadsProtocolsDir,
     ) {
         self.speechSupport = speechSupport
@@ -1087,6 +1168,7 @@ package final class AppSettings { // swiftlint:disable:this type_body_length
         self.apiKeyAccount = apiKeyAccount
         self.claudeAPIKeyAccount = claudeAPIKeyAccount
         self.notionAPIKeyAccount = notionAPIKeyAccount
+        apiKeys = APIKeyStore(keychain: keychain)
         self.defaultOutputDir = defaultOutputDir
 
         watchTeams = defaults.bool(forKey: "watchTeams", default: true)
@@ -1103,8 +1185,8 @@ package final class AppSettings { // swiftlint:disable:this type_body_length
         watchCustomApps = defaults.stringArray(forKey: "watchCustomApps") ?? []
         autoWatch = defaults.bool(forKey: "autoWatch", default: false)
 
-        pollInterval = defaults.object(forKey: "pollInterval") as? Double ?? 3.0
-        endGrace = defaults.object(forKey: "endGrace") as? Double ?? 15.0
+        pollInterval = defaults.object(forKey: "pollInterval") as? Double ?? Defaults.pollInterval
+        endGrace = defaults.object(forKey: "endGrace") as? Double ?? Defaults.endGrace
         noMic = defaults.bool(forKey: "noMic", default: false)
         recordOnly = defaults.bool(forKey: "recordOnly", default: false)
         micDeviceUID = defaults.object(forKey: "micDeviceUID") as? String ?? ""
@@ -1121,9 +1203,19 @@ package final class AppSettings { // swiftlint:disable:this type_body_length
             .flatMap { $0.isEmpty ? nil : $0 }
         standaloneCaptionsIncludeMic = defaults.bool(forKey: "standaloneCaptionsIncludeMic", default: false)
         liveCaptionsSize = defaults.string(forKey: "liveCaptionsSize")
-            .flatMap(LiveCaptionsSize.init(rawValue:)) ?? .medium
+            .flatMap(LiveCaptionsSize.init(rawValue:)) ?? Defaults.captionsSize
+        liveCaptionsTheme = defaults.string(forKey: "liveCaptionsTheme")
+            .flatMap(LiveCaptionsTheme.init(rawValue:)) ?? .whiteOnDark
+        liveCaptionsFontDesign = defaults.string(forKey: "liveCaptionsFontDesign")
+            .flatMap(LiveCaptionsFontDesign.init(rawValue:)) ?? .rounded
+        liveCaptionsBackgroundOpacity = LiveCaptionsStyle.clampedOpacity(
+            defaults.object(forKey: "liveCaptionsBackgroundOpacity") as? Double ?? LiveCaptionsStyle.defaultBackgroundOpacity,
+        )
+        liveCaptionsShowsSpeakerNames = defaults.bool(forKey: "liveCaptionsShowsSpeakerNames", default: true)
+        liveCaptionsShowsEngine = defaults.bool(forKey: "liveCaptionsShowsEngine", default: true)
         asymmetricSilenceWarningSeconds = max(30, min(300, defaults.object(forKey: "asymmetricSilenceWarningSeconds") as? Double ?? 90))
 
+        settingsPane = defaults.string(forKey: "settingsPane").flatMap(SettingsTab.init(rawValue:)) ?? .general
         unloadModelsWhenIdle = defaults.bool(forKey: "unloadModelsWhenIdle", default: true)
         transcriptionEngine = (defaults.string(forKey: "transcriptionEngine")
             .flatMap(TranscriptionEngineSetting.init(rawValue:))) ?? .whisperKit
@@ -1174,7 +1266,7 @@ package final class AppSettings { // swiftlint:disable:this type_body_length
         staleNamingTimeout = defaults.string(forKey: "staleNamingTimeout")
             .flatMap(StaleNamingTimeout.init(rawValue:)) ?? .oneDay
         vadEnabled = defaults.bool(forKey: "vadEnabled", default: false)
-        vadThreshold = defaults.object(forKey: "vadThreshold") as? Float ?? 0.5
+        vadThreshold = defaults.object(forKey: "vadThreshold") as? Float ?? Defaults.vadThreshold
         echoCancellationEnabled = defaults.bool(forKey: "echoCancellationEnabled", default: false)
         echoDedupEnabled = defaults.bool(forKey: "echoDedupEnabled", default: false)
         diarizerMode = (defaults.string(forKey: "diarizerMode")
@@ -1182,7 +1274,6 @@ package final class AppSettings { // swiftlint:disable:this type_body_length
         autoOpenSpeakerNaming = defaults.bool(forKey: "autoOpenSpeakerNaming", default: true)
         speakerRange = Self.loadSpeakerRange(from: defaults)
 
-        Self.migrateOldMinSegmentDurationDefault(in: defaults)
         let t = Self.loadDiarizerTuning(from: defaults)
         (clusterThreshold, warmStartFa, warmStartFb, minSegmentDurationSeconds, excludeOverlap) =
             (t.clusterThreshold, t.warmStartFa, t.warmStartFb, t.minSegmentDuration, t.excludeOverlap)
@@ -1212,7 +1303,7 @@ package final class AppSettings { // swiftlint:disable:this type_body_length
 
         openAIEndpoint = defaults.object(forKey: "openAIEndpoint") as? String
             ?? Self.defaultOpenAIEndpoint
-        openAIModel = defaults.object(forKey: "openAIModel") as? String ?? "llama3.1"
+        openAIModel = defaults.object(forKey: "openAIModel") as? String ?? Self.defaultOpenAIModel
         openAITemperature = Self.loadSamplingOverride(defaults, .temperature)
         openAITopP = Self.loadSamplingOverride(defaults, .topP)
         openAIAPIKeyPlacement = defaults.string(forKey: "openAIAPIKeyPlacement")
@@ -1253,6 +1344,7 @@ package final class AppSettings { // swiftlint:disable:this type_body_length
         }
         #if !APPSTORE
             debugRPCEnabled = defaults.bool(forKey: "debugRPCEnabled", default: false)
+            hooks = HookConfiguration.load(from: defaults)
         #endif
         checkForUpdates = defaults.bool(forKey: "checkForUpdates", default: true)
         includePreReleases = defaults.bool(forKey: "includePreReleases", default: false)
@@ -1307,31 +1399,41 @@ package final class AppSettings { // swiftlint:disable:this type_body_length
         let excludeOverlap: Bool
     }
 
-    /// The minimum segment duration defaulted to 1.0 s until it moved to 0.
-    /// Loading never stores it, but Reset to defaults stored 1.0, which looks
-    /// the same as a user picking 1.0. Once per installation a stored 1.0 is
-    /// taken for the old default and removed, so the user reads the current
-    /// default; any other value is kept. The marker keeps a 1.0 picked after
-    /// this from being removed on the next launch.
-    private static func migrateOldMinSegmentDurationDefault(in defaults: UserDefaults) {
-        let marker = "diarizerMinSegmentDurationDefaultMigrated"
-        guard !defaults.bool(forKey: marker) else { return }
-        if defaults.object(forKey: minSegmentDurationKey) as? Double == 1.0 {
-            defaults.removeObject(forKey: minSegmentDurationKey)
-        }
+    /// Loads a tuning knob whose default has changed. Loading never stores a
+    /// default, but Reset to defaults did, which looks the same as a user
+    /// picking that value. Once per installation a stored
+    /// `oldDefault` is taken for the default and removed, so the user reads the
+    /// current one; any other value is kept. The marker keeps the same value
+    /// picked after this from being removed on the next launch.
+    ///
+    /// Reads the key once and never after the removal: a `UserDefaults` read
+    /// right after a write can still return the value from before it.
+    private static func loadTuningValue(
+        forKey key: String, default current: Double, movedFrom oldDefault: Double,
+        marker: String, in defaults: UserDefaults,
+    ) -> Double {
+        let stored = defaults.object(forKey: key) as? Double
+        guard !defaults.bool(forKey: marker) else { return stored ?? current }
         defaults.set(true, forKey: marker)
+        guard stored == oldDefault else { return stored ?? current }
+        defaults.removeObject(forKey: key)
+        return current
     }
 
     private static func loadDiarizerTuning(from defaults: UserDefaults) -> LoadedDiarizerTuning {
         LoadedDiarizerTuning(
             clusterThreshold: defaults.object(forKey: "diarizerClusterThreshold") as? Double
                 ?? DiarizerTuningDefaults.clusterThreshold,
-            warmStartFa: defaults.object(forKey: "diarizerWarmStartFa") as? Double
-                ?? DiarizerTuningDefaults.warmStartFa,
+            warmStartFa: loadTuningValue(
+                forKey: warmStartFaKey, default: DiarizerTuningDefaults.warmStartFa, movedFrom: 0.07,
+                marker: "diarizerWarmStartFaDefaultMigrated", in: defaults,
+            ),
             warmStartFb: defaults.object(forKey: "diarizerWarmStartFb") as? Double
                 ?? DiarizerTuningDefaults.warmStartFb,
-            minSegmentDuration: defaults.object(forKey: minSegmentDurationKey) as? Double
-                ?? DiarizerTuningDefaults.minSegmentDurationSeconds,
+            minSegmentDuration: loadTuningValue(
+                forKey: minSegmentDurationKey, default: DiarizerTuningDefaults.minSegmentDurationSeconds, movedFrom: 1.0,
+                marker: "diarizerMinSegmentDurationDefaultMigrated", in: defaults,
+            ),
             excludeOverlap: defaults.bool(forKey: "diarizerExcludeOverlap", default: DiarizerTuningDefaults.excludeOverlap),
         )
     }

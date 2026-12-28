@@ -113,8 +113,8 @@ import Core
     /// receive is outstanding and the next is asked for only from inside the
     /// actor. Rejected alternatives: entering a queue-backed actor with
     /// `assumeIsolated` needs the isolation check of the macOS 15 runtime and
-    /// traps on macOS 14, the app's floor; a class confined to a queue leaves
-    /// the confinement to convention.
+    /// traps on macOS 14, which the app supports; a class confined to a queue
+    /// leaves the confinement to convention.
     ///
     /// The hops from the receive callback, the send completion, the idle timer
     /// and the state handler are not ordered against each other, which the
@@ -294,7 +294,7 @@ import Core
         private func received(_ data: Data?, isComplete: Bool, error: NWError?) async {
             guard !finished else { return }
             if let error {
-                logger.warning("RPC connection error: \(error.localizedDescription, privacy: .public)")
+                logger.warning("RPC connection error: \(error.logText, privacy: .public)")
                 finish()
                 return
             }
@@ -423,7 +423,7 @@ import Core
             do {
                 if !piece.isEmpty { try sink.write(piece) }
             } catch {
-                logger.error("RPC upload write failed: \(error.localizedDescription, privacy: .public)")
+                logger.error("RPC upload write failed: \(error.logText, privacy: .public)")
                 discardUpload()
                 refuse(.internalServerError(), outstanding: remaining - piece.count, peerClosed: peerClosed, drainLimit: limits.uploadByteLimit)
                 return
@@ -446,7 +446,7 @@ import Core
             do {
                 file = try sink.finish()
             } catch {
-                logger.error("RPC upload not stored: \(error.localizedDescription, privacy: .public)")
+                logger.error("RPC upload not stored: \(error.logText, privacy: .public)")
                 send(.internalServerError())
                 return
             }

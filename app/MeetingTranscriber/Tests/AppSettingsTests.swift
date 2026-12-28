@@ -370,11 +370,11 @@ final class AppSettingsTests: XCTestCase {
         XCTAssertEqual(settings.openAIAPIKey, "")
 
         settings.openAIAPIKey = "sk-test-key"
-        XCTAssertEqual(KeychainHelper.read(key: apiKeyAccount), "sk-test-key")
+        XCTAssertEqual(KeychainHelper.read(key: apiKeyAccount).value, "sk-test-key")
         XCTAssertEqual(settings.openAIAPIKey, "sk-test-key")
 
         settings.openAIAPIKey = ""
-        XCTAssertNil(KeychainHelper.read(key: apiKeyAccount))
+        XCTAssertEqual(KeychainHelper.read(key: apiKeyAccount), .missing)
         XCTAssertEqual(settings.openAIAPIKey, "")
     }
 
@@ -489,7 +489,7 @@ final class AppSettingsTests: XCTestCase {
 
     func testDiarizerTuningDefaults() {
         XCTAssertEqual(settings.clusterThreshold, 0.6)
-        XCTAssertEqual(settings.warmStartFa, 0.07)
+        XCTAssertEqual(settings.warmStartFa, 0.1)
         XCTAssertEqual(settings.warmStartFb, 0.8)
         XCTAssertEqual(settings.minSegmentDurationSeconds, 0.0)
         XCTAssertTrue(settings.excludeOverlap)
@@ -532,7 +532,7 @@ final class AppSettingsTests: XCTestCase {
         settings.resetDiarizerTuning()
 
         XCTAssertEqual(settings.clusterThreshold, 0.6)
-        XCTAssertEqual(settings.warmStartFa, 0.07)
+        XCTAssertEqual(settings.warmStartFa, 0.1)
         XCTAssertEqual(settings.warmStartFb, 0.8)
         XCTAssertEqual(settings.minSegmentDurationSeconds, 0.0)
         XCTAssertTrue(settings.excludeOverlap)

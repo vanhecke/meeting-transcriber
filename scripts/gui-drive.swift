@@ -24,12 +24,14 @@
 //   windows                         list the app's windows and sheets
 //   tree   [--window W] [--depth N] role/subrole/id/label/value per element
 //                                   (--window menubar: the open menu bar extra menu)
-//   press  (--id X | --title T [--role R] | --after L --role R) [--window W]
+//   press  (--id X [--role R] | --title T [--role R] | --after L --role R) [--window W]
 //                                   AXPress the first match
-//   select-row --title T [--window W]
-//                                   select an outline/list row whose text is T
-//                                   (Settings sidebar tabs; no mouse, no focus)
-//   value  (--id X | --title T [--role R]) [--window W]
+//   select-row (--id X | --title T) [--window W]
+//                                   select the outline/list row that holds an element
+//                                   with identifier X, or whose text is T
+//                                   (Settings sidebar tabs: settings-tab-general, ...;
+//                                   no mouse, no focus)
+//   value  (--id X [--role R] | --title T [--role R]) [--window W]
 //                                   print the element's AXValue and enabled state
 //   set-value (--id X | ...) --value V
 //                                   write AXValue
@@ -38,14 +40,17 @@
 //   pick   --title T                press an item of the open menu bar extra menu
 //                                   (title or identifier; "Parent>Child" for submenus)
 //   cancel-menu                     close the open menu bar extra menu
+//   wait-menu [--gone]              until a menu of the app is on screen, or none is
+//   status-frame                    print frame=x,y,width,height of the status item,
+//                                   as `screencapture -R` takes it
 //   key    --key K [--mods cmd,shift,option,ctrl] [--front] [--global]
 //                                   post a real key event to the app's pid
 //                                   (--global: through the HID tap, see deliver)
 //   wait-window W [--gone]          until a window matching W (as for --window
 //                                   below) exists, or until none does
-//   wait-element (--id X | --title T [--role R]) [--window W] [--gone]
+//   wait-element (--id X [--role R] | --title T [--role R]) [--window W] [--gone]
 //                                   until the element exists, or is gone
-//   wait-value (--id X | --title T [--role R]) [--window W]
+//   wait-value (--id X [--role R] | --title T [--role R]) [--window W]
 //              (--value V | --enabled true|false) [--not]
 //                                   until the element's AXValue (or its enabled
 //                                   state) equals V, or with --not differs from V
@@ -62,11 +67,11 @@
 //                                   typing replaces it
 //
 // Locator --after L --role R: the first element of role R that follows, in
-// document order, a static text reading L. For the controls SwiftUI exposes
-// without a title or identifier of their own: a Form row's Toggle or Picker is
+// document order, a static text reading L. For a control SwiftUI exposes
+// without a title or identifier of its own: a Form row's Toggle or Picker is
 // an unlabelled AXCheckBox or AXPopUpButton right after its label's static
-// text, and an identifier set on an enclosing Section is reported on every
-// control inside it, so --id cannot tell them apart.
+// text. The controls of every setting have an identifier (A11yID.swift), so
+// there use --id, with --role where a label may report the same one.
 //
 // Window selector W: AXIdentifier (`settings`, `speaker-naming`, `record-app`)
 // or window title; omitted means every window. Sheets are searched as part of
@@ -259,8 +264,8 @@ func elementAfter(text: String, role wantedRole: String, in root: AXUIElement) -
     return found
 }
 
-/// First element under `roots` matching --id, or --title (and --role), or
-/// --after (and --role).
+/// First element under `roots` matching --id or --title, or following --after,
+/// and of role --role when that is given.
 func findTarget(in roots: [AXUIElement]) -> AXUIElement? {
     let id = argument("--id")
     let title = argument("--title")
@@ -273,15 +278,11 @@ func findTarget(in roots: [AXUIElement]) -> AXUIElement? {
     for root in roots {
         var found: AXUIElement?
         bfs(root) { e, _ in
-            if let id, string(e, kAXIdentifierAttribute) == id {
-                found = e
-                return false
-            }
-            if let title, label(e) == title, wantedRole == nil || role(e) == wantedRole {
-                found = e
-                return false
-            }
-            return true
+            let named = id.map { string(e, kAXIdentifierAttribute) == $0 } ?? false
+                || title.map { label(e) == $0 } ?? false
+            guard named, wantedRole == nil || role(e) == wantedRole else { return true }
+            found = e
+            return false
         }
         if let found { return found }
     }
@@ -312,6 +313,17 @@ func statusItem() -> AXUIElement? {
 func requireStatusItem() -> AXUIElement {
     guard let item = statusItem() else { fail(5, "the app exposes no menu bar extra") }
     return item
+}
+
+/// Whether a menu of the app is on screen, from the window list: the menu's
+/// items are in the AX tree while it is closed too. Owner and layer are
+/// readable without the Screen Recording grant.
+func menuIsOnScreen() -> Bool {
+    let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []
+    return windows.contains {
+        ($0[kCGWindowOwnerPID as String] as? pid_t) == pid
+            && ($0[kCGWindowLayer as String] as? Int) == Int(CGWindowLevelForKey(.popUpMenuWindow))
+    }
 }
 
 /// Items of the menu open under `parent` (empty while it is closed).
@@ -573,27 +585,28 @@ case "select-row":
     // A SwiftUI List(selection:) sidebar ignores AXPress on its rows, and a
     // mouse click needs the window frontmost and unoccluded. Setting the row's
     // AXSelected attribute goes through the table's own selection path.
-    guard let title = argument("--title") else { usage() }
+    let id = argument("--id")
+    let title = argument("--title")
+    guard id != nil || title != nil else { usage() }
     var row: AXUIElement?
     for window in selectedWindows() where row == nil {
         walk(window) { e, _ in
             guard role(e) == kAXRowRole as String else { return true }
-            var text = ""
+            var text: String?
+            var holdsID = false
             walk(e, maxDepth: 4) { c, _ in
-                if role(c) == kAXStaticTextRole as String, let v = valueText(c) {
-                    text = v
-                    return false
-                }
-                return true
+                if let id { holdsID = string(c, kAXIdentifierAttribute) == id }
+                if text == nil, role(c) == kAXStaticTextRole as String { text = valueText(c) }
+                return id == nil ? text == nil : !holdsID
             }
-            if text == title {
+            if id == nil ? text == title : holdsID {
                 row = e
                 return false
             }
             return true
         }
     }
-    guard let row else { fail(5, "no row titled \(title)") }
+    guard let row else { fail(5, "no row with \(locatorText())") }
     let r = AXUIElementSetAttributeValue(row, kAXSelectedAttribute as CFString, kCFBooleanTrue)
     guard r == .success else { fail(8, "set AXSelected failed: \(r.rawValue)") }
     print("selected=\(awaitCondition(timeout: 2) { (attribute(row, kAXSelectedAttribute) as? Bool) == true })")
@@ -643,6 +656,17 @@ case "cancel-menu":
         _ = AXUIElementPerformAction(first, kAXCancelAction as CFString)
     }
     print("closed=\(awaitCondition(timeout: 2) { openMenuItems(under: item).isEmpty })")
+
+case "wait-menu":
+    let gone = flag("--gone")
+    let timeout = waitTimeout()
+    let ok = awaitCondition(timeout: timeout) { menuIsOnScreen() != gone }
+    finishWait(ok, "a menu to \(gone ? "close" : "open")", timeout: timeout) { "on screen: \(menuIsOnScreen())" }
+
+case "status-frame":
+    let f = frame(requireStatusItem())
+    guard f.width > 0, f.height > 0 else { fail(8, "the menu bar extra has no frame") }
+    print("frame=\(Int(f.minX)),\(Int(f.minY)),\(Int(f.width)),\(Int(f.height))")
 
 case "key":
     guard let name = argument("--key"), let code = keyCodes[name.lowercased()] else { usage() }

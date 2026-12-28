@@ -45,6 +45,7 @@ class MockRecorder: RecordingProvider {
     /// false, matching the protocol's default, so existing tests are unaffected.
     var micCaptureGaveUp = false
     var appCaptureGaveUp = false
+    var appCaptureStartFailure: AppStartFailure?
     /// Whether the microphone's first start timed out (issue #778). Default
     /// false, matching the protocol's default.
     var micCaptureStartTimedOut = false
@@ -54,9 +55,14 @@ class MockRecorder: RecordingProvider {
     /// Whether the microphone's delivery watch stopped rebuilding (issue
     /// #1107). Default false, matching the protocol's default.
     var micDeliveryUnrecovered = false
+    /// Why the app track lost audio on the way to its file. Default nil,
+    /// matching the protocol's default.
+    var appWriteFailure: TrackWriteFailure?
+    var micWriteFailure: TrackWriteFailure?
     /// Whether the app tap carries only a sub-step noise floor (issue #699).
     /// Default false, matching the protocol's default.
     var appCarriesOnlyNoiseFloor = false
+    var otherAppInCall: String?
     /// Whether the recording captured 3 s of audio from the built-in mic's raw
     /// array (issue #1090). Default false, matching the protocol's default.
     var micEnteredRawArrayState = false

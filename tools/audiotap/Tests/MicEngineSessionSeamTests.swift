@@ -23,7 +23,7 @@ final class MicEngineSessionSeamTests: XCTestCase {
         private(set) var calls: [Call] = []
         /// False like every stand-in; one test opts in to reach the listener.
         var followsSystemDefaultInput = false
-        let notificationObject: AnyObject = NSObject()
+        var onConfigurationChange: (@Sendable () -> Void)?
         /// Local bookkeeping, not a protocol requirement: nothing in production
         /// asks a session whether its tap is attached.
         private(set) var tapInstalled = false
@@ -73,18 +73,19 @@ final class MicEngineSessionSeamTests: XCTestCase {
     }
 
     /// Records what the handler registers instead of registering it with
-    /// CoreAudio, so no host device change reaches a test. Counts rather than
-    /// blocks: CoreAudio's block type is imported as a native Swift closure,
-    /// which has no identity a test could compare.
+    /// CoreAudio, so no host device change reaches a test.
     private final class ListenerRecorder: @unchecked Sendable {
         enum Call: Equatable { case add, remove }
         private(set) var calls: [Call] = []
+        /// Kept after the removal: a change can be on its way by then.
+        private(set) var listener: (@Sendable () -> Void)?
 
         var registrar: DefaultInputListenerRegistrar {
-            DefaultInputListenerRegistrar(
-                add: { _ in self.calls.append(.add); return noErr },
-                remove: { _ in self.calls.append(.remove) },
-            )
+            DefaultInputListenerRegistrar { listener in
+                self.calls.append(.add)
+                self.listener = listener
+                return { self.calls.append(.remove) }
+            }
         }
     }
 
@@ -132,6 +133,7 @@ final class MicEngineSessionSeamTests: XCTestCase {
     /// The listener's own registration and removal, which no stand-in reaches
     /// any more. Recorded rather than registered with CoreAudio, so the host's
     /// device changes stay out of this test too.
+    @MainActor
     func testAFollowingSessionRegistersTheListenerAndStopRemovesIt() throws {
         let session = FakeSession()
         session.followsSystemDefaultInput = true
@@ -141,19 +143,24 @@ final class MicEngineSessionSeamTests: XCTestCase {
 
         try handler.start()
         XCTAssertEqual(listeners.calls, [.add], "start() registered one listener")
-        XCTAssertNotNil(handler.deviceChangeListener)
+        XCTAssertNotNil(handler.removeDeviceChangeListener)
 
         handler.stop()
         XCTAssertEqual(listeners.calls, [.add, .remove], "stop() removed it")
-        XCTAssertNil(handler.deviceChangeListener)
+        XCTAssertNil(handler.removeDeviceChangeListener)
+
+        let callsAtStop = session.calls
+        listeners.listener?()
+        settleEvents()
+        XCTAssertEqual(session.calls, callsAtStop, "a change on its way at the stop starts nothing")
     }
 
     /// The real registrar reaches CoreAudio. Its listener does nothing, so a
     /// device change on the host while it is registered reaches no handler.
     func testTheSystemRegistrarRegistersWithCoreAudio() {
-        let listener: AudioObjectPropertyListenerBlock = { _, _ in }
-        XCTAssertEqual(DefaultInputListenerRegistrar.system.add(listener), noErr)
-        DefaultInputListenerRegistrar.system.remove(listener)
+        let remove = DefaultInputListenerRegistrar.system.add {}
+        XCTAssertNotNil(remove)
+        remove?()
     }
 
     /// Both public ways to build a microphone handler must keep listening.
@@ -266,54 +273,62 @@ final class MicEngineSessionSeamTests: XCTestCase {
         XCTAssertEqual(session.boundInputDeviceReads, 0)
     }
 
-    // MARK: - Converter ownership (issue #589)
+    // MARK: - Whose audio goes into the track
 
-    func testATapBlockKeepsWritingAfterAnotherAttemptBuildsADifferentFormat() throws {
-        // A restart attempt configures the converter for ITS format before the
-        // arbiter has agreed to adopt it. While that runs, the still-installed
-        // tap block of the previous session keeps receiving buffers. If the
-        // converter is shared, those buffers are fed through a converter built
-        // for a format they do not have, and the audio is silently dropped.
-        let running = FakeSession()
-        running.format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 48000, channels: 1))
-        let attempt = FakeSession()
-        attempt.format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 44100, channels: 2))
+    /// The block of an input that was replaced can still be on its way when
+    /// the next one captures (issue #589). It is from before the gap that was
+    /// bridged by then, so written now it would push everything after it late.
+    func testOnlyTheInputInUseWritesTheTrack() throws {
+        let replaced = FakeSession()
+        replaced.format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 48000, channels: 1))
+        let current = FakeSession()
+        current.format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 44100, channels: 2))
 
         let url = FileManager.default.temporaryDirectory
             .appendingPathComponent("converter-\(UUID().uuidString).wav")
         defer { try? FileManager.default.removeItem(at: url) }
-        var sessions = [running, attempt]
+        var sessions = [replaced, current]
         let handler = MicCaptureHandler(outputURL: url) { sessions.removeFirst() }
-
         try handler.start()
-        let block = try XCTUnwrap(running.tapBlock)
-        let sizeAfterStart = try Data(contentsOf: url).count
-
-        // A second attempt configures itself for a different format, and is
-        // adopted the way a restart is, so the capture is running again when
-        // the first session's block delivers.
         guard case let .launchAttempt(generation) = handler.arbiter.withLock({ $0.handle(.deviceChanged) }) else {
             XCTFail("the attempt must be launched")
             return
         }
-        _ = try handler.startEngine(deviceUID: nil, on: attempt, generation: generation)
+        _ = try handler.startEngine(deviceUID: nil, on: current, generation: generation)
         _ = handler.arbiter.withLock { $0.handle(.attemptReturned(generation: generation, succeeded: true)) }
         _ = handler.arbiter.withLock { $0.handle(.commitReady(generation: generation)) }
 
-        // The first session's block is still installed and still delivering.
-        let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: running.format, frameCapacity: 4096))
-        buffer.frameLength = 4096
-        let samples = try XCTUnwrap(buffer.floatChannelData?[0])
-        for frame in 0 ..< 4096 {
-            samples[frame] = Float(sin(Double(frame) * 0.05)) * 0.5
-        }
-        block(buffer, AVAudioTime(hostTime: mach_absolute_time()))
+        try deliver(4096, to: replaced)
+        XCTAssertEqual(handler.outputFile?.length, 0)
+        try deliver(4096, to: current)
+        XCTAssertGreaterThan(handler.outputFile?.length ?? 0, 1000)
         handler.stop()
+    }
 
-        XCTAssertGreaterThan(
-            try Data(contentsOf: url).count,
-            sizeAfterStart,
-            "audio delivered to a session's own tap block must reach the file",
-        )
+    /// An input that did not finish within the stop's bound still has audio.
+    func testABlockAfterTheStopReachesNobody() throws {
+        let session = FakeSession()
+        session.format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 48000, channels: 1))
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("after-stop-\(UUID().uuidString).wav")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let sink = StallingSink()
+        let receive: LiveAudioSink = { sink.receive($0) }
+        let makeSession: () -> any MicEngineSessionProviding = { session }
+        let handler = MicCaptureHandler(outputURL: url, liveSink: receive, sessionFactory: makeSession)
+        try handler.start()
+        try deliver(4096, to: session)
+        let heard = sink.samples.count
+        XCTAssertGreaterThan(heard, 0)
+
+        handler.stop()
+        try deliver(4096, to: session)
+        XCTAssertEqual(sink.samples.count, heard)
+    }
+
+    private func deliver(_ frames: AVAudioFrameCount, to session: FakeSession) throws {
+        let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: session.format, frameCapacity: frames))
+        buffer.frameLength = frames
+        try XCTUnwrap(session.tapBlock)(buffer, AVAudioTime(hostTime: mach_absolute_time()))
     }
 }

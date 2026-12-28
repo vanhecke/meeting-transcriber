@@ -7,37 +7,24 @@ import ViewInspector
 import XCTest
 
 @MainActor
-final class SettingsViewTests: XCTestCase { // swiftlint:disable:this type_body_length
+final class SettingsViewTests: XCTestCase {
     // swiftlint:disable:next implicitly_unwrapped_optional
-    private var defaults: UserDefaults!
-    // swiftlint:disable:next implicitly_unwrapped_optional
-    private var testSuiteName: String!
+    private var isolatedSettings: AppSettings!
 
-    /// Per-test isolated UserDefaults suite — same pattern as AppSettingsTests.
-    /// Avoids `swift test --parallel` plist races AND prevents test pollution
-    /// from leaking into the dev app's `.standard` plist when a test process
-    /// is killed before tearDown runs.
     override func setUp() async throws {
         try await super.setUp()
-        testSuiteName = "SettingsViewTests-\(getpid())-\(UUID().uuidString)"
-        guard let suite = DefaultsSuite.open(testSuiteName) else {
-            XCTFail("Could not create test UserDefaults suite")
-            return
-        }
-        defaults = suite
+        isolatedSettings = try makeIsolatedSettings()
     }
 
     override func tearDown() async throws {
-        if let testSuiteName { DefaultsSuite.remove(testSuiteName) }
-        defaults = nil
-        testSuiteName = nil
+        isolatedSettings = nil
         try await super.tearDown()
     }
 
     // MARK: - Helpers
 
     private func makeSettings() -> AppSettings {
-        AppSettings(defaults: defaults)
+        isolatedSettings
     }
 
     private func makeSettingsView(
@@ -46,19 +33,24 @@ final class SettingsViewTests: XCTestCase { // swiftlint:disable:this type_body_
     ) -> SettingsView {
         SettingsView(
             settings: settings ?? makeSettings(),
+            navigator: SettingsNavigator(),
             whisperKitEngine: WhisperKitEngine(),
             parakeetEngine: ParakeetEngine(),
             cohereEngine: CohereEngine(),
             updateChecker: updateChecker,
             recognitionStatsLog: RecognitionStatsLog(),
             stageTimingLog: StageTimingLog(),
-        )
+        ) { _ in nil }
     }
 
     private func makeGeneral(
         settings: AppSettings? = nil,
     ) -> GeneralSettingsView {
         GeneralSettingsView(settings: settings ?? makeSettings())
+    }
+
+    private func makeMeetings(settings: AppSettings? = nil) -> MeetingsSettingsView {
+        MeetingsSettingsView(settings: settings ?? makeSettings())
     }
 
     private func makeAudio(settings: AppSettings? = nil) -> AudioSettingsView {
@@ -79,8 +71,6 @@ final class SettingsViewTests: XCTestCase { // swiftlint:disable:this type_body_
     ) -> SpeakersSettingsView {
         SpeakersSettingsView(
             settings: settings ?? makeSettings(),
-            recognitionStatsLog: RecognitionStatsLog(),
-            stageTimingLog: StageTimingLog(),
             enrollmentDiarizerFactory: nil,
             namingDialogActive: false,
             pipelineBusy: false,
@@ -88,12 +78,8 @@ final class SettingsViewTests: XCTestCase { // swiftlint:disable:this type_body_
         )
     }
 
-    private func makeOutput(settings: AppSettings? = nil) -> OutputSettingsView {
-        OutputSettingsView(settings: settings ?? makeSettings())
-    }
-
-    private func makeAdvanced(settings: AppSettings? = nil) -> AdvancedSettingsView {
-        AdvancedSettingsView(settings: settings ?? makeSettings())
+    private func makeMeetingNotes(settings: AppSettings? = nil) -> MeetingNotesSettingsView {
+        MeetingNotesSettingsView(settings: settings ?? makeSettings())
     }
 
     // MARK: - Top-level SettingsView
@@ -102,10 +88,10 @@ final class SettingsViewTests: XCTestCase { // swiftlint:disable:this type_body_
         XCTAssertNoThrow(try makeSettingsView().inspect())
     }
 
-    // MARK: - General tab
+    // MARK: - General and Meetings
 
     func testAppsToWatchSection() throws {
-        let body = try makeGeneral().inspect()
+        let body = try makeMeetings().inspect()
         XCTAssertNoThrow(try body.find(text: "Microsoft Teams"))
         XCTAssertNoThrow(try body.find(text: "Zoom"))
         XCTAssertNoThrow(try body.find(text: "Webex"))
@@ -114,7 +100,7 @@ final class SettingsViewTests: XCTestCase { // swiftlint:disable:this type_body_
     func testAppsToWatchTogglesBindToSettings() throws {
         // Each toggle flips its OWN setting (the UI end of the watchApps wiring).
         let settings = makeSettings()
-        let view = makeGeneral(settings: settings)
+        let view = makeMeetings(settings: settings)
         let cases: [(label: String, get: () -> Bool)] = [
             ("Microsoft Teams", { settings.watchTeams }),
             ("Zoom", { settings.watchZoom }),
@@ -142,44 +128,44 @@ final class SettingsViewTests: XCTestCase { // swiftlint:disable:this type_body_
     }
 
     func testPollIntervalFieldExists() throws {
-        let body = try makeGeneral().inspect()
-        XCTAssertNoThrow(try body.find(text: "Poll Interval"))
+        let body = try makeMeetings().inspect()
+        XCTAssertNoThrow(try body.find(text: "Check for meetings every"))
     }
 
     func testGracePeriodFieldExists() throws {
-        let body = try makeGeneral().inspect()
-        XCTAssertNoThrow(try body.find(text: "Grace Period"))
+        let body = try makeMeetings().inspect()
+        XCTAssertNoThrow(try body.find(text: "Wait before ending a recording"))
     }
 
     func testUpdatesSectionNoLongerInGeneral() throws {
         let body = try makeGeneral().inspect()
-        XCTAssertThrowsError(try body.find(text: "Check for Updates"))
+        XCTAssertThrowsError(try body.find(text: "Check for updates"))
     }
 
     // MARK: - Audio tab
 
     func testNoMicToggleExists() throws {
         let body = try makeAudio().inspect()
-        XCTAssertNoThrow(try body.find(text: "No Microphone (app audio only)"))
+        XCTAssertNoThrow(try body.find(text: "No microphone (app audio only)"))
     }
 
     func testVADToggleExists() throws {
-        let body = try makeAudio().inspect()
-        XCTAssertNoThrow(try body.find(text: "Voice Activity Detection (VAD)"))
+        let body = try makeTranscription().inspect()
+        XCTAssertNoThrow(try body.find(text: "Voice activity detection (VAD)"))
     }
 
     func testVADThresholdShownWhenEnabled() throws {
         let settings = makeSettings()
         settings.vadEnabled = true
-        let body = try makeAudio(settings: settings).inspect()
-        XCTAssertNoThrow(try body.find(text: "Threshold:"))
+        let body = try makeTranscription(settings: settings).inspect()
+        XCTAssertNoThrow(try body.find(text: "Threshold"))
     }
 
     func testVADThresholdHiddenWhenDisabled() throws {
         let settings = makeSettings()
         settings.vadEnabled = false
-        let body = try makeAudio(settings: settings).inspect()
-        XCTAssertThrowsError(try body.find(text: "Threshold:"))
+        let body = try makeTranscription(settings: settings).inspect()
+        XCTAssertThrowsError(try body.find(text: "Threshold"))
     }
 
     // MARK: - Transcription tab
@@ -198,7 +184,7 @@ final class SettingsViewTests: XCTestCase { // swiftlint:disable:this type_body_
         let settings = makeSettings()
         settings.transcriptionEngine = .whisperKit
         let body = try makeTranscription(settings: settings).inspect()
-        XCTAssertNoThrow(try body.find(text: "Language"))
+        XCTAssertNoThrow(try body.find(text: "Spoken language"))
     }
 
     func testWhisperKitModelPickerShownForWhisperKit() throws {
@@ -206,7 +192,7 @@ final class SettingsViewTests: XCTestCase { // swiftlint:disable:this type_body_
         settings.transcriptionEngine = .whisperKit
         let body = try makeTranscription(settings: settings).inspect()
         XCTAssertNoThrow(try body.find(text: "Model"))
-        XCTAssertNoThrow(try body.find(text: "Language"))
+        XCTAssertNoThrow(try body.find(text: "Spoken language"))
     }
 
     func testParakeetHidesLanguagePicker() throws {
@@ -242,7 +228,7 @@ final class SettingsViewTests: XCTestCase { // swiftlint:disable:this type_body_
         settings.customVocabularyEnabled = true
         let body = try makeTranscription(settings: settings).inspect()
         XCTAssertNoThrow(try body.find(text: "Custom vocabulary file"))
-        XCTAssertNoThrow(try body.find(text: "Language"))
+        XCTAssertNoThrow(try body.find(text: "Spoken language"))
         XCTAssertThrowsError(try body.find(viewWithAccessibilityIdentifier: A11yID.whisperKitModelPicker))
     }
 
@@ -250,73 +236,32 @@ final class SettingsViewTests: XCTestCase { // swiftlint:disable:this type_body_
 
     func testDiarizeToggleExists() throws {
         let body = try makeSpeakers().inspect()
-        XCTAssertNoThrow(try body.find(text: "Speaker Diarization"))
+        XCTAssertNoThrow(try body.find(text: "Tell speakers apart"))
     }
 
     func testDiarizeEnabledShowsSpeakerBounds() throws {
         let settings = makeSettings()
         settings.diarize = true
         let body = try makeSpeakers(settings: settings).inspect()
-        XCTAssertNoThrow(try body.find(text: "Minimum Speakers"))
-        XCTAssertNoThrow(try body.find(text: "Maximum Speakers"))
+        XCTAssertNoThrow(try body.find(text: "Minimum speakers"))
+        XCTAssertNoThrow(try body.find(text: "Maximum speakers"))
     }
 
     func testDiarizerModeHiddenWhenDiarizeDisabled() throws {
         let settings = makeSettings()
         settings.diarize = false
         let body = try makeSpeakers(settings: settings).inspect()
-        XCTAssertThrowsError(try body.find(text: "Minimum Speakers"))
+        XCTAssertThrowsError(try body.find(text: "Minimum speakers"))
     }
 
-    func testMicSectionShownWhenMicEnabled() throws {
+    /// An imported pair of tracks is labelled with it as well.
+    func testYourNameIsShownWithAndWithoutAMicrophone() throws {
         let settings = makeSettings()
-        settings.noMic = false
-        let body = try makeSpeakers(settings: settings).inspect()
-        XCTAssertNoThrow(try body.find(text: "Mic Speaker Name"))
-    }
-
-    func testMicSectionHiddenWhenNoMic() throws {
-        let settings = makeSettings()
-        settings.noMic = true
-        let body = try makeSpeakers(settings: settings).inspect()
-        XCTAssertThrowsError(try body.find(text: "Mic Speaker Name"))
-    }
-
-    func testSortformerWarningShownWhenSelected() throws {
-        let settings = makeSettings()
-        settings.diarize = true
-        settings.diarizerMode = .sortformer
-        let body = try makeSpeakers(settings: settings).inspect()
-        XCTAssertNoThrow(try body.find(
-            text: SpeakersSettingsView.speakerCapHint(for: .sortformer),
-        ))
-    }
-
-    /// Pins the caption text: the mic name only labels the mic lines, so it says nothing else.
-    func testMicNameCaptionIsOnlyTheNamePrompt() throws {
-        let body = try makeSpeakers(settings: makeSettings()).inspect()
-        XCTAssertNoThrow(try body.find(text: "Your name for dual-source mode."))
-    }
-
-    func testSpeakerCapHintHiddenForOfflineMode() throws {
-        let settings = makeSettings()
-        settings.diarize = true
-        settings.diarizerMode = .offline
-        let body = try makeSpeakers(settings: settings).inspect()
-        // Offline's own hint: the Sortformer text never renders here, guard or not.
-        XCTAssertThrowsError(try body.find(
-            text: SpeakersSettingsView.speakerCapHint(for: .offline),
-        ))
-    }
-
-    func testNemotronWarningShownWhenSelected() throws {
-        let settings = makeSettings()
-        settings.diarize = true
-        settings.diarizerMode = .nemotron
-        let body = try makeSpeakers(settings: settings).inspect()
-        XCTAssertNoThrow(try body.find(
-            text: SpeakersSettingsView.speakerCapHint(for: .nemotron),
-        ))
+        for noMic in [false, true] {
+            settings.noMic = noMic
+            let body = try makeSpeakers(settings: settings).inspect()
+            XCTAssertNoThrow(try body.find(text: "Your name"), "no microphone: \(noMic)")
+        }
     }
 
     // SpeakerMatcher.init reads + decodes speakers.json. It must run only
@@ -332,7 +277,7 @@ final class SettingsViewTests: XCTestCase { // swiftlint:disable:this type_body_
         XCTAssertEqual(matcherInits, 0)
     }
 
-    // Companion: tapping "Manage…" invokes the factory exactly once.
+    // Companion: tapping "Manage Known Voices…" invokes the factory exactly once.
     func testKnownVoicesMatcherCreatedOnManageTap() throws {
         var matcherInits = 0
         // A temp DB: the tap really builds the matcher, and a default one opens
@@ -342,39 +287,12 @@ final class SettingsViewTests: XCTestCase { // swiftlint:disable:this type_body_
             matcherInits += 1
             return SpeakerMatcher(dbPath: dbPath)
         }
-        let button = try view.inspect().find(button: "Manage\u{2026}")
+        let button = try view.inspect().find(button: "Manage Known Voices\u{2026}")
         try button.tap()
         XCTAssertEqual(matcherInits, 1)
     }
 
     // MARK: - Experimental Diarization Tuning
-
-    func testExperimentalDisclosureLabelExists() throws {
-        let settings = makeSettings()
-        settings.diarize = true
-        settings.diarizerMode = .offline
-        let body = try makeSpeakers(settings: settings).inspect()
-        XCTAssertNoThrow(try body.find(text: "Experimental: Diarization Tuning"))
-    }
-
-    // The disclosure starts collapsed — verified via the underlying
-    // DisclosureGroup `isExpanded` binding that ViewInspector exposes.
-    func testExperimentalDisclosureCollapsedByDefault() throws {
-        let settings = makeSettings()
-        settings.diarize = true
-        settings.diarizerMode = .offline
-        let body = try makeSpeakers(settings: settings).inspect()
-        let disclosure = try body.find(ViewType.DisclosureGroup.self)
-        XCTAssertFalse(try disclosure.isExpanded())
-    }
-
-    func testExperimentalDisclosureHiddenForSortformer() throws {
-        let settings = makeSettings()
-        settings.diarize = true
-        settings.diarizerMode = .sortformer
-        let body = try makeSpeakers(settings: settings).inspect()
-        XCTAssertThrowsError(try body.find(text: "Experimental: Diarization Tuning"))
-    }
 
     /// The minimum segment duration defaults to 0, so the rendered row's
     /// slider must reach 0 and write it to the setting, and its help must say
@@ -419,10 +337,10 @@ final class SettingsViewTests: XCTestCase { // swiftlint:disable:this type_body_
         XCTAssertTrue(settings.diarizerTuningIsAllDefaults)
     }
 
-    // MARK: - Output tab
+    // MARK: - Meeting Notes
 
     func testProviderPickerExists() throws {
-        let body = try makeOutput().inspect()
+        let body = try makeMeetingNotes().inspect()
         XCTAssertNoThrow(try body.find(text: "Provider"))
     }
 
@@ -430,7 +348,7 @@ final class SettingsViewTests: XCTestCase { // swiftlint:disable:this type_body_
         func testClaudeCLIProviderShowsBinaryPicker() throws {
             let settings = makeSettings()
             settings.protocolProvider = .claudeCLI
-            let body = try makeOutput(settings: settings).inspect()
+            let body = try makeMeetingNotes(settings: settings).inspect()
             XCTAssertNoThrow(try body.find(text: "Claude CLI"))
         }
     #endif
@@ -438,55 +356,55 @@ final class SettingsViewTests: XCTestCase { // swiftlint:disable:this type_body_
     func testOpenAIProviderShowsEndpointField() throws {
         let settings = makeSettings()
         settings.protocolProvider = .openAICompatible
-        let body = try makeOutput(settings: settings).inspect()
+        let body = try makeMeetingNotes(settings: settings).inspect()
         XCTAssertNoThrow(try body.find(text: "Endpoint"))
-        XCTAssertNoThrow(try body.find(text: "API Key"))
+        XCTAssertNoThrow(try body.find(text: "API key"))
         XCTAssertNoThrow(try body.find(viewWithAccessibilityIdentifier: A11yID.openAIRefreshModelsButton))
     }
 
     func testOpenAIModelFieldShown() throws {
         let settings = makeSettings()
         settings.protocolProvider = .openAICompatible
-        let body = try makeOutput(settings: settings).inspect()
+        let body = try makeMeetingNotes(settings: settings).inspect()
         XCTAssertNoThrow(try body.find(text: "Model"))
     }
 
     func testNoneProviderShowsTranscriptOnlyMessage() throws {
         let settings = makeSettings()
         settings.protocolProvider = .none
-        let body = try makeOutput(settings: settings).inspect()
+        let body = try makeMeetingNotes(settings: settings).inspect()
         XCTAssertNoThrow(try body.find(HelpBadge.self) { try $0.actualView().text == SettingsHelp.noProvider })
     }
 
     func testNoneProviderHidesEndpointField() throws {
         let settings = makeSettings()
         settings.protocolProvider = .none
-        let body = try makeOutput(settings: settings).inspect()
+        let body = try makeMeetingNotes(settings: settings).inspect()
         XCTAssertThrowsError(try body.find(text: "Endpoint"))
     }
 
     func testProtocolLanguagePickerExists() throws {
-        let body = try makeOutput().inspect()
-        XCTAssertNoThrow(try body.find(text: "Notes Language"))
+        let body = try makeMeetingNotes().inspect()
+        XCTAssertNoThrow(try body.find(text: "Notes language"))
     }
 
     func testOutputFolderSectionExists() throws {
-        let body = try makeOutput().inspect()
-        XCTAssertNoThrow(try body.find(text: "Output Folder"))
+        let body = try makeGeneral().inspect()
+        XCTAssertNoThrow(try body.find(text: "Save files to"))
     }
 
     func testResetButtonDisabledWhenNoCustomDir() throws {
         let settings = makeSettings()
         settings.clearCustomOutputDir()
-        let body = try makeOutput(settings: settings).inspect()
+        let body = try makeGeneral(settings: settings).inspect()
         let button = try body.find(button: "Reset")
         XCTAssertTrue(button.isDisabled())
     }
 
     /// The single custom prompt's controls gave way to the templates section.
-    func testOutputShowsMeetingNotesTemplatesInsteadOfThePromptControls() throws {
+    func testMeetingNotesShowsTemplatesInsteadOfThePromptControls() throws {
         let store = try ProtocolTemplateStore(directory: makeTempDirectory(prefix: "settings-templates"))
-        let body = try OutputSettingsView(settings: makeSettings(), templateStore: store).inspect()
+        let body = try MeetingNotesSettingsView(settings: makeSettings(), templateStore: store).inspect()
         for identifier in [A11yID.protocolTemplateDefaultPicker, A11yID.protocolTemplatesOpenFolderButton] {
             XCTAssertNoThrow(try body.find(viewWithAccessibilityIdentifier: identifier), identifier)
         }
@@ -499,26 +417,26 @@ final class SettingsViewTests: XCTestCase { // swiftlint:disable:this type_body_
         }
     }
 
-    // MARK: - Advanced tab
+    // MARK: - Permissions and Integrations
 
     func testPermissionsSectionExists() throws {
-        let body = try makeAdvanced().inspect()
+        let body = try makeGeneral().inspect()
         XCTAssertNoThrow(try body.find(text: "Screen Recording"))
         XCTAssertNoThrow(try body.find(text: "Microphone"))
         // The Accessibility row depends on the build variant; see
-        // `AdvancedSettingsAccessibilityRowTests`.
+        // `PermissionsSectionAccessibilityRowTests`.
     }
 
     #if !APPSTORE
         func testDebugRPCToggleExists() throws {
-            let body = try makeAdvanced().inspect()
+            let body = try IntegrationsSettingsView(settings: makeSettings()).inspect()
             XCTAssertNoThrow(try body.find(text: "Local Automation API"))
         }
 
         func testDebugRPCToggleBindsToSetting() throws {
             let settings = makeSettings()
             settings.debugRPCEnabled = false
-            let view = AdvancedSettingsView(settings: settings)
+            let view = IntegrationsSettingsView(settings: settings)
             let toggle = try view.inspect().find(ViewType.Toggle.self) { toggle in
                 try toggle.labelView().text().string() == "Local Automation API"
             }
@@ -546,49 +464,5 @@ final class SettingsViewTests: XCTestCase { // swiftlint:disable:this type_body_
         settings.recordOnly = true
         let body = try makeGeneral(settings: settings).inspect()
         XCTAssertNoThrow(try body.find(viewWithAccessibilityIdentifier: A11yID.recordOnlyBanner))
-    }
-
-    func testRecordOnlyDisablesTranscriptionSection() throws {
-        let settings = makeSettings()
-        settings.recordOnly = true
-        let body = try makeTranscription(settings: settings).inspect()
-        let section = try body.find(viewWithAccessibilityIdentifier: A11yID.transcriptionSection)
-        XCTAssertTrue(section.isDisabled())
-    }
-
-    func testRecordOnlyDisablesProtocolSections() throws {
-        let settings = makeSettings()
-        settings.recordOnly = true
-        settings.protocolProvider = .openAICompatible
-        let body = try makeOutput(settings: settings).inspect()
-        for id in [A11yID.protocolSection, A11yID.protocolProviderSection, A11yID.openAIConnectionSection] {
-            XCTAssertTrue(try body.find(viewWithAccessibilityIdentifier: id).isDisabled(), id)
-        }
-    }
-
-    func testRecordOnlyDoesNotDisableOutputFolderSection() throws {
-        // Output Folder is where WAVs land in record-only mode too,
-        // so it must remain interactive when the rest of Output is dimmed.
-        let settings = makeSettings()
-        settings.recordOnly = true
-        let body = try makeOutput(settings: settings).inspect()
-        let section = try body.find(viewWithAccessibilityIdentifier: A11yID.outputFolderSection)
-        XCTAssertFalse(section.isDisabled())
-    }
-
-    func testRecordOnlyDisablesDiarizationSection() throws {
-        let settings = makeSettings()
-        settings.recordOnly = true
-        let body = try makeSpeakers(settings: settings).inspect()
-        let section = try body.find(viewWithAccessibilityIdentifier: A11yID.diarizationSection)
-        XCTAssertTrue(section.isDisabled())
-    }
-
-    func testRecordOnlyDisablesVadSection() throws {
-        let settings = makeSettings()
-        settings.recordOnly = true
-        let body = try makeAudio(settings: settings).inspect()
-        let section = try body.find(viewWithAccessibilityIdentifier: A11yID.vadSection)
-        XCTAssertTrue(section.isDisabled())
     }
 }

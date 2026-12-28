@@ -3,8 +3,8 @@ import Core
 import ProtocolGen
 import SwiftUI
 
-/// Notion database export configuration. Split out of `OutputSettingsView`
-/// so the connection, schema-check, and database-creation state has one home.
+/// Notion database export configuration: the connection, schema-check and
+/// database-creation state, in Settings → Integrations.
 struct NotionExportSettingsView: View {
     @Bindable var settings: AppSettings
 
@@ -13,6 +13,9 @@ struct NotionExportSettingsView: View {
     @StateObject private var model: NotionExportSettingsModel
     @FocusState private var apiKeyFocused: Bool
 
+    @Environment(SettingsNavigator.self)
+    private var navigator: SettingsNavigator?
+
     // swiftlint:disable:next unneeded_escaping
     init(settings: AppSettings, model: @autoclosure @escaping () -> NotionExportSettingsModel? = nil) {
         self.settings = settings
@@ -20,9 +23,8 @@ struct NotionExportSettingsView: View {
     }
 
     var body: some View {
-        Section {
-            Toggle("Export to Notion Database", isOn: $settings.notionExportEnabled)
-                .accessibilityIdentifier(A11yID.notionExportToggle)
+        Section(.notionExport, help: SettingsHelp.notionExport) {
+            SettingToggle(.notionExport, isOn: $settings.notionExportEnabled)
 
             if settings.notionExportEnabled {
                 if let notice = model.configurationNotice {
@@ -31,27 +33,35 @@ struct NotionExportSettingsView: View {
                         .foregroundStyle(.orange)
                         .accessibilityIdentifier(A11yID.notionConfigurationNotice)
                 }
+                // In view rather than only in the help: it is work that is lost.
+                Text("Exporting a meeting again, as after naming speakers, overwrites changes to its title, date, tags and text in Notion.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .accessibilityIdentifier(A11yID.notionOverwriteNote)
                 notionConfigView
             }
-        } header: {
-            HStack(spacing: 4) {
-                Text("Notion Database Export")
-                    .accessibilityIdentifier(A11yID.notionSection)
-                HelpBadge(text: SettingsHelp.notionExport, systemImage: "questionmark.circle")
-            }
         }
-        .recordOnlyDisabled(settings.recordOnly)
-        .task {
-            if model.isNotionConnected { await model.refresh(silent: true) }
+        .task { await model.start() }
+        .onChange(of: model.isNotionConnected, initial: true) { _, isConnected in
+            navigator?.shownNotionConnection = isConnected ? .connected : .notConnected
         }
-        .onDisappear { model.commitAPIKey() }
+        .onChange(of: model.canExport, initial: true) { _, canExport in
+            navigator?.canExportToNotion = canExport
+        }
+        .onDisappear {
+            model.commitAPIKey()
+            navigator?.canExportToNotion = false
+            navigator?.shownNotionConnection = nil
+        }
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.willCloseNotification)) { notification in
             model.settingsWindowWillClose(notification)
         }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in
+            model.commitAPIKey()
+            settings.finishSavingAPIKeysBeforeQuit()
+        }
         .onChange(of: settings.notionExportEnabled) { _, isEnabled in
-            if isEnabled && model.hasAPIKey && model.availableDatabases.isEmpty {
-                Task { await model.refresh(silent: true) }
-            }
+            if isEnabled { Task { await model.refreshAfterEnabling() } }
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             Task { await model.refreshAfterActivation() }
@@ -63,16 +73,19 @@ private extension NotionExportSettingsView {
     // MARK: - Notion Export Views & Logic
 
     @ViewBuilder private var notionConfigView: some View {
-        SecureField("API Token", text: $model.apiKeyDraft, prompt: Text("ntn_... or secret_..."))
+        SecureField(SettingID.notionAPIToken.name, text: Bindable(model.apiKey).text, prompt: apiKeyPrompt)
             .textFieldStyle(.roundedBorder)
             .multilineTextAlignment(.leading)
+            .accessibilityHint(model.apiKey.notice ?? "")
             .accessibilityIdentifier(A11yID.notionAPIKeyField)
+            .settingRow(.notionAPIToken)
             .focused($apiKeyFocused)
             .onSubmit { model.commitAPIKey() }
             .onChange(of: apiKeyFocused) { _, focused in
                 if !focused { model.commitAPIKey() }
             }
             .onDisappear { model.commitAPIKey() }
+        APIKeyNotice(key: model.apiKey)
 
         HStack {
             Button {
@@ -128,18 +141,29 @@ private extension NotionExportSettingsView {
             }
         }
 
-        Toggle("Skip local markdown file on success", isOn: $settings.notionSkipLocalMarkdownOnSuccess)
-            .accessibilityIdentifier(A11yID.notionSkipLocalMarkdownToggle)
-        Toggle("Include speaker names as tags", isOn: $settings.notionSpeakerTagsEnabled)
-            .accessibilityIdentifier(A11yID.notionSpeakerTagsToggle)
+        SettingToggle(.notionSkipLocalMarkdown, isOn: $settings.notionSkipLocalMarkdownOnSuccess)
+        #if !APPSTORE
+            // Only where it applies: most users have no hook.
+            if HookStatusText.keepsNotesFile(settings.hooks) {
+                Text("The file stays when a hook was told about it: the hook may read it later.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .accessibilityIdentifier(A11yID.hookNotionNote)
+            }
+        #endif
+        SettingToggle(.notionSpeakerTags, isOn: $settings.notionSpeakerTagsEnabled)
         Text("Adds confirmed speaker names to the database’s Tags column.")
             .font(.caption)
             .foregroundStyle(.secondary)
     }
 
+    private var apiKeyPrompt: Text {
+        model.apiKey.state == .reading ? APIKeyNotice.readingPrompt : Text("ntn_... or secret_...")
+    }
+
     private var notionDatabaseSelectionRow: some View {
         HStack {
-            Picker("Database", selection: Binding(
+            SettingPicker(.notionDatabase, selection: Binding(
                 get: { model.selectedDatabaseTag },
                 set: { tag in
                     model.selectDatabase(tag)
@@ -153,10 +177,9 @@ private extension NotionExportSettingsView {
                     Text(databaseLabel(for: db)).tag(db.id)
                 }
 
-                Text("Custom Database ID or URL\u{2026}")
+                Text("Custom database ID or URL\u{2026}")
                     .tag(NotionExportSettingsModel.customDatabaseTag)
             }
-            .accessibilityIdentifier(A11yID.notionDatabasePicker)
 
             Button {
                 model.commitAPIKey()
@@ -252,19 +275,21 @@ private extension NotionExportSettingsView {
                 .foregroundStyle(.secondary)
 
             if !model.availablePages.isEmpty {
-                Picker("Parent Page", selection: $model.selectedParentPageID) {
+                // Part of choosing the database, no setting of its own.
+                // swiftlint:disable:next settings_control_name
+                Picker("Parent page", selection: $model.selectedParentPageID) {
                     Text("Choose a page\u{2026}").tag("")
                     ForEach(model.availablePages) { page in
                         Text(page.title).tag(page.id)
                     }
-                    Text("Enter Page URL / ID manually\u{2026}").tag(NotionExportSettingsModel.manualParentTag)
+                    Text("Enter page URL or ID manually\u{2026}").tag(NotionExportSettingsModel.manualParentTag)
                 }
                 .accessibilityIdentifier(A11yID.notionParentPagePicker)
             }
 
             if model.availablePages.isEmpty || model.selectedParentPageID == NotionExportSettingsModel.manualParentTag {
                 TextField(
-                    "Parent Page",
+                    "Parent page",
                     text: $model.manualParentPageInput,
                     prompt: Text("Notion page URL or 32-character ID"),
                 )

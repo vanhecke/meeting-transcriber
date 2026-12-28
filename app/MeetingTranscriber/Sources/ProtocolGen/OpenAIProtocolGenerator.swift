@@ -20,7 +20,7 @@ package struct OpenAIProtocolGenerator: ProtocolGenerating {
     /// a struggling LLM that trickles tokens run for hours (each byte resets the
     /// idle timer); this deadline ends it regardless. Generous by default so a
     /// legitimately long protocol isn't cut off. Note the deadline is applied per
-    /// attempt, so a call can span up to three times it (see `RequestShape`) —
+    /// attempt, so a call can span up to four times it (see `RequestShape`) —
     /// only reachable via an endpoint that trickles its 400 bodies.
     let maxTotalSeconds: TimeInterval
     /// Output-token cap sent as `max_tokens`, or `max_completion_tokens` when the
@@ -98,7 +98,9 @@ package struct OpenAIProtocolGenerator: ProtocolGenerating {
         )
         while true {
             do {
-                return try await send(messages: messages, shape: shape)
+                let answer = try await send(messages: messages, shape: shape)
+                try await refuseIfOllamaDroppedPart(of: answer)
+                return try finishedText(of: answer, to: messages)
             } catch let refusal as HTTPRefusal {
                 guard let next = shape.fallback(status: refusal.status, after: refusal.body) else {
                     throw ProtocolError.httpError(refusal.status, refusal.shownBody)
@@ -144,7 +146,7 @@ package struct OpenAIProtocolGenerator: ProtocolGenerating {
         return lines
     }
 
-    /// The start of an error body that is logged and shown: the lines joined
+    /// The start of an error body that is shown, and logged as private: the lines joined
     /// with newlines, like the full body (joining without a separator fuses
     /// words across lines), then cut at `errorBodyShownCap` characters. A
     /// character bound rather than a line bound, because a single line can
@@ -157,22 +159,27 @@ package struct OpenAIProtocolGenerator: ProtocolGenerating {
 
     /// The parts of the request body a refusal can make `generate()` change.
     /// Each fallback is one-way: the cap moves from `max_tokens` to
-    /// `max_completion_tokens`, and sent sampling overrides are dropped. Every
-    /// retry applies at least one of them (a single refusal may apply both), so
-    /// `generate()` makes at most three attempts.
+    /// `max_completion_tokens`, sent sampling overrides are dropped, and so is
+    /// the request for the token count. Every retry applies at least one of them
+    /// (a single refusal may apply several), so `generate()` makes at most four
+    /// attempts.
     struct RequestShape: Equatable {
         var tokenLimit: TokenLimitParameter
         /// Whether the overrides that are set go into the body. Starts true only
         /// when at least one is set, so a refusal never retries without them
         /// when nothing was sent.
         var includesSampling: Bool
+        /// Whether `stream_options` asks for the token count, without which a
+        /// streamed answer carries none and a cut prompt goes unnoticed.
+        var asksForUsage = true
 
         /// The shape to retry with after an HTTP `status` carrying `errorBody`,
         /// or nil when it names nothing a fallback can still change (a fallback
         /// that is already applied changes nothing), in which case the error
         /// stands. The `max_tokens` rename is only ever answered with a 400, so
         /// that fallback stays on 400; a sampling refusal may also come as the
-        /// 422 that FastAPI-based servers (TGI, vLLM's validation layer) use.
+        /// 422 that FastAPI-based servers (TGI, vLLM's validation layer) use,
+        /// and so may one of `stream_options`, a key such a server does not know.
         func fallback(status: Int, after errorBody: String) -> Self? {
             var next = self
             if status == 400, tokenLimit == .maxTokens, OpenAIProtocolGenerator.rejectsMaxTokens(errorBody) {
@@ -184,9 +191,16 @@ package struct OpenAIProtocolGenerator: ProtocolGenerating {
                 logger.info("Endpoint rejected the sampling overrides; retrying without temperature/top_p for this request")
                 next.includesSampling = false
             }
+            if status == 400 || status == 422, asksForUsage, errorBody.contains(OpenAIProtocolGenerator.streamOptionsKey) {
+                logger.info("Endpoint rejected 'stream_options'; retrying without it, so a cut prompt cannot be noticed")
+                next.asksForUsage = false
+            }
             return next == self ? nil : next
         }
     }
+
+    /// The request key that asks for the token count of a streamed answer.
+    static let streamOptionsKey = "stream_options"
 
     /// Name of the output-token cap parameter in the request body.
     ///
@@ -283,12 +297,13 @@ package struct OpenAIProtocolGenerator: ProtocolGenerating {
             if let temperature { body[OpenAISamplingParameter.temperature.rawValue] = temperature }
             if let topP { body[OpenAISamplingParameter.topP.rawValue] = topP }
         }
+        if shape.asksForUsage { body[Self.streamOptionsKey] = ["include_usage": true] }
         return body
     }
 
     private func send(
         messages: [[String: Any]], shape: RequestShape,
-    ) async throws -> String {
+    ) async throws -> Answer {
         let bodyData = try JSONSerialization.data(
             withJSONObject: requestBody(messages: messages, shape: shape),
         )
@@ -318,7 +333,7 @@ package struct OpenAIProtocolGenerator: ProtocolGenerating {
         let model = self.model
         let deadline = maxTotalSeconds
         let finalRequest = request
-        return try await withThrowingTaskGroup(of: String.self) { group in
+        return try await withThrowingTaskGroup(of: Answer.self) { group in
             group.addTask {
                 try await Self.streamProtocol(
                     session: session,
@@ -340,7 +355,7 @@ package struct OpenAIProtocolGenerator: ProtocolGenerating {
         }
     }
 
-    /// Open the streaming request and accumulate the SSE content deltas. Static
+    /// Open the streaming request and accumulate the SSE chunks. Static
     /// so the deadline race captures only Sendable locals, not `self`.
     private static func streamProtocol(
         session: URLSession,
@@ -348,19 +363,19 @@ package struct OpenAIProtocolGenerator: ProtocolGenerating {
         redirectGuard: CrossOriginRedirectRefuser?,
         requestURL: URL,
         model: String,
-    ) async throws -> String {
+    ) async throws -> Answer {
         let (bytes, response): (URLSession.AsyncBytes, URLResponse)
         do {
             (bytes, response) = try await session.bytes(for: request, delegate: redirectGuard)
         } catch {
             logger.error(
-                "openai_connection_failed endpoint=\(requestURL.absoluteString, privacy: .public) model=\(model, privacy: .public) error=\(error.localizedDescription, privacy: .public)",
+                "openai_connection_failed endpoint=\(endpointLogText(requestURL), privacy: .public) model=\(model, privacy: .public) error=\(error.logText, privacy: .public)",
             )
             throw ProtocolError.connectionFailed(error.localizedDescription)
         }
 
         guard let httpResponse = response as? HTTPURLResponse else {
-            logger.error("openai_invalid_response endpoint=\(requestURL.absoluteString, privacy: .public)")
+            logger.error("openai_invalid_response endpoint=\(endpointLogText(requestURL), privacy: .public)")
             throw ProtocolError.connectionFailed("Invalid response")
         }
 
@@ -368,7 +383,7 @@ package struct OpenAIProtocolGenerator: ProtocolGenerating {
             let lines = try await errorBodyLines(from: bytes.lines)
             let shownBody = shownErrorBody(lines)
             logger.error(
-                "openai_http_error status=\(httpResponse.statusCode, privacy: .public) endpoint=\(requestURL.absoluteString, privacy: .public) body=\(shownBody, privacy: .public)",
+                "openai_http_error status=\(httpResponse.statusCode, privacy: .public) endpoint=\(endpointLogText(requestURL), privacy: .public) error=\(errorKind(in: lines), privacy: .public) body=\(shownBody, privacy: .private)",
             )
             throw HTTPRefusal(
                 status: httpResponse.statusCode,
@@ -377,23 +392,37 @@ package struct OpenAIProtocolGenerator: ProtocolGenerating {
             )
         }
 
-        var parts: [String] = []
-        var finishReason: String?
+        var answer = Answer()
         for try await line in bytes.lines {
-            guard let chunk = parseSSELine(line) else { continue }
-            if let content = chunk.content { parts.append(content) }
-            if let reason = chunk.finishReason { finishReason = reason }
+            answer.add(line: line)
+            if answer.errorKind != nil { break }
+        }
+        return answer
+    }
+
+    /// The text of an answer that is complete and was made from the whole prompt.
+    private func finishedText(of answer: Answer, to messages: [[String: Any]]) throws -> String {
+        // First, because the other ways to fail below may only follow from it
+        // and do not name the remedy.
+        let sentTexts = messages.compactMap { $0["content"] as? String }
+        if let promptTokens = answer.promptTokens, PromptTokenFloor.showsACut(reported: promptTokens, for: sentTexts) {
+            logger.error("openai_prompt_cut prompt_tokens=\(promptTokens, privacy: .public) model=\(model, privacy: .public)")
+            throw ProtocolError.promptCut(promptTokens)
         }
 
         // "length" = the model hit max_tokens or the context window, so the
         // protocol is cut off mid-way. Surface it rather than save a partial as
         // if it finished cleanly (only "stop" is a real completion).
-        guard finishReason != "length" else {
+        guard answer.finishReason != "length" else {
             logger.error("openai_truncated finish_reason=length model=\(model, privacy: .public)")
             throw ProtocolError.protocolTruncated
         }
+        if let interruption = answer.interruption {
+            logger.error("openai_interrupted reason=\(interruption, privacy: .public) model=\(model, privacy: .public)")
+            throw ProtocolError.generationInterrupted
+        }
 
-        let result = parts.joined().trimmingCharacters(in: .whitespacesAndNewlines)
+        let result = answer.text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !result.isEmpty else {
             throw ProtocolError.emptyProtocol
         }
@@ -401,42 +430,11 @@ package struct OpenAIProtocolGenerator: ProtocolGenerating {
         return result
     }
 
-    /// One parsed SSE chunk: the content delta (if any) and the finish reason,
-    /// which is set only on the terminating chunk ("stop" = clean completion,
-    /// "length" = truncated at the output/context limit).
-    struct SSEChunk: Equatable {
-        let content: String?
-        let finishReason: String?
-    }
-
-    /// Parse a single SSE line into its content delta + finish reason. Returns
-    /// `nil` for non-data lines (`data: [DONE]`, comments, empty, unparseable)
-    /// and for chunks carrying neither a content delta nor a finish reason.
-    static func parseSSELine(_ line: String) -> SSEChunk? {
-        let trimmed = line.trimmingCharacters(in: .whitespaces)
-
-        guard trimmed.hasPrefix("data: ") else { return nil }
-        let payload = String(trimmed.dropFirst(6))
-
-        if payload == "[DONE]" { return nil }
-
-        guard let data = payload.data(using: .utf8),
-              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let choices = obj["choices"] as? [[String: Any]],
-              let first = choices.first
-        else { return nil }
-
-        let content = (first["delta"] as? [String: Any])?["content"] as? String
-        let finishReason = first["finish_reason"] as? String
-        if content == nil, finishReason == nil { return nil }
-        return SSEChunk(content: content, finishReason: finishReason)
-    }
-
     /// Configure the key's HTTP header. Custom header names follow the HTTP
     /// token grammar and must not be one of `reservedAPIKeyHeaderNames`.
     /// Returns the task delegate that must accompany a custom header, nil when
     /// none is needed.
-    private static func setAPIKeyHeader(
+    static func setAPIKeyHeader(
         _ apiKey: String?,
         placement: OpenAIAPIKeyPlacement,
         headerName: String,
@@ -552,45 +550,5 @@ package struct OpenAIProtocolGenerator: ProtocolGenerating {
         } catch {
             return .failure(ProtocolError.connectionFailed(error.localizedDescription))
         }
-    }
-}
-
-/// Refuses a redirect that leaves the origin while a custom API key header is
-/// in use. URLSession drops `Authorization` when it follows a redirect but
-/// replays every other header, so a custom header would follow the hop to
-/// another host, port or scheme. Stripping it and following anyway would still
-/// send the request body there, because a 307 or 308 replays the POST and with
-/// it the transcript, in every mode. Such a hop is therefore not followed at
-/// all: URLSession then returns the 3xx response itself and nothing is sent
-/// there. Hops within the origin are followed unchanged. A request without a
-/// custom header keeps URLSession's default redirect handling.
-private final class CrossOriginRedirectRefuser: NSObject, URLSessionTaskDelegate, Sendable {
-    func urlSession(
-        _: URLSession,
-        task _: URLSessionTask,
-        willPerformHTTPRedirection response: HTTPURLResponse,
-        newRequest request: URLRequest,
-        // The protocol requirement declares the handler escaping; without the
-        // attribute this method would no longer satisfy it and never be called.
-        // swiftlint:disable:next unneeded_escaping
-        completionHandler: @escaping @Sendable (URLRequest?) -> Void,
-    ) {
-        // An unknown source or target cannot be shown to be the same origin.
-        guard let from = response.url, let to = request.url, Self.origin(from) == Self.origin(to) else {
-            logger.error(
-                "openai_redirect_refused status=\(response.statusCode) from=\(response.url?.host ?? "?", privacy: .public) to=\(request.url?.host ?? "?", privacy: .public)",
-            )
-            completionHandler(nil)
-            return
-        }
-        completionHandler(request)
-    }
-
-    /// Scheme and host compare case-insensitively and an omitted port is the
-    /// scheme's default, so `https://h` and `https://H:443` are one origin.
-    private static func origin(_ url: URL) -> String {
-        let scheme = url.scheme?.lowercased() ?? ""
-        let port = url.port ?? (scheme == "https" ? 443 : 80)
-        return "\(scheme)://\(url.host?.lowercased() ?? ""):\(port)"
     }
 }

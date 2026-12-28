@@ -57,6 +57,19 @@ package class PipelineQueue {
     /// Fires for every finished export, first attempt or retry, with the short
     /// failure cause or nil on success.
     @ObservationIgnored package var onNotionExportFinished: ((PipelineJob, String?) -> Void)?
+    /// Fires once for a job that became done with notes its run saved, never
+    /// for notes that failed, were found already there, or exist only in
+    /// Notion. Returns whether somebody was told where the files are and may
+    /// still open them; the Markdown then stays, also with "Skip local
+    /// markdown" on. Must return at once: the transition waits for it.
+    @ObservationIgnored package var onNotesFinished: ((FinishedNotes) -> Bool)?
+    /// Asked before a report is put together: false when nobody would take it.
+    @ObservationIgnored package var wantsFinishedNotes: () -> Bool = { true }
+    /// Jobs whose current run has its notes on disk, see `noteSavedNotes`, with
+    /// the place a copy of them may be made from.
+    @ObservationIgnored var savedNotes: [UUID: SavedNotes] = [:]
+    /// By job and path, see `noteKnownFile`.
+    @ObservationIgnored var knownFiles: [UUID: [String: URL]] = [:]
     @ObservationIgnored var pendingNotionExports: [UUID: PendingNotionExport] = [:]
     @ObservationIgnored var notionExportTasks: [UUID: NotionExportRun] = [:]
     /// Where the snapshot file lives. Not private: `loadSnapshot` in
@@ -129,7 +142,14 @@ package class PipelineQueue {
     }
 
     /// Leave loudspeaker copies out of the transcript (`AppSettings.echoDedupEnabled`).
-    let echoDedupEnabled: Bool
+    /// Read through a closure like `isEchoCancellationEnabled`: Settings offers
+    /// the two as one choice, and a copy of one next to a live read of the other
+    /// leaves a changed choice with neither.
+    private let isEchoDedupEnabled: () -> Bool
+
+    var echoDedupEnabled: Bool {
+        isEchoDedupEnabled()
+    }
 
     /// Take the far end out of the microphone audio (`AppSettings.echoCancellationEnabled`).
     /// Wins over `echoDedupEnabled`; `EchoRemedy` holds that precedence.
@@ -138,7 +158,7 @@ package class PipelineQueue {
     /// built once when watching starts, so a copied value meant turning the
     /// feature on mid-session did nothing at all until watching was restarted:
     /// the switch said yes and the next recording was processed by a queue
-    /// still holding no. Its neighbours here are still copies, which is the
+    /// still holding no. Several settings further down are still copies, the
     /// same latent problem; widening that is not this change's to make, and
     /// `transcriptOutputOptionsProvider` below shows the shape it would take.
     private let isEchoCancellationEnabled: () -> Bool
@@ -313,6 +333,9 @@ package class PipelineQueue {
     /// Internal (not private) because `relocateRecordingOfCancelledJob` in
     /// PipelineQueue+Stages.swift sets it.
     @ObservationIgnored var lastRecordingRelocation: Task<Void, Never>?
+    /// Where a naming file that could not be stored is reported. A test puts a
+    /// recorder here; internal because PipelineQueue+Stages.swift writes to it.
+    @ObservationIgnored var diagnostics: any DiagnosticsLogging = OSLogDiagnostics(category: "PipelineQueue")
 
     /// Called when a job completes (success or error) — for notifications
     package var onJobStateChange: ((PipelineJob, JobState, JobState) -> Void)?
@@ -477,7 +500,7 @@ package class PipelineQueue {
         self.stagingDir = stagingDir
         self.diarizeEnabled = false
         staleNamingMaxAgeProvider = staleNamingMaxAge
-        echoDedupEnabled = true
+        isEchoDedupEnabled = { true }
         isEchoCancellationEnabled = echoCancellationEnabled
         self.echoCancellerFactory = echoCancellerFactory ?? { Self.bundledEchoCanceller() }
         isSpeakerNamingAutoOpenEnabled = autoOpenSpeakerNaming
@@ -634,7 +657,7 @@ package class PipelineQueue {
         stagingDir: URL = AppPaths.recordingsDir,
         diarizeEnabled: Bool = false,
         staleNamingMaxAge: @escaping () -> TimeInterval? = { StaleNamingTimeout.oneDay.maxAge },
-        echoDedupEnabled: Bool = true,
+        echoDedupEnabled: @escaping () -> Bool = { true },
         echoCancellationEnabled: @escaping () -> Bool = { false },
         echoCancellerFactory: (() -> (any EchoCancelling)?)? = nil,
         autoOpenSpeakerNaming: @escaping () -> Bool = { true },
@@ -675,7 +698,7 @@ package class PipelineQueue {
         self.stagingDir = stagingDir
         self.diarizeEnabled = diarizeEnabled
         staleNamingMaxAgeProvider = staleNamingMaxAge
-        self.echoDedupEnabled = echoDedupEnabled
+        isEchoDedupEnabled = echoDedupEnabled
         isEchoCancellationEnabled = echoCancellationEnabled
         self.echoCancellerFactory = echoCancellerFactory ?? { Self.bundledEchoCanceller() }
         isSpeakerNamingAutoOpenEnabled = autoOpenSpeakerNaming
@@ -745,6 +768,22 @@ package class PipelineQueue {
 
     package var pendingJobs: [PipelineJob] {
         jobs.filter { $0.state == .waiting }
+    }
+
+    /// Whether a job is being worked on, or is next in a queue that is running.
+    /// Not a job waiting for its speakers to be named, however long that takes,
+    /// nor one waiting in a queue that cannot run it. Read from the jobs and not
+    /// from `isProcessing` alone, which stays set for a cancelled job until its
+    /// model call returns.
+    package var isWorkingOnAJob: Bool {
+        jobs.contains { job in
+            switch job.state {
+            case .transcribing, .diarizing, .generatingProtocol: true
+            case .waiting: isProcessing
+            case .done: job.notionExportStatus == .inProgress
+            case .speakerNamingPending, .error: false
+            }
+        }
     }
 
     package var completedJobs: [PipelineJob] {
@@ -890,6 +929,8 @@ package class PipelineQueue {
         }
         cancelWork(of: id)
         forgetStageBookkeeping(for: id)
+        savedNotes.removeValue(forKey: id)
+        knownFiles.removeValue(forKey: id)
         // A restored job marked for a protocol-only resume keeps no claim on
         // that once it is gone.
         protocolResumeDispositions.removeValue(forKey: id)
@@ -988,6 +1029,8 @@ package class PipelineQueue {
             // fails again, or finds no provider, keeps it and stays on offer.
             if jobs[index].hasSavedProtocol { clearNotesFailure(at: index) }
             removeRawTranscriptArtifactsIfSafe(for: index)
+            // After the removal, so that no transcript is named that is gone.
+            reportFinishedNotes(at: index)
         } else if newState == .error,
                   !transcriptOutputOptions(forJobID: id).saveRawTranscriptSeparately,
                   jobs[index].transcriptPath != nil {
@@ -996,7 +1039,12 @@ package class PipelineQueue {
                 jobs[index].warnings.append(warning)
             }
         }
-        if newState.isTerminal { jobs[index].recordFinishTime() }
+        if newState.isTerminal {
+            jobs[index].recordFinishTime()
+            // A run that failed after saving its notes leaves no claim to the
+            // retry under the same ID, which has to save its own.
+            savedNotes.removeValue(forKey: id)
+        }
         recordStageTransition(from: oldState, to: newState, jobID: id)
         eventLog.append(jobID: id, event: "state_change", from: oldState, to: newState)
         saveSnapshot()
@@ -1079,7 +1127,7 @@ package class PipelineQueue {
                 jobs[index].transcriptPath = nil
             } catch {
                 logger.warning(
-                    "Failed to remove transcript according to output setting: \(error.localizedDescription, privacy: .public)",
+                    "Failed to remove transcript according to output setting: \(error.logText, privacy: .public)",
                 )
                 jobs[index].warnings.append("Raw transcript could not be removed")
             }
@@ -1088,7 +1136,7 @@ package class PipelineQueue {
             try naming.removeTranscriptSegments(slug: slug)
         } catch {
             logger.warning(
-                "Failed to remove transcript segments according to output setting: \(error.localizedDescription, privacy: .public)",
+                "Failed to remove transcript segments according to output setting: \(error.logText, privacy: .public)",
             )
             let warning = "Raw transcript segments could not be removed"
             if !jobs[index].warnings.contains(warning) {
@@ -1436,6 +1484,27 @@ extension PipelineQueue: SpeakerNamingSessionDelegate {
         // holds nothing would take the front of the queue. Records rather than
         // overwrites; see `previousSidecarOutputDirs`.
         if let wroteSidecarsIn { jobs[idx].recordSidecarOutputDir(wroteSidecarsIn) }
+    }
+
+    func recordTranscriptHasSpeakers(jobID: UUID) {
+        guard let idx = jobs.firstIndex(where: { $0.id == jobID }) else { return }
+        jobs[idx].transcriptHasSpeakers = true
+    }
+
+    /// How long a late confirm or skip waits for its names to be on disk: the
+    /// time a quit gives the same write.
+    private static let speakerNamesSaveLimit: Duration = .seconds(2)
+
+    /// `recordNotesSpeakerNames`, returning once the names are on disk. The
+    /// late confirm and skip wait for it before they delete the naming sidecar,
+    /// the only other place that has them. Bounded, and over at once for a
+    /// cancelled job: a write that hangs must not hold back the transcript or
+    /// the notes.
+    func saveNotesSpeakerNames(id: UUID, _ names: [String]) async {
+        recordNotesSpeakerNames(id: id, names)
+        try? await NotionExportDeadline.run(limit: Self.speakerNamesSaveLimit) {
+            await self.awaitSnapshotFlush()
+        }
     }
 }
 

@@ -1,119 +1,54 @@
-import AppKit
 import Core
 import ProtocolGen
 import SwiftUI
 
 /// The selected OpenAI-compatible connection's endpoint and API key, with its
 /// rarely changed request options (key placement, sampling overrides) in a
-/// collapsed Advanced group.
+/// group closed until opened.
 struct OpenAIConnectionSection: View {
     @Bindable var settings: AppSettings
-    @ObservedObject var apiKeyDrafts: ProtocolAPIKeyDrafts
-    @State private var advanced: OpenAIAdvancedDisclosure
-    @State private var hoveringAdvanced = false
-
-    init(
-        settings: AppSettings,
-        apiKeyDrafts: ProtocolAPIKeyDrafts,
-        advanced: OpenAIAdvancedDisclosure = OpenAIAdvancedDisclosure(),
-    ) {
-        self.settings = settings
-        self.apiKeyDrafts = apiKeyDrafts
-        _advanced = State(initialValue: advanced)
-    }
+    let openAIKey: APIKeyDraft
 
     var body: some View {
-        Section {
+        Section(.connectionSettings, help: SettingsHelp.openAIConnection) {
             HStack {
-                Text("Endpoint")
+                Text(.openAIEndpoint)
                 Spacer()
                 TextField("", text: $settings.openAIEndpoint, prompt: Text(verbatim: "http://localhost:1234/v1"))
-                    .frame(width: OutputSettingsView.fieldWidth)
+                    .frame(width: MeetingNotesSettingsView.fieldWidth)
+                    .accessibilityLabel(.openAIEndpoint)
                     .accessibilityIdentifier(A11yID.openAIEndpointField)
             }
+            .settingRow(.openAIEndpoint)
 
-            HStack {
-                Text("API Key")
-                Spacer()
-                DraftTextField("", value: apiKeyDrafts.savedOpenAI, draft: $apiKeyDrafts.openAI, secure: true) { key in
-                    apiKeyDrafts.commitOpenAI(key, to: settings)
-                }
-                .frame(width: OutputSettingsView.fieldWidth)
-                .accessibilityIdentifier(A11yID.openAIAPIKeyField)
-            }
+            APIKeyRow(setting: .openAIAPIKey, identifier: A11yID.openAIAPIKeyField, key: openAIKey)
 
-            advancedToggle
-
-            // Plain rows rather than a DisclosureGroup, whose nested rows lose
-            // the form's row padding and separators.
-            if advanced.isExpanded(headerNameInvalid: headerNameInvalid) {
-                Group {
-                    advancedRows
-                }
-                .padding(.leading, 18)
-            }
-        } header: {
-            HStack(spacing: 4) {
-                Text("Connection Settings")
-                HelpBadge(text: SettingsHelp.openAIConnection, systemImage: "questionmark.circle")
+            SettingsFoldRows(fold: .connectionOptions, settings: settings, needsAttention: headerNameInvalid) {
+                optionRows
             }
         }
-    }
-
-    /// The whole row toggles, and highlights under the pointer so it reads as clickable.
-    private var advancedToggle: some View {
-        let expanded = advanced.isExpanded(headerNameInvalid: headerNameInvalid)
-        return Button {
-            // Rows appear at once, so the page has its final height before it scrolls;
-            // only closing animates.
-            if expanded {
-                withAnimation(.easeInOut(duration: 0.15)) { advanced.toggle(headerNameInvalid: headerNameInvalid) }
-            } else {
-                advanced.toggle(headerNameInvalid: headerNameInvalid)
-            }
-        } label: {
-            HStack(spacing: 6) {
-                Image(systemName: "chevron.right")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.secondary)
-                    .rotationEffect(.degrees(expanded ? 90 : 0))
-                Text("Advanced")
-                Spacer()
-            }
-            .padding(.vertical, 4)
-            .padding(.horizontal, 6)
-            .background(
-                RoundedRectangle(cornerRadius: 6)
-                    .fill(hoveringAdvanced ? Color.primary.opacity(0.08) : .clear),
-            )
-            .padding(.horizontal, -6)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .onHover { hoveringAdvanced = $0 }
-        .accessibilityValue(expanded ? "Expanded" : "Collapsed")
-        .accessibilityIdentifier(A11yID.openAIAdvancedToggle)
     }
 
     @ViewBuilder
-    private var advancedRows: some View { // swiftlint:disable:this attributes
-        Picker("Authentication", selection: latchingOpen($settings.openAIAPIKeyPlacement)) {
+    private var optionRows: some View { // swiftlint:disable:this attributes
+        SettingPicker(.openAIAuthentication, selection: $settings.openAIAPIKeyPlacement) {
             ForEach(OpenAIAPIKeyPlacement.allCases, id: \.self) { placement in
                 Text(placement.label).tag(placement)
             }
         }
-        .accessibilityIdentifier(A11yID.openAIAPIKeyPlacementPicker)
 
         if settings.openAIAPIKeyPlacement == .customHeader {
             VStack(alignment: .leading, spacing: 4) {
                 HStack {
-                    Text("Header Name")
+                    Text(.openAIHeaderName)
                     Spacer()
-                    TextField("", text: latchingOpen($settings.openAIAPIKeyHeaderName))
-                        .frame(width: OutputSettingsView.fieldWidth)
+                    TextField("", text: $settings.openAIAPIKeyHeaderName)
+                        .frame(width: MeetingNotesSettingsView.fieldWidth)
                         .multilineTextAlignment(.trailing)
+                        .accessibilityLabel(.openAIHeaderName)
                         .accessibilityIdentifier(A11yID.openAIAPIKeyHeaderNameField)
                 }
+                .settingRow(.openAIHeaderName)
                 if headerNameInvalid {
                     Text("Enter a valid HTTP header name. Content-Type, Content-Length, Host and other connection-level headers are reserved.")
                         .font(.caption)
@@ -126,28 +61,14 @@ struct OpenAIConnectionSection: View {
         SamplingOverrideRow(
             parameter: .temperature,
             value: $settings.openAITemperature,
-            toggleID: A11yID.openAITemperatureToggle,
+            setting: .openAITemperature,
             valueID: A11yID.openAITemperatureValue,
         )
         SamplingOverrideRow(
             parameter: .topP,
             value: $settings.openAITopP,
-            toggleID: A11yID.openAITopPToggle,
+            setting: .openAITopP,
             valueID: A11yID.openAITopPValue,
-            scrollPending: advanced.scrollPending,
-            onScrolled: advanced.scrollHandled,
-        )
-    }
-
-    /// Editing a row inside Advanced keeps it open, so fixing an invalid header
-    /// name does not close the group under the cursor.
-    private func latchingOpen<Value>(_ binding: Binding<Value>) -> Binding<Value> {
-        Binding(
-            get: { binding.wrappedValue },
-            set: { value in
-                advanced.isOpen = true
-                binding.wrappedValue = value
-            },
         )
     }
 
@@ -165,16 +86,11 @@ struct OpenAIConnectionSection: View {
 private struct SamplingOverrideRow: View {
     let parameter: OpenAISamplingParameter
     @Binding var value: Double?
-    let toggleID: String
+    let setting: SettingID
     let valueID: String
-    /// While set, this row's last line scrolls into view, then `onScrolled` runs.
-    var scrollPending = false
-    var onScrolled: () -> Void = {}
 
     var body: some View {
-        Toggle("Override \(parameter.label)", isOn: isOverridden)
-            .accessibilityIdentifier(toggleID)
-            .background(value == nil ? scrollAnchor : nil)
+        SettingToggle(setting, isOn: isOverridden)
 
         if value != nil {
             HStack {
@@ -191,12 +107,7 @@ private struct SamplingOverrideRow: View {
             // of being copied onto the label, field and stepper inside it.
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier(valueID)
-            .background(scrollAnchor)
         }
-    }
-
-    private var scrollAnchor: ScrollIntoViewWhenPending {
-        ScrollIntoViewWhenPending(pending: scrollPending, onScrolled: onScrolled)
     }
 
     private var isOverridden: Binding<Bool> {
@@ -212,121 +123,5 @@ private struct SamplingOverrideRow: View {
             get: { value ?? OpenAISamplingParameter.initialOverride },
             set: { value = $0 },
         )
-    }
-}
-
-/// Scrolls the enclosing scroll view by the least amount that brings this
-/// row into view while `pending` is set, including when the row is created
-/// with it set, as the Advanced rows are. `ScrollViewReader.scrollTo` left the
-/// grouped `Form` unscrolled on macOS 27, so this drives AppKit directly.
-private struct ScrollIntoViewWhenPending: NSViewRepresentable {
-    let pending: Bool
-    let onScrolled: () -> Void
-
-    func makeCoordinator() -> Coordinator {
-        Coordinator()
-    }
-
-    func makeNSView(context _: Context) -> NSView {
-        NSView()
-    }
-
-    func updateNSView(_ nsView: NSView, context: Context) {
-        guard pending, !context.coordinator.scheduled else { return }
-        context.coordinator.scheduled = true
-        // On the next pass, after the new rows are laid out.
-        DispatchQueue.main.async { [weak nsView, onScrolled, coordinator = context.coordinator] in
-            nsView.map(Self.glideIntoView)
-            coordinator.scheduled = false
-            onScrolled()
-        }
-    }
-
-    private static func glideIntoView(_ row: NSView) {
-        guard let scrollView = row.enclosingScrollView, let document = scrollView.documentView else { return }
-        document.layoutSubtreeIfNeeded()
-        let clip = scrollView.contentView
-        let rowRect = clip.convert(row.bounds, from: row)
-        let target = clip.constrainBoundsRect(
-            NSRect(origin: originRevealing(rowRect, in: clip.bounds, flipped: clip.isFlipped), size: clip.bounds.size),
-        ).origin
-        guard target != clip.bounds.origin else { return }
-        // Animator-driven bounds changes only advance while the window is
-        // on screen. A locked or asleep display leaves the clip at its
-        // start origin, and Reduce Motion asks for the same jump.
-        if shouldJumpScroll(in: row.window) {
-            clip.setBoundsOrigin(target)
-            scrollView.reflectScrolledClipView(clip)
-            return
-        }
-        NSAnimationContext.runAnimationGroup { context in
-            context.duration = 0.3
-            context.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-            clip.animator().setBoundsOrigin(target)
-            scrollView.reflectScrolledClipView(clip)
-        }
-    }
-
-    /// True when the 0.3 s glide cannot run: no window, a hidden or occluded
-    /// window, or Reduce Motion.
-    private static func shouldJumpScroll(in window: NSWindow?) -> Bool {
-        guard let window else { return true }
-        if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion { return true }
-        return !window.isVisible || !window.occlusionState.contains(.visible)
-    }
-
-    /// The visible origin moved down only as far as needed for the bottom of
-    /// `rect` to show; a row already in view leaves it where it is.
-    private static func originRevealing(_ rect: NSRect, in visible: NSRect, flipped: Bool) -> NSPoint {
-        var origin = visible.origin
-        if flipped {
-            if rect.maxY > visible.maxY { origin.y += rect.maxY - visible.maxY }
-        } else if rect.minY < visible.minY {
-            origin.y -= visible.minY - rect.minY
-        }
-        return origin
-    }
-
-    final class Coordinator {
-        var scheduled = false
-    }
-}
-
-/// Whether the Advanced group of `OpenAIConnectionSection` is open.
-///
-/// A reference type so a test holds the object the Advanced button writes to
-/// (see `docs/architecture/gui-testing.md`).
-@Observable
-@MainActor
-final class OpenAIAdvancedDisclosure {
-    var isOpen: Bool
-    /// Set when the user opens the group, until its new rows have scrolled into view.
-    private(set) var scrollPending = false
-
-    init(isOpen: Bool = false) {
-        self.isOpen = isOpen
-    }
-
-    /// An invalid header name shows the group, so its warning stays in view.
-    func isExpanded(headerNameInvalid: Bool) -> Bool {
-        isOpen || headerNameInvalid
-    }
-
-    /// While the header name is invalid the group cannot close; a click then
-    /// latches it open, so it stays open once the name is fixed.
-    func toggle(headerNameInvalid: Bool) {
-        if headerNameInvalid {
-            isOpen = true
-        } else if isOpen {
-            isOpen = false
-            scrollPending = false
-        } else {
-            isOpen = true
-            scrollPending = true
-        }
-    }
-
-    func scrollHandled() {
-        scrollPending = false
     }
 }

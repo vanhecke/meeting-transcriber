@@ -13,65 +13,8 @@ extension Notification.Name {
     static let autoWatchStart = Notification.Name("autoWatchStart")
 }
 
-/// Renders the menu-bar icon and ticks the animation frame in its own
-/// view body. Keeping the timer + frame @State scoped here means the
-/// surrounding `MeetingTranscriberApp` scene body never re-evaluates on
-/// each tick — only this view does. Without this isolation, animating
-/// badges (recording, transcribing, …) would cascade re-renders through
-/// every open Window.
-private struct AnimatedMenuBarIcon: View {
-    let badge: BadgeKind
-    let permissionOverlay: Bool
-    let recordOnlyOverlay: Bool
-    let micSilentOverlay: Bool
-    let appSilentOverlay: Bool
-    let micMutedOverlay: Bool
-
-    @State private var animationFrame = 0
-    // `.default` (not `.common`) so the timer never fires inside the status-bar
-    // menu's tracking loop — see MenuBarIcon.animationRunLoopMode for why. Built
-    // once per view value, as the plain timer was, and empty for a static
-    // badge so an idle icon schedules no timer at all.
-    private let iconTimer: AnyPublisher<Date, Never>
-
-    init(
-        badge: BadgeKind,
-        permissionOverlay: Bool,
-        recordOnlyOverlay: Bool,
-        micSilentOverlay: Bool,
-        appSilentOverlay: Bool,
-        micMutedOverlay: Bool,
-    ) {
-        self.badge = badge
-        self.permissionOverlay = permissionOverlay
-        self.recordOnlyOverlay = recordOnlyOverlay
-        self.micSilentOverlay = micSilentOverlay
-        self.appSilentOverlay = appSilentOverlay
-        self.micMutedOverlay = micMutedOverlay
-        iconTimer = MenuBarIcon.animationTicks(for: badge)
-    }
-
-    var body: some View {
-        Image(nsImage: MenuBarIcon.image(
-            badge: badge,
-            animationFrame: animationFrame,
-            permissionOverlay: permissionOverlay,
-            recordOnlyOverlay: recordOnlyOverlay,
-            micSilentOverlay: micSilentOverlay,
-            appSilentOverlay: appSilentOverlay,
-            micMutedOverlay: micMutedOverlay,
-        ))
-        .onReceive(iconTimer) { _ in
-            let next = MenuBarIcon.nextFrame(animationFrame, badge: badge)
-            if next != animationFrame {
-                animationFrame = next
-            }
-        }
-    }
-}
-
 /// Bridges a SwiftUI `Window` scene down to its hosting `NSWindow` so
-/// window-level AppKit properties can be configured. macOS 14 (our deployment
+/// window-level AppKit properties can be configured. macOS 14.2 (our deployment
 /// target) has no scene-level `.windowLevel` / collection-behavior modifiers
 /// (those are macOS 15+), so a zero-size representable placed in the content's
 /// `.background` is the idiomatic way to reach the window. `configure` runs
@@ -107,6 +50,8 @@ struct MeetingTranscriberApp: App {
     // Launch at Login. Here rather than on `AppState` because only the Settings
     // scene uses it; building it reads nothing from the system.
     @State private var loginItem = LoginItemController()
+    @State private var settingsNavigator = SettingsNavigator()
+    @State private var iconAnimator = MenuBarIconAnimator()
     // Keeps the progress updater alive for the app's lifetime; it is seeded in
     // `init` and observes menu tracking on its own, so nothing reads it back and
     // the analyzer cannot see that use.
@@ -139,9 +84,7 @@ struct MeetingTranscriberApp: App {
         state.startPersistentLogStreamer()
         _appState = State(initialValue: state)
         AppDelegate.install(state)
-        let updater = MenuStageProgressUpdater()
-        updater.observe { [weak state] in state?.pipelineQueue }
-        _menuProgressUpdater = State(initialValue: updater)
+        _menuProgressUpdater = State(initialValue: state.makeMenuProgressUpdater())
         AppPaths.migrateIfNeeded()
         NotificationManager.shared.setUp()
         state.pipeline.restorePendingNotionExports()
@@ -224,9 +167,11 @@ struct MeetingTranscriberApp: App {
             notionExportEnabled: appState.settings.notionExportEnabled,
             onGenerateNotesFromTranscripts: generateNotesFromTranscripts,
             captionsPreparing: appState.liveTranscription.warmup.isPreparing,
-            captionsPaused: appState.liveTranscription.captionsPaused,
+            captionsPaused: appState.showsCaptionsPausedLine,
             standaloneCaptions: appState.standaloneCaptionsMenuItem,
-            onToggleStandaloneCaptions: appState.toggleStandaloneCaptions,
+            onToggleLiveCaptions: appState.toggleLiveCaptions,
+            speechEngine: appState.engines.activeTranscriptionEngine,
+            onRetrySpeechModel: appState.retrySpeechModel,
         )
     }
 
@@ -244,6 +189,7 @@ struct MeetingTranscriberApp: App {
                 micSilentOverlay: appState.micSilentOverlay,
                 appSilentOverlay: appState.appSilentOverlay,
                 micMutedOverlay: appState.isMicMuted,
+                animator: iconAnimator,
             )
         }
         .onReceive(NotificationCenter.default.publisher(for: .autoWatchStart)) { _ in
@@ -324,6 +270,7 @@ struct MeetingTranscriberApp: App {
         Window("Settings", id: "settings") {
             SettingsView(
                 settings: appState.settings,
+                navigator: settingsNavigator,
                 whisperKitEngine: appState.engines.whisperKit,
                 parakeetEngine: appState.engines.parakeetEngine,
                 cohereEngine: appState.engines.cohereEngine,
@@ -338,6 +285,7 @@ struct MeetingTranscriberApp: App {
                 // serialise on stage_timing.jsonl. Fallback fires only in the
                 // test-only PipelineQueue init that leaves it nil.
                 stageTimingLog: appState.pipeline.queue.stageTimingLog ?? StageTimingLog(),
+                recordingsDeleted: appState.pipeline.recordingsDeleted,
                 enrollmentDiarizerFactory: { FluidDiarizer(mode: appState.settings.diarizerMode) },
                 namingDialogActive: appState.pipeline.queue.pendingSpeakerNaming != nil,
                 pipelineBusy: appState.pipeline.queue.isProcessing,
@@ -353,6 +301,9 @@ struct MeetingTranscriberApp: App {
                 compressExistingRecordings: appState.pipeline.existingRecordingsCompression,
                 combinedRecordingExport: appState.pipeline.combinedRecordingExport,
             )
+            #if !APPSTORE
+            .hooks(appState.pipeline.hooksSettings)
+            #endif
             .environment(appState.standaloneCaptions)
         }
         .windowResizability(.contentSize)

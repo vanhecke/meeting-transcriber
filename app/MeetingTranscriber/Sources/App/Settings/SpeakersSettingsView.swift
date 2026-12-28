@@ -12,8 +12,6 @@ private struct KnownVoicesSheetItem: Identifiable {
 
 struct SpeakersSettingsView: View {
     @Bindable var settings: AppSettings
-    var recognitionStatsLog: RecognitionStatsLog
-    var stageTimingLog: StageTimingLog
     var enrollmentDiarizerFactory: (() -> any DiarizationProvider)?
     var namingDialogActive: Bool
     var pipelineBusy: Bool
@@ -33,49 +31,21 @@ struct SpeakersSettingsView: View {
     /// the SwiftUI race where the first present snapshots a still-nil matcher
     /// and shows an empty window (worked only on the second tap).
     @State private var knownVoicesSheet: KnownVoicesSheetItem?
-    // Read only through `$experimentalTuningExpanded` below. Built with Xcode 27,
-    // `swiftlint analyze` no longer sees a reference made through the projected
-    // value and reports the property as unused.
-    // swiftlint:disable:next unused_declaration
-    @State private var experimentalTuningExpanded = false
 
     var body: some View {
         Form {
+            RecordOnlyHint(settings: settings, tab: .speakers)
+
             diarizationSection
-                .accessibilityIdentifier(A11yID.diarizationSection)
-                .recordOnlyDisabled(settings.recordOnly)
-
             speakerNamingSection
+            speakerIdentitySection
 
-            if !settings.noMic {
-                Section("Speaker Identity") {
-                    HStack {
-                        Text("Mic Speaker Name")
-                        Spacer()
-                        TextField("Me", text: $settings.micName)
-                            .frame(width: 160)
-                            .multilineTextAlignment(.trailing)
-                            .accessibilityIdentifier(A11yID.micNameField)
-                    }
-                    Text("Your name for dual-source mode.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-                .recordOnlyDisabled(settings.recordOnly)
-            }
-
-            Section("Known Voices") {
-                Button("Manage\u{2026}") {
+            Section(.knownVoices) {
+                SettingButton(.knownVoices) {
                     knownVoicesSheet = KnownVoicesSheetItem(matcher: matcherFactory())
                 }
-                Text("Rename, delete, or merge entries in your speaker DB.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                caption("Rename, delete or merge saved voices.")
             }
-
-            RecognitionStatsView(log: recognitionStatsLog)
-
-            ProcessingStatsView(log: stageTimingLog)
         }
         .formStyle(.grouped)
         .sheet(item: $knownVoicesSheet) { item in
@@ -91,31 +61,60 @@ struct SpeakersSettingsView: View {
 
     // MARK: - Diarization Section
 
-    /// Hint under the mode picker. The cap holds per diarized input, not per
-    /// meeting: a dual-source recording diarizes the app track and the
-    /// microphone track separately and merges the results. With "No
-    /// Microphone" set, or for an imported file, there is one input.
-    static func speakerCapHint(for mode: DiarizerMode) -> String {
-        "\(mode.shortLabel) supports up to \(mode.speakerCap) speakers per input. "
-            + "A call recorded with your microphone has two inputs, the call audio and the microphone, each with this limit. "
-            + "Offline mode has no such limit when it detects the count itself; switch to it for meetings with more participants."
+    /// What the picked mode is for, under the picker. A limit holds per track,
+    /// not per meeting: a call recorded with a microphone has two, which are
+    /// diarized separately and merged. An imported file has one.
+    static func purpose(of mode: DiarizerMode) -> String {
+        switch mode {
+        case .offline:
+            "Any number of speakers, or as many as you set below."
+
+        case .sortformer:
+            "Counts the speakers itself, up to \(mode.speakerCap) per track."
+
+        case .nemotron:
+            "Counts the speakers itself, up to \(mode.speakerCap) per track. "
+                + "Downloads about 200 MB before its first use."
+        }
     }
 
     private var diarizationSection: some View {
-        Section("Diarization") {
-            Toggle("Speaker Diarization", isOn: $settings.diarize)
+        Section(.diarization, help: SettingsHelp.diarization) {
+            SettingToggle(.diarization, isOn: $settings.diarize)
             if settings.diarize {
                 diarizationModePicker
-                if settings.diarizerMode != .offline {
-                    Label(Self.speakerCapHint(for: settings.diarizerMode), systemImage: "info.circle")
-                        .foregroundStyle(.secondary)
-                        .font(.caption)
-                }
+                caption(Self.purpose(of: settings.diarizerMode))
                 if settings.diarizerMode == .offline {
-                    speakerRangeMenus
-                    experimentalTuningDisclosure
+                    SettingsFoldRows(fold: .speakerCount, settings: settings) { speakerRangeMenus }
+                    SettingsFoldRows(fold: .diarizationTuning, settings: settings) { tuningRows }
                 }
             }
+        }
+    }
+
+    private func caption(_ text: String) -> some View {
+        Text(text)
+            .font(.caption)
+            .foregroundStyle(.secondary)
+    }
+
+    // MARK: - Speaker Identity Section
+
+    /// Also with "No microphone": an imported pair of tracks has a microphone
+    /// track to label all the same.
+    private var speakerIdentitySection: some View {
+        Section(.speakerIdentity) {
+            HStack {
+                Text(.micName)
+                Spacer()
+                TextField("", text: $settings.micName, prompt: Text(verbatim: "Me"))
+                    .frame(width: 160)
+                    .multilineTextAlignment(.trailing)
+                    .accessibilityLabel(.micName)
+                    .accessibilityIdentifier(A11yID.micNameField)
+            }
+            .settingRow(.micName)
+            caption("Labels what your microphone recorded, unless the speakers on it are told apart.")
         }
     }
 
@@ -124,19 +123,17 @@ struct SpeakersSettingsView: View {
     /// Only shown with diarization on: without it no job waits for naming.
     @ViewBuilder private var speakerNamingSection: some View {
         if settings.diarize {
-            Section("Speaker Naming") {
-                Toggle("Open naming window automatically", isOn: $settings.autoOpenSpeakerNaming)
-                    .accessibilityIdentifier(A11yID.autoOpenSpeakerNamingToggle)
+            Section(.speakerNaming) {
+                SettingToggle(.autoOpenSpeakerNaming, isOn: $settings.autoOpenSpeakerNaming)
                 Text("When off, a notification says a meeting is waiting, and you name speakers from the menu bar (Name Speakers...).")
                     .font(.caption)
                     .foregroundStyle(.secondary)
-                Picker("Keep unnamed meetings for", selection: $settings.staleNamingTimeout) {
+                SettingPicker(.staleNamingTimeout, selection: $settings.staleNamingTimeout) {
                     ForEach(StaleNamingTimeout.allCases) { timeout in
                         Text(timeout.label).tag(timeout)
                     }
                 }
                 .pickerStyle(.menu)
-                .accessibilityIdentifier(A11yID.staleNamingTimeoutPicker)
                 Text(settings.staleNamingTimeout.caption)
                     .font(.caption)
                     .foregroundStyle(.secondary)
@@ -150,12 +147,11 @@ struct SpeakersSettingsView: View {
                 .font(.caption)
                 .foregroundStyle(.secondary)
             }
-            .recordOnlyDisabled(settings.recordOnly)
         }
     }
 
     private var diarizationModePicker: some View {
-        Picker("Diarizer", selection: $settings.diarizerMode) {
+        SettingPicker(.diarizer, selection: $settings.diarizerMode) {
             ForEach(DiarizerMode.allCases, id: \.self) { mode in
                 Text(mode.label).tag(mode)
             }
@@ -163,71 +159,40 @@ struct SpeakersSettingsView: View {
         .pickerStyle(.segmented)
     }
 
-    static let speakerRangeHint =
-        "With both on Any, the count is detected. A minimum or a maximum steps in when the detected count falls outside it, "
-            + "and a maximum can now and then raise a result that looked in range up to the maximum. "
-            + "The same value in both forces exactly that many speakers (and over-splits a smaller meeting)."
-
     /// Offline only: Sortformer and Nemotron 3 count speakers themselves and
     /// ignore the range, so the menus are not shown for them, and the stored
     /// range is left as it is for when Offline is picked again.
     @ViewBuilder private var speakerRangeMenus: some View {
         SpeakerBoundPicker(
-            title: "Minimum Speakers", selection: $settings.speakerRange.minBound, cap: DiarizerMode.offline.speakerCap,
+            title: SettingID.minSpeakers.name, selection: $settings.speakerRange.minBound, cap: DiarizerMode.offline.speakerCap,
         )
         .accessibilityIdentifier(A11yID.minSpeakersPicker)
+        .settingRow(.minSpeakers)
         SpeakerBoundPicker(
-            title: "Maximum Speakers", selection: $settings.speakerRange.maxBound, cap: DiarizerMode.offline.speakerCap,
+            title: SettingID.maxSpeakers.name, selection: $settings.speakerRange.maxBound, cap: DiarizerMode.offline.speakerCap,
         )
         .accessibilityIdentifier(A11yID.maxSpeakersPicker)
-        Label(Self.speakerRangeHint, systemImage: "info.circle")
-            .foregroundStyle(.secondary)
-            .font(.caption)
+        .settingRow(.maxSpeakers)
     }
 
     // MARK: - Experimental Tuning
 
-    private var experimentalTuningDisclosure: some View {
-        DisclosureGroup(isExpanded: $experimentalTuningExpanded) {
-            tuningDisclosureBody
-        } label: {
-            tuningDisclosureLabel
+    @ViewBuilder private var tuningRows: some View {
+        tuningWarningBanner
+        TuningSliderRow(knob: .clusterThreshold, value: $settings.clusterThreshold)
+        TuningSliderRow(knob: .warmStartFa, value: $settings.warmStartFa)
+        TuningSliderRow(knob: .warmStartFb, value: $settings.warmStartFb)
+        TuningSliderRow(knob: .minSegmentDuration, value: $settings.minSegmentDurationSeconds)
+        HelpfulToggle(
+            .excludeOverlap,
+            help: "When enabled, frames with multiple active speakers are masked out during embedding extraction.",
+            isOn: $settings.excludeOverlap,
+        )
+        Button("Reset to defaults") {
+            settings.resetDiarizerTuning()
         }
-        .accessibilityIdentifier(A11yID.experimentalTuningDisclosure)
-    }
-
-    private var tuningDisclosureLabel: some View {
-        HStack(spacing: 4) {
-            Text("Experimental: Diarization Tuning")
-            if !settings.diarizerTuningIsAllDefaults {
-                Circle()
-                    .fill(Color.orange)
-                    .frame(width: 6, height: 6)
-                    .accessibilityLabel("Non-default tuning active")
-            }
-        }
-    }
-
-    private var tuningDisclosureBody: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            tuningWarningBanner
-            TuningSliderRow(knob: .clusterThreshold, value: $settings.clusterThreshold)
-            TuningSliderRow(knob: .warmStartFa, value: $settings.warmStartFa)
-            TuningSliderRow(knob: .warmStartFb, value: $settings.warmStartFb)
-            TuningSliderRow(knob: .minSegmentDuration, value: $settings.minSegmentDurationSeconds)
-            HStack {
-                Toggle("Exclude overlap", isOn: $settings.excludeOverlap)
-                HelpBadge(
-                    text: "When enabled, frames with multiple active speakers are masked out during embedding extraction.",
-                )
-                Spacer()
-            }
-            Button("Reset to defaults") {
-                settings.resetDiarizerTuning()
-            }
-            .disabled(settings.diarizerTuningIsAllDefaults)
-        }
-        .padding(.top, 4)
+        .disabled(settings.diarizerTuningIsAllDefaults)
+        .accessibilityIdentifier(A11yID.diarizerTuningResetButton)
     }
 
     private var tuningWarningBanner: some View {
@@ -247,7 +212,7 @@ struct SpeakersSettingsView: View {
 /// per-knob configuration (range, step, format, label, help text) out of
 /// the SwiftUI body so it stays easy to read and lint-friendly.
 private struct TuningKnob {
-    let title: String
+    let setting: SettingID
     let range: ClosedRange<Double>
     let step: Double
     let format: String
@@ -255,7 +220,7 @@ private struct TuningKnob {
     let help: String
 
     static let clusterThreshold = Self(
-        title: "Cluster threshold",
+        setting: .clusterThreshold,
         range: 0.0 ... 1.0,
         step: 0.05,
         format: "%.2f",
@@ -264,7 +229,7 @@ private struct TuningKnob {
     )
 
     static let warmStartFa = Self(
-        title: "Warm-start Fa",
+        setting: .warmStartFa,
         range: 0.0 ... 1.0,
         step: 0.01,
         format: "%.2f",
@@ -273,7 +238,7 @@ private struct TuningKnob {
     )
 
     static let warmStartFb = Self(
-        title: "Warm-start Fb",
+        setting: .warmStartFb,
         range: 0.0 ... 2.0,
         step: 0.05,
         format: "%.2f",
@@ -282,7 +247,7 @@ private struct TuningKnob {
     )
 
     static let minSegmentDuration = Self(
-        title: "Min segment duration",
+        setting: .minSegmentDuration,
         range: 0.0 ... 5.0,
         step: 0.1,
         format: "%.1f",
@@ -300,7 +265,7 @@ private struct TuningSliderRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
             HStack {
-                Text(knob.title)
+                Text(knob.setting)
                 HelpBadge(text: knob.help)
                 Spacer()
                 Text("\(String(format: knob.format, value))\(knob.suffix)")
@@ -308,6 +273,8 @@ private struct TuningSliderRow: View {
                     .foregroundStyle(.secondary)
             }
             Slider(value: $value, in: knob.range, step: knob.step)
+                .accessibilityIdentifier(knob.setting.id)
         }
+        .settingRow(knob.setting)
     }
 }

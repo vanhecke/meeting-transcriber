@@ -35,8 +35,46 @@ extension MicCaptureHandler {
     /// because the session is not `Sendable`; while the attempt runs nothing
     /// on the main queue reads or replaces it, since the main queue is
     /// waiting, and after a give-up only the attempt itself touches it again.
-    private struct FirstEngine: @unchecked Sendable {
-        let session: any MicEngineSessionProviding
+    private final class FirstEngine: @unchecked Sendable {
+        var session: any MicEngineSessionProviding
+
+        init(session: any MicEngineSessionProviding) {
+            self.session = session
+        }
+    }
+
+    /// `startEngine`, and once more on the system default when the configured
+    /// microphone is there but does not open: a first start that fails leaves
+    /// the recording without a microphone track. A restart is retried on the
+    /// configured one first, see `scheduleRestartRetry`.
+    private func startFirstEngine(
+        _ engine: FirstEngine, deviceUID: String?, generation: Int, onOutputFileCreated: () -> Void,
+    ) throws -> MicEngineStart {
+        do {
+            return try startEngine(
+                deviceUID: deviceUID, on: engine.session, generation: generation, onOutputFileCreated: onOutputFileCreated,
+            )
+        } catch {
+            guard Self.isPinThatDidNotOpen(error, on: engine.session) else { throw error }
+            logger.warning(
+                "Mic: the selected device did not open (\(error.logText, privacy: .public)), falling back to system default",
+            )
+            engine.session.teardown()
+            try ensureAttemptIsCurrent(generation)
+            recordPinFailure(.refused, didNotOpen: true)
+            engine.session = sessionFactory()
+            return try startEngine(
+                deviceUID: nil, on: engine.session, generation: generation, onOutputFileCreated: onOutputFileCreated,
+            )
+        }
+    }
+
+    /// Whether a bring-up failed because the configured microphone, there and
+    /// accepted, did not open: another process may hold it to itself. Asked
+    /// before the session is torn down, which forgets its pin.
+    static func isPinThatDidNotOpen(_ error: (any Error)?, on session: any MicEngineSessionProviding) -> Bool {
+        guard case .callFailed = error as? MicInputError, case .set(_, _, noErr, _) = session.pinOutcome else { return false }
+        return true
     }
 
     /// Brings up the first engine off the main queue and waits for it for at
@@ -59,7 +97,7 @@ extension MicCaptureHandler {
             defer { done.leave() }
             var createdOutputFile = false
             let result = Result {
-                try startEngine(deviceUID: deviceUID, on: engine.session, generation: generation) {
+                try startFirstEngine(engine, deviceUID: deviceUID, generation: generation) {
                     createdOutputFile = true
                 }
             }
@@ -105,6 +143,7 @@ extension MicCaptureHandler {
             // engine is not lost: the arbiter is committing, and the stop that
             // follows the throw tears it down.
             guard done.wait(timeout: .now() + Self.firstStartReportGrace) == .success else {
+                session = engine.session
                 throw MicCaptureError.firstStartTimedOut
             }
         }
@@ -115,6 +154,7 @@ extension MicCaptureHandler {
         // becomes the one in use. The other branch is defensive: nothing seals
         // the arbiter between this attempt's report and here.
         if case .adopt = arbiter.withLock({ $0.handle(.commitReady(generation: generation)) }) {
+            session = engine.session
             noteAdopted(started)
         }
     }
@@ -135,15 +175,28 @@ final class MicStartSeams: @unchecked Sendable {
     /// On the restart queue, after the first start reported back to the
     /// arbiter and before its outcome is stored.
     var afterFirstStartReport: @Sendable () -> Void = {}
+    /// The host's clock, which what is captured is stamped by. A test that
+    /// stamps its buffers moves it itself instead of sleeping.
+    var hostTicks: @Sendable () -> UInt64 = { mach_absolute_time() }
+    /// The space left where the track is written, asked for only after a write
+    /// failed, because `AVAudioFile` does not say why it did.
+    var freeBytes: @Sendable (URL) -> Int64? = { url in
+        var volume = statfs()
+        guard statfs(url.path, &volume) == 0 else { return nil }
+        return Int64(volume.f_bavail) * Int64(volume.f_bsize)
+    }
+
     /// Resolves a device UID for the restart path's "is the configured
     /// microphone there" question. The HAL lookup in production; a test
     /// makes a scripted UID resolve.
     var resolveDeviceID: @Sendable (String) -> AudioDeviceID = { deviceIDForUID($0) }
 }
 
-/// The first start's deadline as user-facing copy may name it, which the app
-/// cannot read from the internal `RestartArbiter`.
+/// The recorder's limits for a microphone that is starting, for the app's copy
+/// and its permission check, which cannot read the internal types behind them.
 public enum MicStartLimits {
     /// Seconds the main thread waits for the microphone's first start.
     public static let firstStartDeadlineSeconds = Int(RestartArbiter.attemptTimeout)
+    /// Seconds a fresh input may go without its first buffer.
+    public static let firstBufferDeadline = MicCaptureProgressPolicy.firstBufferDeadline
 }

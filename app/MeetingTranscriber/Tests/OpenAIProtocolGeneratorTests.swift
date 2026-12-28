@@ -78,8 +78,11 @@ final class OpenAIProtocolGeneratorTests: XCTestCase { // swiftlint:disable:this
 
     func testPromptIncludesDiarizationNote() {
         let note = ProtocolGenerator.diarizationNote
-        XCTAssertTrue(note.contains("speaker labels"))
-        XCTAssertTrue(note.contains("SPEAKER_00"))
+        XCTAssertTrue(note.contains(#""[MM:SS] Speaker: text""#))
+        for label in ["SPEAKER_0", "R_", "M_", "Me", "Remote", "UNKNOWN"] {
+            XCTAssertTrue(note.contains(label), "the note does not explain \(label)")
+        }
+        XCTAssertTrue(note.hasSuffix("\n"), "the transcript must start on a line of its own")
     }
 
     // MARK: - Initializer
@@ -786,6 +789,23 @@ final class OpenAIProtocolGeneratorTests: XCTestCase { // swiftlint:disable:this
             String(lines.joined(separator: "\n").prefix(OpenAIProtocolGenerator.errorBodyShownCap)),
         )
         XCTAssertEqual(OpenAIProtocolGenerator.shownErrorBody(["Bad Request", "x"]), "Bad Request\nx")
+    }
+
+    /// The public part of a refusal: identifiers, never the message, which can echo the request.
+    func testErrorKindNamesTypeAndCodeOnly() {
+        let kind = { OpenAIProtocolGenerator.errorKind(in: [$0]) }
+        XCTAssertEqual(
+            kind(#"{"error":{"message":"echoed talk","type":"invalid_request_error","code":"context_length_exceeded"}}"#),
+            "type:invalid_request_error,code:context_length_exceeded",
+        )
+        XCTAssertEqual(kind(#"[{"error":{"code":400,"message":"echoed talk"}}]"#), "code:400")
+        XCTAssertEqual(kind(#"{"error":{"type":"echoed talk"}}"#), "unnamed", "prose is no identifier")
+        XCTAssertEqual(kind("echoed talk"), "unnamed")
+    }
+
+    func testEndpointLogTextLeavesCredentialsOut() throws {
+        let url = try XCTUnwrap(URL(string: "https://me:secret@host.example:8443/v1/chat/completions?key=secret#x"))
+        XCTAssertEqual(OpenAIProtocolGenerator.endpointLogText(url), "https://host.example:8443/v1/chat/completions")
     }
 
     /// A compact JSON error arrives as one line. Some servers echo the

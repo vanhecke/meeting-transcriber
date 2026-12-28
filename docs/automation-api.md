@@ -23,7 +23,7 @@ The inspection-only `/state` response's `lastJob` also exposes the optional
   Store variant (`#if !APPSTORE`), because the sandbox forbids the
   `network.server` entitlement the listener needs.
 - **Off by default.** Enable it one of two ways:
-  - **Settings → Advanced → "Local Automation API"** (persistent toggle, backed
+  - **Settings → Integrations → "Local Automation API"** (persistent toggle, backed
     by the `debugRPCEnabled` user default).
   - **`MEETINGTRANSCRIBER_DEBUG_RPC=1`** environment variable, which force-starts
     the server at launch (used by `./scripts/run_app.sh` and the E2E drivers).
@@ -460,7 +460,7 @@ The same holds for a notes-only job (a retry, or one from
 `POST /v1/jobs/notes/generate`) that ended `done` without notes for one of two
 reasons, each named by a warning on the job: the meeting notes provider was
 switched to None while the job waited ("Choose a meeting notes provider in
-Settings → Output to make the meeting notes"), or the transcript could not be
+Settings → Meeting Notes to make the meeting notes"), or the transcript could not be
 read when the job ran ("The saved transcript could not be read, so no meeting
 notes were made"). Both stay in the queue and can be retried through this
 route. The retry is refused with `409` while no provider is chosen or the
@@ -474,7 +474,7 @@ Responses:
 - `200 OK` with the job's [JobStatusDTO](#jobstatusdto) (`state: waiting`).
 - `409 Conflict` if the job exists but has no failed notes to retry, or the
   retry was refused. A refusal adds a warning to the job: the meeting notes
-  provider is None (Settings → Output), notes already exist next to the
+  provider is None (Settings → Meeting Notes), notes already exist next to the
   transcript (they are never overwritten, and the job stops offering the
   retry), or the transcript is gone (the job keeps offering it).
 - `404 Not Found` if the id is unknown.
@@ -538,7 +538,7 @@ Responses:
   transcript gained notes leaves the queue like any finished job.
   The request posts no user notification; the response is the answer.
 - `400 Bad Request` if `paths` is missing/empty or the body is undecodable.
-- `409 Conflict` if the meeting notes provider is None (Settings → Output):
+- `409 Conflict` if the meeting notes provider is None (Settings → Meeting Notes):
   nothing is queued.
 
 ```bash
@@ -661,7 +661,7 @@ Responses:
   not reached `recording` yet, in which case `startPending` is the one that is
   set. Only `start` and a `toggle` that resolves to a start can return this.
 - `412 Precondition Failed` — refused because nothing would be captured. Either
-  "No Microphone (app audio only)" is set in Settings, or the microphone
+  "No microphone (app audio only)" is set in Settings, or the microphone
   permission is denied or broken, which includes a user who refuses it at the
   prompt this very request opened. Read `noMic` and `microphoneHealthy` in the
   body to tell the two apart. **Retrying does not help**: unlike `503` this
@@ -700,7 +700,7 @@ curl -sS "$BASE/v1/mic-mute" -H "Authorization: Bearer $TOKEN"
 ```
 
 Returns `200` with `{"canMute":true,"muted":false}` for an unmuted track.
-With **Start Recordings with Mic Muted** on, an app recording starts with
+With **Start recordings with the microphone muted** on, an app recording starts with
 `muted:true`. A recording that ends muted can also pass its mute to the next
 recording of the same app at a call split or the recording length limit.
 Browser meetings ask for consent again and do not carry the mute over.
@@ -739,7 +739,8 @@ longer tell which call you are controlling. The API does not identify it.
 
 Read whether live captions run while nothing is recording: the *Always* choice
 of Settings → Captions → Show captions, also on the menu as *Start Live
-Captions*. Returns a [`CaptionsStatusDTO`](#captionsstatusdto). Always `200 OK`.
+Captions*. While a recording shows captions, the menu item stops and resumes
+that recording's captions instead, which these routes do not do. Returns a [`CaptionsStatusDTO`](#captionsstatusdto). Always `200 OK`.
 
 ```bash
 curl -sS "$BASE/v1/captions" -H "Authorization: Bearer $TOKEN"
@@ -748,7 +749,7 @@ curl -sS "$BASE/v1/captions" -H "Authorization: Bearer $TOKEN"
 ### POST /v1/captions
 
 Turn them on or off. They capture the app chosen under Settings → Captions →
-Live captions source, and use the engine and language set under Settings →
+Live Captions Source, and use the engine and language set under Settings →
 Transcription. They are runtime state: a relaunch turns them off again.
 
 ```bash
@@ -772,10 +773,10 @@ describing the state **after** the action, on every status except `400`.
   captions (During recordings on, or these captions already on); otherwise no
   captions show until it ends. Either way they resume on their own capture when it
   ends. A `stop` while a recording runs keeps them from resuming; a recording that
-  already has captions keeps them until it ends.
+  already has captions keeps them until it ends or they are stopped from the menu.
 - `412 Precondition Failed` — they cannot run until something changes, and
   `failure` says what: no live captions for the chosen engine and language, no
-  app chosen under Settings → Captions → Live captions source (even with
+  app chosen under Settings → Captions → Live Captions Source (even with
   "Include microphone" on), the first-use caption model download not yet agreed
   to in Settings, the microphone permission denied with "Include microphone" on,
   the chosen app not running, or the app quitting. Retrying does not help.
@@ -889,8 +890,9 @@ Scope and limits:
   unreadable or empty, the retry stays failed and the job gains a warning. A
   completed job restored with `in_progress` status is changed to `failed`, with a
   warning saying the app quit during the export. The status and warning in this
-  response are updated when retry succeeds. With **Skip local markdown** on, a
-  successful retry removes the backup and `protocolPath` is then absent.
+  response are updated when retry succeeds. With **Skip local Markdown** on, a
+  successful retry removes the backup and `protocolPath` is then absent, unless
+  a [hook](hooks.md) was told where the file is.
 - `error`: a message string when `state == "error"`, else absent. Like every
   optional job field, a field without a value is omitted rather than sent as `null`.
 - `warnings`: zero or more non-fatal warning strings (for example a partial
@@ -931,7 +933,7 @@ reports it here.
   correlate strongly. So `"detected": true` can come with a share under 15 %.
 - `micDelaySeconds`: the offset, in seconds, between the two tracks' starts that
   the measurement was aligned to (positive means the microphone started later),
-  as the recorder estimated it and clamped to the same range the mix uses.
+  as the recorder measured it.
   Absent on a verdict recorded before this field existed, which is not the same
   as `0`.
 - `suppressedSegments`: how many microphone segments were left out of the written
@@ -1088,7 +1090,7 @@ as `null`, following the same convention as the other DTOs.
   [`WatchStatusDTO`](#watchstatusdto).
 - `otherRecordingActive`: some other capture owns the watch loop. A `start` is
   refused with `409` while this is true.
-- `noMic`: the "No Microphone (app audio only)" setting is on. A `start` is
+- `noMic`: the "No microphone (app audio only)" setting is on. A `start` is
   refused with `412` while this is true.
 - `microphoneHealthy`: false only when a microphone probe has actually failed
   (denied, or allowed but not working). A check that has not run yet reports
@@ -1128,7 +1130,8 @@ the other keys its kind has; a key that does not apply is omitted, never
   on. It falls behind `wallSeconds` while a gap is not yet bridged.
 - Microphone kinds: `engineStart` (an engine was adopted, the first one or a
   restart's; `sampleRateAfter` is its hardware rate), `configurationChange`
-  and `defaultInputChange` (received, before the capture decided whether to
+  (the device in use changed its rate or format, went away or stopped) and
+  `defaultInputChange` (both received, before the capture decided whether to
   restart), `restart` (`reason`), `stall` (released for lack of audio),
   `giveUp` (abandoned for good), `pinnedDeviceUnavailable` (the configured
   microphone is not the one recording, which runs on the system default;
@@ -1144,11 +1147,23 @@ the other keys its kind has; a key that does not apply is omitted, never
 - App kinds: `outputDeviceChange` (received, recorded also when nothing is
   capturing), `restart` (`reason`), `giveUp`, `resamplerRebuilt`
   (`sampleRateBefore`, `sampleRateAfter`).
+- Kinds of both channels: `writeFailed` (the track could not be written to its
+  file; once per outage, however many buffers it costs; `errorCode` is the
+  first failure's, 0 when none was named: on the app channel the `errno`, 28
+  for a full disk, on the microphone the code of `AVAudioFile`, -40 whatever
+  the cause), `writeResumed` (10 s of audio were written without a failure
+  again; `lostSeconds` of the track are silence instead). An outage still
+  open when the recording stops leaves no `writeResumed`. Silence that
+  makes up for audio lost to an outage leaves no `silencePadding`; a gap of
+  the input during one does, even if its silence reaches the file only later.
 - `reason`: `defaultInputChange`, `configurationChange`,
   `progressDeadlineRebuild` (no buffer within the watchdog's deadline),
   `revival` (a stalled microphone started again by an input change), `retry`
   (an attempt that failed is tried again; the restart before it says why the
-  first one ran), `outputDeviceChange`, `silentTrackWatchdogRebuild`, and
+  first one ran), `outputDeviceChange`, `silentTrackWatchdogRebuild`,
+  `callAudioProcessAppeared` (the system process that carries Phone's or
+  FaceTime's calls connected to Core Audio after the tap was built, issue
+  #1148), and
   the microphone's delivery watch (issue #1107): `deliveryRateChange`
   (buffers arrive at a rate the engine was not started for),
   `deliveryMovedEngine` (a run of exact zeros, or signal back after one, on a
@@ -1158,7 +1173,11 @@ the other keys its kind has; a key that does not apply is omitted, never
   to the configured microphone). A delivery rebuild is recorded only when
   its restart was actually launched. `firstStartRecovery` is the microphone's
   new attempt after a first start that missed its deadline and then came back
-  (issue #1092); no `engineStart` comes before it.
+  (issue #1092); no `engineStart` comes before it. `configuredDeviceReturned`:
+  the configured microphone can be opened again after an outage in which the
+  recording ran on the system default; the next `engineStart` follows once an
+  input is open again. A change of the default input at the same moment may
+  be recorded as the reason instead.
 - `deviceBefore`, `deviceAfter`: tokens, not device identifiers. Equal tokens
   within one recording mean the same device; across recordings they mean
   nothing, and a token cannot be turned back into a device (an HMAC under a key
@@ -1196,7 +1215,7 @@ and cleared when the next recording attempt starts, the same lifecycle as
   bar or turning the file on starts the capture, or once a running recording
   ends. It reads true only after a running capture has stopped.
 - `source`: bundle ID of the app they hear; absent when no app is chosen.
-- `includeMic`: the microphone is captioned too (off under No Microphone).
+- `includeMic`: the microphone is captioned too (off under No microphone).
 - `failure`: why they turned off or a start was refused.
 - `silenceHint`: the capture has heard only digital silence for a while, which a
   missing audio-capture permission also produces. A hint, not a failure: a quiet
@@ -1220,7 +1239,7 @@ The same object is `/state`'s `liveCaptions.standalone`.
 | `404` | Unknown job id, or an unknown `uploadID` (never issued, dropped, or from before a restart) or one whose job can no longer be read, on `POST /v1/transcribe` and `POST /v1/jobs`; a `path` that does not exist is `400` instead. Also `GET /v1/jobs/<id>/naming` when the job is not awaiting naming (the GET folds wrong-state into `404`; the POST naming routes use `409` instead). |
 | `409` | Confirm/skip naming on a job that exists but is not awaiting naming. Also `POST /v1/jobs/<id>/notes/retry` on a job with no failed notes to retry, or whose retry was refused, and `POST /v1/jobs/notes/generate` while the notes provider is None. Also `POST /v1/watch` while a manual recording owns the watch loop, and `POST /v1/record` while any other recording owns it. Also `POST /v1/mic-mute` with no mutable microphone track, and `POST /v1/captions` when a later `start` or `stop` reversed it before it applied. |
 | `411` | The request has a `Transfer-Encoding` (chunked) body; send a `Content-Length` instead. Also `POST /v1/upload` without a `Content-Length`. See [Request size](#request-size). |
-| `412` | `POST /v1/record`: nothing would be captured ("No Microphone" is set, or the mic permission is denied/broken). `POST /v1/captions`: captions cannot run until a setting or permission changes or the chosen app runs; `failure` says which. Stable, so do not retry. |
+| `412` | `POST /v1/record`: nothing would be captured ("No microphone" is set, or the mic permission is denied/broken). `POST /v1/captions`: captions cannot run until a setting or permission changes or the chosen app runs; `failure` says which. Stable, so do not retry. |
 | `413` | Head and body together exceed 64 KiB; for `POST /v1/upload`, a body over 1 GiB. See [Request size](#request-size). |
 | `415` | `POST /v1/upload` only: the `filename` extension is not a type the import panel accepts. |
 | `429` | `POST /v1/upload` only: two uploads are already being received (retry shortly), or the uploads folder is full of files jobs still read (retry when jobs have finished). |
@@ -1324,7 +1343,8 @@ side.
 - **Polling only.** There is no push/webhook/SSE callback in v1; clients poll
   `GET /v1/jobs` for discovery, `GET /v1/jobs/<id>` for a known job, or
   `GET /v1/watch` for the watching state. Push delivery
-  is a known deferred item. On loopback a 3–5 s poll costs effectively nothing.
+  is a known deferred item; a [hook](hooks.md), set up in Settings and not over
+  the API, starts a program when a recording or its notes are finished. On loopback a 3–5 s poll costs effectively nothing.
 - **Upload, then transcribe: two requests.** A client without a shared
   filesystem sends the file with `POST /v1/upload` and passes the answered
   `uploadID` on; there is no multipart and no OpenAI-style transcription route.
@@ -1341,8 +1361,8 @@ side.
 - **A refused start puts watching back, a successful one does not.** Taking the
   loop for a recording stops meeting detection; when the start is then refused
   (`412`) or fails (`503`), detection is restored, so a refusal really does
-  leave the machine as it found it. A start that succeeds does not, which is the
-  next bullet.
+  leave the machine as it found it. The same holds for a start from the menu bar.
+  A start that succeeds does not, which is the next bullet.
 - **Recording the microphone turns meeting watching off, and stopping does not
   turn it back on.** A recording takes over the watch loop, so after a
   `start`/`stop` pair the app is idle even on a machine set to watch

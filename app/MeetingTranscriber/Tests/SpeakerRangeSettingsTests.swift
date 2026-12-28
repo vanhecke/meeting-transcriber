@@ -39,8 +39,6 @@ final class SpeakerRangeSettingsTests: XCTestCase {
     private func makeSpeakers(settings: AppSettings) -> SpeakersSettingsView {
         SpeakersSettingsView(
             settings: settings,
-            recognitionStatsLog: RecognitionStatsLog(),
-            stageTimingLog: StageTimingLog(),
             enrollmentDiarizerFactory: nil,
             namingDialogActive: false,
             pipelineBusy: false,
@@ -189,7 +187,7 @@ final class SpeakerRangeSettingsTests: XCTestCase {
         settings.diarize = true
         settings.speakerRange = SpeakerCountRange(min: 3, max: 14)
         let modePicker = try makeSpeakers(settings: settings).inspect()
-            .find(ViewType.Picker.self) { try $0.labelView().text().string() == "Diarizer" }
+            .find(ViewType.Picker.self) { try $0.labelView().text().string() == SettingID.diarizer.name }
         XCTAssertThrowsError(
             try modePicker.callOnChange(oldValue: DiarizerMode.offline, newValue: DiarizerMode.sortformer),
             "the mode picker must not carry a handler that rewrites the range",

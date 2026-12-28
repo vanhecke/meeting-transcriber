@@ -31,18 +31,43 @@ struct EchoBleedAnalysis {
     /// and the share over every window understates what they found.
     let affectedPercent: Int?
     let windowsScored: Int
+    /// The stretch of the two files the scores were taken from; their lags
+    /// count from its two starts.
+    let span: EchoSpan
 
     init(
         verdict: EchoVerdict,
         windowScores: [EchoBleedDetector.WindowScore] = [],
         affectedPercent: Int? = nil,
         windowsScored: Int = 0,
+        span: EchoSpan = EchoSpan(),
     ) {
         self.verdict = verdict
         self.windowScores = windowScores
         self.affectedPercent = affectedPercent
         self.windowsScored = windowsScored
+        self.span = span
     }
+}
+
+/// Where in each file the echo analysis starts reading, in seconds: the same
+/// moment of the recording in both.
+struct EchoSpan {
+    var app: TimeInterval = 0
+    var mic: TimeInterval = 0
+
+    /// The first moment both tracks cover, or the first sound of the app when
+    /// that is later. Before it there is nothing the microphone could have
+    /// picked up, and the silence a late app track is padded with would
+    /// otherwise use up the bounded stretch that gets analysed.
+    /// `micDelay` is microphone minus app, so app second `t` is microphone
+    /// second `t - micDelay`.
+    init(firstAppSound: TimeInterval, micDelay: TimeInterval) {
+        app = max(firstAppSound, micDelay, 0)
+        mic = app - micDelay
+    }
+
+    init() {}
 }
 
 extension PipelineQueue {
@@ -67,18 +92,13 @@ extension PipelineQueue {
     /// segment classification aligns with; those exist only here, since the
     /// recorded DTO deliberately drops the series.
     func measureEchoBleed(jobID: UUID, appURL: URL, micURL: URL, micDelay: TimeInterval) async -> EchoBleedAnalysis {
-        // Clamped exactly as `AudioMixer.mix` clamps it, and for the same
-        // reason: a device switch mid-recording can reset the first-frame
-        // timestamp on one source only (issue #99), and an absurd delay here
-        // would push every candidate lag past the end of the window, so every
-        // window scores nil and the whole detector silently no-ops.
-        let delay = AudioMixer.clampMicDelay(micDelay)
-        let result = await Task.detached(priority: .utility) { () -> EchoBleedDetector.Result? in
-            let analysed = Self.echoBleedAnalysisSeconds
-            guard let (app, appRate) = Self.loadBounded(appURL, maxSeconds: analysed),
-                  let (mic, micRate) = Self.loadBounded(micURL, maxSeconds: analysed)
+        let analysed = await Task.detached(priority: .utility) { () -> (result: EchoBleedDetector.Result, span: EchoSpan)? in
+            let span = EchoSpan(firstAppSound: Self.firstSoundWindow(appURL), micDelay: micDelay)
+            let seconds = Self.echoBleedAnalysisSeconds
+            guard let (app, appRate, _) = Self.loadBounded(appURL, from: span.app, maxSeconds: seconds),
+                  let (mic, micRate, _) = Self.loadBounded(micURL, from: span.mic, maxSeconds: seconds)
             else {
-                logger.warning("echo_bleed skipped: a track could not be read")
+                logger.warning("echo_bleed skipped: a track could not be read, or the two do not overlap")
                 return nil
             }
             // One rate feeds both envelopes, so mismatched tracks would sit on
@@ -88,17 +108,17 @@ extension PipelineQueue {
                 logger.warning("echo_bleed skipped: track sample rates differ (\(appRate, privacy: .public) vs \(micRate, privacy: .public))")
                 return nil
             }
-            return EchoBleedDetector.analyse(app: app, mic: mic, sampleRate: appRate, micDelay: delay)
+            return EchoBleedDetector.analyse(app: app, mic: mic, sampleRate: appRate).map { ($0, span) }
         }.value
 
-        guard let result else { return EchoBleedAnalysis(verdict: .notMeasured) }
+        guard let (result, span) = analysed else { return EchoBleedAnalysis(verdict: .notMeasured) }
         let percent = Int((result.affectedWindowShare * 100).rounded())
         let scored = result.windowsScored
         let hits = result.windowsAffected
         // Recorded whether or not it fires. A driver, and a field report, must be
         // able to tell "analysed, nothing found" from "never analysed", and a
         // near-miss share is what makes a false negative diagnosable later.
-        recordEchoVerdict(jobID: jobID, EchoDetectionDTO(result))
+        recordEchoVerdict(jobID: jobID, EchoDetectionDTO(result, micDelay: micDelay))
         // Which rule fired, since the share alone no longer decides: a
         // recording can be affected at a share under the threshold.
         let routes = result.routes
@@ -113,7 +133,7 @@ extension PipelineQueue {
         // audio, no transcript, nothing derived from what was said.
         let detail = Self.windowDetail(result.windows)
         logger.info("echo_bleed windows=\(detail, privacy: .public)")
-        guard !routes.isEmpty else { return EchoBleedAnalysis(verdict: .clean, windowScores: result.windowScores) }
+        guard !routes.isEmpty else { return EchoBleedAnalysis(verdict: .clean, windowScores: result.windowScores, span: span) }
         return EchoBleedAnalysis(
             verdict: .affected, windowScores: result.windowScores,
             // Carried rather than recomputed later: the announcement says what
@@ -121,6 +141,7 @@ extension PipelineQueue {
             // ones the verdict came from.
             affectedPercent: routes.contains(.share) ? percent : nil,
             windowsScored: scored,
+            span: span,
         )
     }
 
@@ -186,20 +207,20 @@ extension PipelineQueue {
         // segments were transcribed from, and this measure was calibrated on
         // audio that still had it.
         guard remedy == .transcriptDedup, analysis.verdict == .affected, !micSegments.isEmpty else { return [] }
-        let delay = AudioMixer.clampMicDelay(tracks.micDelay)
         let windowScores = analysis.windowScores
+        let span = analysis.span
         return await Task.detached(priority: .utility) { () -> [EchoSegmentVerdict] in
             let analysed = Self.echoBleedAnalysisSeconds
-            guard let (app, appRate) = Self.loadBounded(tracks.app, maxSeconds: analysed),
-                  let (mic, micRate) = Self.loadBounded(tracks.mic, maxSeconds: analysed),
+            guard let (app, appRate, _) = Self.loadBounded(tracks.app, from: span.app, maxSeconds: analysed),
+                  let (mic, micRate, micContinues) = Self.loadBounded(tracks.mic, from: span.mic, maxSeconds: analysed),
                   appRate == micRate
             else {
                 logger.warning("echo_dedup skipped: tracks unreadable or at different rates")
                 return []
             }
             return EchoSegmentClassifier.classify(
-                app: app, mic: mic, sampleRate: appRate, micDelay: delay,
-                micSegments: micSegments, windowScores: windowScores,
+                app: app, mic: mic, sampleRate: appRate, micDelay: tracks.micDelay - (span.app - span.mic),
+                micSegments: micSegments, micStart: span.mic, micContinues: micContinues, windowScores: windowScores,
             )
         }.value
     }
@@ -208,7 +229,7 @@ extension PipelineQueue {
     /// `0.79@20 - 0.87@10`. Compact on purpose: this goes out on every
     /// dual-source job, and a long recording has dozens of windows. An
     /// unscored window is a `-` at its own index rather than left out, so the
-    /// n-th entry stays the n-th ten seconds of the recording.
+    /// n-th entry stays the n-th ten seconds of what was compared.
     nonisolated static func windowDetail(_ windows: [EchoBleedDetector.WindowScore?]) -> String {
         windows.map { score in
             guard let score else { return "-" }
@@ -218,15 +239,35 @@ extension PipelineQueue {
         }.joined(separator: " ")
     }
 
-    /// Reads at most `maxSeconds` of a mono file as Float32. `nonisolated` so it
-    /// can run off the main actor.
-    nonisolated private static func loadBounded(_ url: URL, maxSeconds: Double) -> ([Float], Int)? {
+    /// Start of the first detector window of the file with any sound in it, 0
+    /// when it has none. Exact zeros only: that is what padding is, and what
+    /// the tap delivers while the app plays nothing. In whole windows, so the
+    /// windows with sound stay the ones a reading from the start would have.
+    nonisolated private static func firstSoundWindow(_ url: URL) -> TimeInterval {
+        guard let file = try? AVAudioFile(forReading: url), file.processingFormat.sampleRate > 0 else { return 0 }
+        let window = Int(EchoBleedDetector.windowSeconds * file.processingFormat.sampleRate)
+        var index = 0
+        while let samples = try? AudioMixer.readFirstChannel(of: file, count: window), !samples.isEmpty {
+            if samples.contains(where: { $0 != 0 }) { return Double(index) * EchoBleedDetector.windowSeconds }
+            index += 1
+        }
+        return 0
+    }
+
+    /// Reads at most `maxSeconds` of a mono file as Float32, from `start` on,
+    /// and says whether the file goes on after them.
+    /// `nonisolated` so it can run off the main actor.
+    nonisolated private static func loadBounded(
+        _ url: URL, from start: TimeInterval, maxSeconds: Double,
+    ) -> (samples: [Float], rate: Int, continues: Bool)? {
         guard let file = try? AVAudioFile(forReading: url) else { return nil }
         let rate = Int(file.processingFormat.sampleRate)
-        guard rate > 0 else { return nil }
-        let wanted = min(Double(file.length), maxSeconds * Double(rate))
+        let first = (start * Double(rate)).rounded()
+        guard rate > 0, first < Double(file.length) else { return nil }
+        file.framePosition = AVAudioFramePosition(first)
+        let wanted = min(Double(file.length) - first, maxSeconds * Double(rate))
         let frames = Int(wanted)
         guard frames > 0, let samples = try? AudioMixer.readFirstChannel(of: file, count: frames) else { return nil }
-        return (samples, rate)
+        return (samples, rate, first + Double(samples.count) < Double(file.length))
     }
 }

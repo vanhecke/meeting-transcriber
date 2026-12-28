@@ -12,7 +12,7 @@
             /// engineStart, configurationChange, defaultInputChange, restart,
             /// stall, giveUp, pinnedDeviceUnavailable, silencePadding,
             /// muteToggled, deliveryUnrecovered, outputDeviceChange,
-            /// resamplerRebuilt.
+            /// resamplerRebuilt, writeFailed, writeResumed.
             let kind: String
             /// Seconds since the recording's capture session started, on a
             /// clock that counts through sleep; rounded to milliseconds.
@@ -23,8 +23,9 @@
             let trackSeconds: Double?
             /// `restart` only: defaultInputChange, configurationChange,
             /// progressDeadlineRebuild, revival, retry, outputDeviceChange,
-            /// silentTrackWatchdogRebuild, deliveryRateChange,
-            /// deliveryMovedEngine, deliveryFallback, firstStartRecovery.
+            /// silentTrackWatchdogRebuild, callAudioProcessAppeared,
+            /// deliveryRateChange, deliveryMovedEngine, deliveryFallback,
+            /// firstStartRecovery, configuredDeviceReturned.
             private(set) var reason: String?
             /// `pinnedDeviceUnavailable` only: absent, refused, notAdopted.
             private(set) var pinFailure: String?
@@ -38,6 +39,10 @@
             private(set) var sampleRateAfter: Double?
             /// `silencePadding` only.
             private(set) var paddingSeconds: Double?
+            /// `writeFailed` only, see `CaptureEventDetail.writeFailed`.
+            private(set) var errorCode: Int32?
+            /// `writeResumed` only: how much of the track is silence instead.
+            private(set) var lostSeconds: Double?
             /// `muteToggled` only; absent, not false, for every other kind.
             private(set) var muted: Bool? // swiftlint:disable:this discouraged_optional_boolean
 
@@ -69,6 +74,12 @@
                 case let .resamplerRebuilt(before, after):
                     sampleRateBefore = before
                     sampleRateAfter = after
+
+                case let .writeFailed(code):
+                    errorCode = code
+
+                case let .writeResumed(seconds):
+                    lostSeconds = Self.milliseconds(seconds)
 
                 case .configurationChange, .stall, .giveUp, .deliveryUnrecovered:
                     break

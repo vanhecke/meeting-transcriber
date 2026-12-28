@@ -90,6 +90,8 @@ final class AppState {
     /// Live captions without a recording.
     let standaloneCaptions: StandaloneCaptionsController
 
+    let idleSleepGuard = IdleSleepGuard()
+
     #if !APPSTORE
         /// Debug RPC server lifecycle (launch gate, settings-driven start/stop,
         /// token rotation), extracted into its own controller. `AppState` supplies
@@ -214,6 +216,7 @@ final class AppState {
         )
         pipeline.activate { [weak self] in self?.engines.activeTranscriptionEngine }
         watching.activate { [weak self] in self?.engines.syncEngineSettings() }
+        observeLiveCaptionsStyle()
         engines.activateModelLifetime(
             queue: { [weak self] in self?.pipeline.queue },
             isRecording: { [weak self] in self?.keepsEngineForCaptions == true },
@@ -221,6 +224,7 @@ final class AppState {
             isCapturingForCaptions: { [weak self] in self?.capturesForCaptions == true },
             awaitsRecordingJob: { [weak self] in self?.watching.mayStillEnqueueStoppedRecording == true },
         )
+        idleSleepGuard.activate { [weak self] in self?.macAwakeNeed ?? .sleepAllowed }
 
         #if !APPSTORE
             applyForcedChannelFlagsFromEnvironment()
@@ -237,6 +241,19 @@ final class AppState {
         #endif
     }
 
+    /// Keeps `liveCaptions.style` in sync with `settings.liveCaptionsStyle` from
+    /// launch and across every live edit. `withObservationTracking` is one-shot,
+    /// so each firing re-arms after applying the new style.
+    private func observeLiveCaptionsStyle() {
+        liveCaptions.style = withObservationTracking {
+            settings.liveCaptionsStyle
+        } onChange: { [weak self] in
+            Task { @MainActor in
+                self?.observeLiveCaptionsStyle()
+            }
+        }
+    }
+
     /// Start mirroring the app's log into `directory`. Stopped on the quit
     /// path (`tearDownBeforeExit`). A running writer is kept: replacing it
     /// would close the file the first writer still owns.
@@ -246,7 +263,7 @@ final class AppState {
             persistentLogStreamer = try PersistentDiagnosticLog.startForToday(in: directory)
         } catch {
             Logger(subsystem: AppPaths.logSubsystem, category: "AppState")
-                .error("persistent_log_writer_failed_to_start error=\(error.localizedDescription, privacy: .public)")
+                .error("persistent_log_writer_failed_to_start error=\(error.logText, privacy: .public)")
             persistentLogStreamer = nil
         }
     }

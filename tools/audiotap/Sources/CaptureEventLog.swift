@@ -13,7 +13,7 @@ public enum CaptureEventChannel: String, Sendable {
 public enum CaptureRestartReason: String, Sendable {
     /// The system's default input changed (microphone).
     case defaultInputChange
-    /// The engine raised `AVAudioEngineConfigurationChange` (microphone).
+    /// The microphone in use changed: its rate or format, or it went away.
     case configurationChange
     /// The progress watchdog saw no buffer within an epoch's deadline and
     /// rebuilt the engine (microphone, issues #724, #706).
@@ -27,6 +27,9 @@ public enum CaptureRestartReason: String, Sendable {
     case outputDeviceChange
     /// The opt-in silent-track watchdog rebuilt the tap (app, issue #672).
     case silentTrackWatchdogRebuild
+    /// The process that carries the app's call audio connected to Core Audio
+    /// after the tap was built, so the tap was rebuilt with it (app, issue #1148).
+    case callAudioProcessAppeared
     /// The delivery watch saw buffers arrive at a rate the engine was not
     /// started for and rebuilt it (microphone, issue #1107).
     case deliveryRateChange
@@ -40,6 +43,9 @@ public enum CaptureRestartReason: String, Sendable {
     /// The first start missed its deadline and then came back, so the
     /// microphone is started on a fresh engine (issue #1092).
     case firstStartRecovery
+    /// The configured microphone can be opened again after an outage in which the
+    /// recording ran on the system default (microphone).
+    case configuredDeviceReturned
 }
 
 /// Why a configured microphone is not the one the recording is on.
@@ -88,6 +94,14 @@ public enum CaptureEventDetail: Equatable, Sendable {
     case outputDeviceChange(deviceBefore: String?, deviceAfter: String?)
     /// The app track's resampler was rebuilt for a new input rate.
     case resamplerRebuilt(rateBefore: Double, rateAfter: Double)
+    /// The track could not be written to its file, for example because the
+    /// disk is full. Once per outage; the code of its first failure, 0 when
+    /// none was named: an `errno` for the app track, `AVAudioFile`'s for the
+    /// microphone.
+    case writeFailed(errorCode: Int32)
+    /// The track has been written without a failure again for
+    /// `TrackOutageLog.settledSeconds`; how much of it is silence instead.
+    case writeResumed(lostSeconds: Double)
 
     /// The name `/state` gives this kind.
     public var kind: String {
@@ -104,6 +118,8 @@ public enum CaptureEventDetail: Equatable, Sendable {
         case .muteToggled: "muteToggled"
         case .outputDeviceChange: "outputDeviceChange"
         case .resamplerRebuilt: "resamplerRebuilt"
+        case .writeFailed: "writeFailed"
+        case .writeResumed: "writeResumed"
         }
     }
 }
@@ -195,10 +211,10 @@ struct CaptureEventRing {
 ///
 /// Events come from the main queue (device listeners, restarts, mute), the
 /// restart queues (engine bring-up, the stall bridge) and the audio delivery
-/// queues (the microphone's tap block for a padding gap, the app IOProc's
-/// queue for a resampler rebuild). Only decisions are recorded, never a
-/// buffer: the delivery queues record only when they pad or rebuild, and a
-/// padding below `MicCaptureHandler.gapFillLogMinSeconds` is not recorded at
+/// queues (the microphone's tap block for a padding gap or a failed write, the app
+/// IOProc's queue for a resampler rebuild or a failed write). Only decisions are
+/// recorded, never a buffer: the delivery queues record only when they pad or
+/// rebuild or when an outage of the file starts or ends, and a padding below `MicCaptureHandler.gapFillLogMinSeconds` is not recorded at
 /// all. Each record holds an unfair lock for one append into preallocated
 /// storage. A snapshot builds its ordered copy inside the lock, so the ring's
 /// storage is never shared with a reader when a writer appends: an append

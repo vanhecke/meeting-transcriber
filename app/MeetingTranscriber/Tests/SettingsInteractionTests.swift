@@ -13,31 +13,20 @@ import XCTest
 @MainActor
 final class SettingsInteractionTests: XCTestCase {
     // swiftlint:disable:next implicitly_unwrapped_optional
-    private var defaults: UserDefaults!
-    // swiftlint:disable:next implicitly_unwrapped_optional
-    private var suiteName: String!
+    private var isolatedSettings: AppSettings!
 
     override func setUp() async throws {
         try await super.setUp()
-        // Isolated per-test suite (pid+uuid) so a killed test never leaks into the
-        // dev app's `.standard` plist — mirrors SettingsViewTests.
-        suiteName = "SettingsInteractionTests-\(getpid())-\(UUID().uuidString)"
-        guard let suite = DefaultsSuite.open(suiteName) else {
-            XCTFail("could not create test UserDefaults suite")
-            return
-        }
-        defaults = suite
+        isolatedSettings = try makeIsolatedSettings()
     }
 
     override func tearDown() async throws {
-        if let suiteName { DefaultsSuite.remove(suiteName) }
-        defaults = nil
-        suiteName = nil
+        isolatedSettings = nil
         try await super.tearDown()
     }
 
     private func makeSettings() -> AppSettings {
-        AppSettings(defaults: defaults)
+        isolatedSettings
     }
 
     // MARK: - Picker write-back
@@ -62,7 +51,7 @@ final class SettingsInteractionTests: XCTestCase {
     func testLLMProviderPickerSelectionWritesBackToSettings() throws {
         let settings = makeSettings()
         settings.protocolProvider = .none
-        let view = OutputSettingsView(settings: settings)
+        let view = MeetingNotesSettingsView(settings: settings)
 
         let picker = try view.inspect().find(ViewType.Picker.self) { picker in
             try picker.labelView().text().string() == "Provider"
@@ -74,10 +63,10 @@ final class SettingsInteractionTests: XCTestCase {
 
     func testProtocolLanguagePickerOffersIndonesianAndWritesBack() throws {
         let settings = makeSettings()
-        let view = OutputSettingsView(settings: settings)
+        let view = MeetingNotesSettingsView(settings: settings)
 
         let picker = try view.inspect().find(ViewType.Picker.self) { picker in
-            try picker.labelView().text().string() == "Notes Language"
+            try picker.labelView().text().string() == "Notes language"
         }
         // `select(value:)` only writes the binding and never checks the tags, so
         // the option's presence has to be asserted separately.
@@ -91,10 +80,10 @@ final class SettingsInteractionTests: XCTestCase {
         let settings = makeSettings()
         settings.protocolLanguage = "Thai"
         XCTAssertFalse(AppSettings.protocolLanguages.contains("Thai"), "precondition: the stored value must be off-list")
-        let view = OutputSettingsView(settings: settings)
+        let view = MeetingNotesSettingsView(settings: settings)
 
         let picker = try view.inspect().find(ViewType.Picker.self) { picker in
-            try picker.labelView().text().string() == "Notes Language"
+            try picker.labelView().text().string() == "Notes language"
         }
 
         XCTAssertNoThrow(try picker.find(text: "Thai"))
@@ -257,7 +246,7 @@ final class SettingsInteractionTests: XCTestCase {
     func testIncludeFullTranscriptToggleWritesBackToSettings() throws {
         let settings = makeSettings()
         settings.includeFullTranscriptInProtocol = true
-        let view = OutputSettingsView(settings: settings)
+        let view = MeetingNotesSettingsView(settings: settings)
 
         let toggle = try view.inspect()
             .find(viewWithAccessibilityIdentifier: A11yID.includeFullTranscriptToggle)
@@ -270,7 +259,7 @@ final class SettingsInteractionTests: XCTestCase {
     func testSaveRawTranscriptToggleWritesBackToSettings() throws {
         let settings = makeSettings()
         settings.saveRawTranscriptSeparately = true
-        let view = OutputSettingsView(settings: settings)
+        let view = MeetingNotesSettingsView(settings: settings)
 
         let toggle = try view.inspect()
             .find(viewWithAccessibilityIdentifier: A11yID.saveRawTranscriptToggle)
@@ -283,7 +272,7 @@ final class SettingsInteractionTests: XCTestCase {
     func testUseAITitleForFilenamesToggleWritesBackToSettings() throws {
         let settings = makeSettings()
         settings.useAITitleForFilenames = false
-        let view = OutputSettingsView(settings: settings)
+        let view = MeetingNotesSettingsView(settings: settings)
 
         let toggle = try view.inspect()
             .find(viewWithAccessibilityIdentifier: A11yID.useAITitleForFilenamesToggle)
@@ -296,7 +285,7 @@ final class SettingsInteractionTests: XCTestCase {
     func testRecordingRetentionToggleWritesBackToSettings() throws {
         let settings = makeSettings()
         settings.recordingRetentionEnabled = false
-        let view = OutputSettingsView(settings: settings)
+        let view = RecordingsSettingsView(settings: settings) { _ in 0 }
 
         let toggle = try view.inspect()
             .find(viewWithAccessibilityIdentifier: A11yID.recordingRetentionToggle)
@@ -312,7 +301,7 @@ final class SettingsInteractionTests: XCTestCase {
         let settings = makeSettings()
         settings.recordingRetentionEnabled = true
         settings.recordingRetentionDays = 0
-        let view = OutputSettingsView(settings: settings)
+        let view = RecordingsSettingsView(settings: settings)
 
         try view.inspect()
             .find(viewWithAccessibilityIdentifier: A11yID.recordingRetentionDaysStepper)
@@ -325,7 +314,7 @@ final class SettingsInteractionTests: XCTestCase {
     func testPollIntervalStepperIncrementsSetting() throws {
         let settings = makeSettings()
         settings.pollInterval = 5.0
-        let view = GeneralSettingsView(settings: settings)
+        let view = MeetingsSettingsView(settings: settings)
 
         // Poll-interval + grace each have a Stepper; poll-interval is first in
         // document order (both have empty, hidden labels so can't be found by text).
@@ -339,7 +328,7 @@ final class SettingsInteractionTests: XCTestCase {
     func testGracePeriodStepperIncrementsSetting() throws {
         let settings = makeSettings()
         settings.endGrace = 5.0
-        let view = GeneralSettingsView(settings: settings)
+        let view = MeetingsSettingsView(settings: settings)
 
         // Grace is the second stepper in document order (step 1).
         let steppers = try view.inspect().findAll(ViewType.Stepper.self)

@@ -2,15 +2,14 @@
 # `check && pass || fail` is safe throughout: pass only prints and returns 0.
 # shellcheck disable=SC2015
 # Unattended scenario against the RUNNING dev app: every Apps to Watch switch
-# in Settings > General, flipped through the window, is followed by
+# in Settings > Meetings, flipped through the window, is followed by
 # /state.settings.detection (AppSettings+RPC.swift, rpcDetectionSettings), and
 # an app added with "Add App…" and removed again shows up in and leaves
 # watchCustomApps. Each switch is flipped and put back, so the next one starts
 # from the defaults; the added app is removed at the end.
 #
-# The switches have no identifier but the Slack, Discord and Browser ones, and
-# no title of their own, so they are found by the label before them
-# (gui-drive.swift --after). Every check is on /state, never on the press.
+# The switches are found by their identifiers (A11yID.swift). Every check is on
+# /state, never on the press.
 #
 # Counter-test: flipping one switch must leave every other field of
 # settings.detection as it was, so a projection that reported one setting under
@@ -19,7 +18,7 @@
 # "Add App…" opens an NSOpenPanel for applications; the app added is
 # Calculator (/System/Applications/Calculator.app, com.apple.calculator): no
 # built-in pattern claims it and it is no browser, so the panel's refusal rules
-# (GeneralSettingsView.watchRefusal) let it in. Its Go to Folder needs the app
+# (MeetingsSettingsView.watchRefusal) let it in. Its Go to Folder needs the app
 # frontmost (panel_choose).
 #
 # Usage: bash scripts/e2e-watch-switches-scenario.sh [--bundle-id ID]
@@ -50,32 +49,32 @@ set +e
 D=.settings.detection
 ADDED_APP=/System/Applications/Calculator.app
 ADDED_ID=com.apple.calculator
-# label in Settings|field of settings.detection
-SWITCHES="Microsoft Teams|watchTeams
-Zoom|watchZoom
-Webex|watchWebex
-WeChat|watchWeChat
-Tencent Meeting|watchTencentMeeting
-FaceTime|watchFaceTime
-WhatsApp|watchWhatsApp
-Slack|watchSlack
-Discord|watchDiscord
-Browser Web Meetings|watchBrowserMeetings"
+# identifier of the switch|field of settings.detection
+SWITCHES="watchTeamsToggle|watchTeams
+watchZoomToggle|watchZoom
+watchWebexToggle|watchWebex
+watchWeChatToggle|watchWeChat
+watchTencentMeetingToggle|watchTencentMeeting
+watchFaceTimeToggle|watchFaceTime
+watchWhatsAppToggle|watchWhatsApp
+watchSlackToggle|watchSlack
+watchDiscordToggle|watchDiscord
+watchBrowserToggle|watchBrowserMeetings"
 
 # settings.detection without FIELD, compact, for the counter-test.
 others() { state | jq -c --arg f "$1" "$D | del(.[\$f])"; }
 
 preflight
-step "open Settings > General"
+step "open Settings > Meetings"
 open_settings && pass "Settings open" || fail "Settings did not open"
-gd select-row --title General --window settings >/dev/null
-gd wait-element --after "Microsoft Teams" --role AXCheckBox --window settings --timeout 5 >/dev/null \
-    && pass "General tab shown" || fail "no Microsoft Teams switch"
+gd select-row --id settings-tab-meetings --window settings >/dev/null
+gd wait-element --id watchTeamsToggle --role AXCheckBox --window settings --timeout 5 >/dev/null \
+    && pass "Meetings tab shown" || fail "no Microsoft Teams switch"
 echo "  $D: $(state | jq -c "$D")"
 
-while IFS='|' read -r label field; do
-    step "$label -> $field"
-    LOC=(--after "$label" --role AXCheckBox --window settings)
+while IFS='|' read -r id field; do
+    step "$id -> $field"
+    LOC=(--id "$id" --role AXCheckBox --window settings)
     was="$(jstate "$D.$field")"
     rest="$(others "$field")"
     want="$([ "$was" = true ] && echo false || echo true)"
@@ -93,7 +92,7 @@ done <<<"$SWITCHES"
 step "Add App…: $ADDED_APP"
 await_state "$D.watchCustomApps | length" 0 5 && pass "no custom app yet" || fail "custom apps present before"
 rest="$(others watchCustomApps)"
-gd press --title 'Add App…' --role AXButton --window settings >/dev/null
+gd press --id watchCustomAppAddButton --window settings >/dev/null
 if gd wait-window open-panel --timeout 10 >/dev/null; then
     panel_choose "$ADDED_APP" || fail "the panel did not choose $ADDED_APP"
 else fail "no open panel"; fi

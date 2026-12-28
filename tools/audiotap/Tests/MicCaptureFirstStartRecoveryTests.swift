@@ -86,7 +86,7 @@ final class MicCaptureFirstStartRecoveryTests: XCTestCase {
         XCTAssertEqual(late.starts, 0, "the engine that missed its deadline must never open the input")
         XCTAssertEqual(late.teardowns, 1, "and is released")
         XCTAssertEqual(factory.sessions[1].starts, 1)
-        XCTAssertNotNil(handler.configChangeObserver, "a recovered capture is watched like any other")
+        XCTAssertNotNil(handler.session.onConfigurationChange, "a recovered capture is watched like any other")
         XCTAssertEqual(gaveUp, 0, "a recovered microphone was never lost")
         handler.stop()
     }
@@ -96,13 +96,12 @@ final class MicCaptureFirstStartRecoveryTests: XCTestCase {
     /// on a device the user switched away from.
     func testARecoveredCaptureFollowsAChangeOfTheDefaultInput() throws {
         let clock = ManualMainClock()
-        let installed = OSAllocatedUnfairLock<AudioObjectPropertyListenerBlock?>(uncheckedState: nil)
+        let installed = OSAllocatedUnfairLock<(@Sendable () -> Void)?>(initialState: nil)
         let registrar = DefaultInputListenerRegistrar(
             add: { listener in
-                installed.withLockUnchecked { $0 = listener }
-                return noErr
+                installed.withLock { $0 = listener }
+                return { installed.withLock { $0 = nil } }
             },
-            remove: { _ in installed.withLockUnchecked { $0 = nil } },
             readDefaultInputUID: { nil },
         )
         let (handler, factory, _) = makeHandler(clock: clock, registrar: registrar)
@@ -110,17 +109,16 @@ final class MicCaptureFirstStartRecoveryTests: XCTestCase {
         factory.script([{ $0.followsSystemDefaultInput = true }])
 
         XCTAssertThrowsError(try handler.start())
-        XCTAssertNil(installed.withLockUnchecked { $0 }, "a start that timed out listens for nothing yet")
+        XCTAssertNil(installed.withLock { $0 }, "a start that timed out listens for nothing yet")
         letTheFirstStartComeBack(handler, factory)
-        let listener = try XCTUnwrap(installed.withLockUnchecked { $0 }, "a recovered capture must listen")
-        var address = AudioObjectPropertyAddress()
-        listener(1, &address)
+        let listener = try XCTUnwrap(installed.withLock { $0 }, "a recovered capture must listen")
+        listener()
         settle(handler)
 
         XCTAssertEqual(factory.sessions.count, 3, "the change restarts the recovered capture")
         XCTAssertTrue(handler.isRecording)
         handler.stop()
-        XCTAssertNil(installed.withLockUnchecked { $0 })
+        XCTAssertNil(installed.withLock { $0 })
     }
 
     /// The progress watch counts the time without audio from the recovery's
@@ -314,16 +312,6 @@ final class MicCaptureFirstStartRecoveryTests: XCTestCase {
         XCTAssertTrue(handler.isRecording)
         XCTAssertEqual(gaveUp, 0)
         handler.stop()
-    }
-
-    /// The recovered track begins at the capture's start and the app track
-    /// at its own first buffer. The recorder aligns the two for up to 30 s
-    /// (`AudioMixer.maxMicDelay` in the app, not readable from here), so the
-    /// longest wait that still recovers has to stay under it.
-    func testTheLongestWaitStaysWithinWhatTheRecorderAligns() {
-        let longest = RestartArbiter.attemptTimeout + MicCaptureHandler.firstStartReportGrace
-            + MicCaptureHandler.firstStartLateReturnWindow + MicCaptureHandler.recoveryGateTimeout
-        XCTAssertLessThan(longest, 30)
     }
 
     /// The late attempt got as far as creating the track's file. It removes

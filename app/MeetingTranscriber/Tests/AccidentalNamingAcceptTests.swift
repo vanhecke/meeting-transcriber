@@ -64,6 +64,8 @@ final class AccidentalNamingAcceptTests: XCTestCase {
             updateSpeakerDBCalls.append(mapping)
         }
 
+        func recordTranscriptHasSpeakers(jobID _: UUID) {}
+
         /// Mirrors the real `PipelineQueue.generateProtocol`, which flips the job
         /// to `.generatingProtocol` *before* awaiting the LLM
         /// (`PipelineQueue+Stages.swift:664`). That ordering is load-bearing
@@ -74,6 +76,8 @@ final class AccidentalNamingAcceptTests: XCTestCase {
         /// early returns before the flip (a missing transcript file, and a
         /// protocol factory that turned nil after the probe). Both are handled
         /// by the session rather than here — see the missing-transcript test.
+        func saveNotesSpeakerNames(id _: UUID, _: [String]) {}
+
         func generateProtocol(jobID: UUID, transcript _: String, title _: String, protocolsDir _: URL, speakerNames _: [String]) async {
             generateProtocolCallCount += 1
             jobs[jobID]?.state = .generatingProtocol

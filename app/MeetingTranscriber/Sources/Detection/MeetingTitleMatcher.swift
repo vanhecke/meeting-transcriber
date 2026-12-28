@@ -12,7 +12,7 @@ private let logger = Logger(subsystem: AppPaths.logSubsystem, category: "Meeting
 /// `PowerAssertionDetector` re-implemented a weaker version that skipped the
 /// idle check entirely (letting the Calendar tab leak in as the meeting title).
 /// Sharing the compiled matcher keeps the two in lock-step. Regexes are
-/// compiled once; invalid patterns are logged and dropped.
+/// compiled when a matcher is made; invalid patterns are logged and dropped.
 struct MeetingTitleMatcher {
     let appName: String
     let ownerNames: [String]
@@ -100,7 +100,7 @@ struct MeetingTitleMatcher {
                 return try NSRegularExpression(pattern: pattern)
             } catch {
                 logger.error(
-                    "Invalid \(kind, privacy: .public) regex for \(appName, privacy: .public): \(pattern, privacy: .public) — \(error.localizedDescription, privacy: .public)",
+                    "Invalid \(kind, privacy: .public) regex for \(appName, privacy: .public): \(pattern, privacy: .public) — \(error.logText, privacy: .public)",
                 )
                 return nil
             }

@@ -4,7 +4,7 @@
 import ViewInspector
 import XCTest
 
-/// Settings → Output → Meeting Notes Templates: what deleting, the default picker
+/// Settings → Meeting Notes → Meeting Notes Templates: what deleting, the default picker
 /// and the folder do to the folder and the default setting, then one wiring test
 /// per control. The New Template window's behaviour is pinned in
 /// `ProtocolTemplatesNewTemplateTests`, opening a template in
@@ -298,7 +298,9 @@ final class ProtocolTemplatesSettingsTests: XCTestCase {
         let sheet = try newTemplateSheet(in: view)
 
         XCTAssertNoThrow(try sheet.find(text: ProtocolTemplatesModel.newTemplateNote(name: "")))
-        XCTAssertNoThrow(try view.inspect().find(text: TemplateEditor.app(FakeTemplateOpener.textEdit).helpText))
+        let body = try view.inspect()
+        XCTAssertEqual(try body.find(HelpBadge.self).actualView().text, TemplateEditor.app(FakeTemplateOpener.textEdit).helpText)
+        XCTAssertNoThrow(try body.find(text: "A template is a Markdown file that tells the AI provider how to write the notes."))
     }
 
     func testEditOfRowZeroOpensItInTheEditorApp() async throws {

@@ -1,0 +1,102 @@
+import AppKit
+import SwiftUI
+
+/// Scrolls a Settings pane to a row. `ScrollViewReader.scrollTo` left the
+/// grouped `Form` unscrolled on macOS 27, so this drives AppKit directly.
+@MainActor
+enum PaneScrolling {
+    /// By the least amount that brings `rect`, in the row's coordinates, into
+    /// view. Its top stays in view when it is taller than the pane.
+    static func reveal(_ rect: NSRect, of row: NSView, animated: Bool) {
+        scroll(row, to: rect, animated: animated) { rect, visible in
+            let below = rect.maxY - visible.maxY
+            let above = rect.minY - visible.minY
+            return visible.minY + (above < 0 ? above : max(0, min(below, above)))
+        }
+    }
+
+    /// To the middle of the pane, as far as the page reaches.
+    static func centre(_ row: NSView, animated: Bool) {
+        row.enclosingScrollView?.documentView?.layoutSubtreeIfNeeded()
+        scroll(row, to: row.bounds, animated: animated) { rect, visible in rect.midY - visible.height / 2 }
+    }
+
+    /// The new top is worked out as if y grew downwards, which AppKit leaves to
+    /// the view.
+    private static func scroll(
+        _ row: NSView, to rect: NSRect, animated: Bool, top: (_ rect: NSRect, _ visible: NSRect) -> CGFloat,
+    ) {
+        guard let scrollView = row.enclosingScrollView, let document = scrollView.documentView else { return }
+        let clip = scrollView.contentView
+        let down: (NSRect) -> NSRect = { rect in
+            document.isFlipped ? rect : NSRect(x: rect.minX, y: -rect.maxY, width: rect.width, height: rect.height)
+        }
+        let visible = clip.bounds
+        let newTop = top(down(document.convert(rect, from: row)), down(visible))
+        let y = document.isFlipped ? newTop : -newTop - visible.height
+        let target = clip.constrainBoundsRect(NSRect(origin: NSPoint(x: visible.minX, y: y), size: visible.size)).origin
+        guard target != visible.origin else { return }
+        // Animator-driven bounds changes only advance while the window is
+        // on screen. A locked or asleep display leaves the clip at its
+        // start origin, and Reduce Motion asks for the same jump.
+        guard animated, !shouldJumpScroll(in: row.window) else {
+            clip.setBoundsOrigin(target)
+            scrollView.reflectScrolledClipView(clip)
+            return
+        }
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = 0.3
+            context.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+            clip.animator().setBoundsOrigin(target)
+            scrollView.reflectScrolledClipView(clip)
+        }
+    }
+
+    /// True when the 0.3 s glide cannot run: no window, a hidden or occluded
+    /// window, or Reduce Motion.
+    private static func shouldJumpScroll(in window: NSWindow?) -> Bool {
+        guard let window else { return true }
+        if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion { return true }
+        return !window.isVisible || !window.occlusionState.contains(.visible)
+    }
+}
+
+/// Behind the row that opens a group: brings the rows it opened into view, as
+/// far as the row itself stays there. While `pending`, the rows are what the
+/// page has grown by.
+struct ScrollsOpenedRowsIntoView: NSViewRepresentable {
+    let pending: Bool
+    let animated: Bool
+    let onScrolled: () -> Void
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator()
+    }
+
+    func makeNSView(context _: Context) -> NSView {
+        NSView()
+    }
+
+    func updateNSView(_ row: NSView, context: Context) {
+        guard pending, !context.coordinator.scheduled else { return }
+        context.coordinator.scheduled = true
+        let heightBefore = row.enclosingScrollView?.documentView?.frame.height
+        // On the next pass, after the new rows are laid out.
+        DispatchQueue.main.async { [weak row, animated, onScrolled, coordinator = context.coordinator] in
+            if let row, let heightBefore, let document = row.enclosingScrollView?.documentView {
+                document.layoutSubtreeIfNeeded()
+                let grown = max(0, document.frame.height - heightBefore)
+                var rect = row.bounds
+                rect.size.height += grown
+                if !row.isFlipped { rect.origin.y -= grown }
+                PaneScrolling.reveal(rect, of: row, animated: animated)
+            }
+            coordinator.scheduled = false
+            onScrolled()
+        }
+    }
+
+    final class Coordinator {
+        var scheduled = false
+    }
+}

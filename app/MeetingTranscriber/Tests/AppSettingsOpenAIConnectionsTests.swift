@@ -4,7 +4,7 @@ import Foundation
 @testable import SpeechProcessing
 import XCTest
 
-/// Saved OpenAI-compatible connections (Settings → Output → AI Provider): the live
+/// Saved OpenAI-compatible connections (Settings → Meeting Notes → AI Provider): the live
 /// `openAI*` settings and the API key follow the selected connection, each
 /// connection keeps its own Keychain item, and the list survives a relaunch.
 final class AppSettingsOpenAIConnectionsTests: XCTestCase {
@@ -189,7 +189,7 @@ final class AppSettingsOpenAIConnectionsTests: XCTestCase {
         XCTAssertFalse(only.usesOriginalKeychainItem)
         XCTAssertEqual(settings.activeOpenAIConnectionID, only.id)
         XCTAssertEqual(settings.openAIAPIKey, "")
-        XCTAssertEqual(KeychainHelper.read(key: apiKeyAccount), "sk-work")
+        XCTAssertEqual(KeychainHelper.read(key: apiKeyAccount).value, "sk-work")
         XCTAssertEqual(defaults.data(forKey: "openAIConnectionsUnreadable"), unreadable)
     }
 
@@ -214,11 +214,12 @@ final class AppSettingsOpenAIConnectionsTests: XCTestCase {
         let removed = try XCTUnwrap(settings.activeOpenAIConnection)
 
         settings.deleteActiveOpenAIConnection()
+        settings.finishSavingAPIKeysBeforeQuit()
 
         XCTAssertEqual(settings.openAIConnections.map(\.name), ["Default"])
         XCTAssertEqual(settings.openAIEndpoint, "https://work.example/v1")
         XCTAssertEqual(settings.openAIAPIKey, "sk-work")
-        XCTAssertNil(KeychainHelper.read(key: settings.openAIKeyAccount(for: removed)))
+        XCTAssertEqual(KeychainHelper.read(key: settings.openAIKeyAccount(for: removed)), .missing)
     }
 
     func testDeletingTheFirstConnectionSelectsTheNextOne() {

@@ -30,11 +30,11 @@ private let logger = Logger(subsystem: AppPaths.logSubsystem, category: "MicInpu
 /// `AppMeetingPattern.requiresRecordingConsent` would be the stronger lever,
 /// as the browser channel uses it, but it is not enabled for these patterns.
 ///
-/// The one exception is Safari (`safariPatterns`), selected by the Browser
-/// Web Meetings toggle rather than an app toggle of its own: WebKit holds no
-/// WebRTC power assertion, so the mic is the only call signal Safari gives,
-/// and those patterns ask before recording exactly as the assertion-based
-/// browser channel does.
+/// The exceptions are Safari (`safariPatterns`) and Firefox
+/// (`firefoxPatterns`), selected by the Browser Web Meetings toggle rather
+/// than an app toggle of their own: neither holds a WebRTC power assertion, so
+/// the mic is the only call signal they give, and those patterns ask before
+/// recording exactly as the assertion-based browser channel does.
 @Observable
 package class MicInputDetector: MeetingDetecting {
     /// A call app watched by bundle ID.
@@ -92,17 +92,19 @@ package class MicInputDetector: MeetingDetecting {
         ),
         // Measured on macOS 26.5.2 during a native FaceTime audio call: the
         // owner is `com.apple.avconferenced`, and `com.apple.FaceTime` never
-        // reports input at all. The app bundle is kept in case another macOS
-        // version attributes it differently. Two consequences of the owner
-        // being a daemon: the reported PID is the daemon's, so the recorder
-        // taps `avconferenced` (correct, the call audio lives there) while the
+        // reports input at all (which process carries it is in
+        // `CallAudioProcess`). Two consequences of the owner being a daemon:
+        // the reported PID is the daemon's, so the recorder taps
+        // `avconferenced` (correct, the call audio lives there) while the
         // window-title matcher finds no window and falls back to the
         // placeholder, and ParticipantReader has no window to read. Note also
         // that `avconferenced` serves AV conferencing in general, not FaceTime
-        // alone. A FaceTime *link* joined in a browser is owned by
+        // alone: it holds the microphone during a phone call too (measured on
+        // macOS 27.3), and that call is filed as FaceTime.
+        // A FaceTime *link* joined in a browser is owned by
         // `com.apple.WebKit.GPU` instead and is not covered here; in Safari it
         // is a browser meeting (`safariPatterns`).
-        MicPattern(appName: "FaceTime", bundleIDs: ["com.apple.FaceTime", "com.apple.avconferenced"]),
+        MicPattern(appName: "FaceTime", bundleIDs: CallAudioProcess.faceTimeMicOwners),
         MicPattern(appName: "WhatsApp", bundleIDs: ["net.whatsapp.WhatsApp"]),
         // Slack Huddles. Not measured on a real huddle: Slack is Electron, so
         // the mic is assumed to be held by a helper such as
@@ -163,27 +165,58 @@ package class MicInputDetector: MeetingDetecting {
         )
     }
 
+    /// Firefox browser meetings. It names its power assertions after its wake
+    /// locks, the same for a call and a video. Its content processes reach
+    /// audio through a server in the main process, and that process holds the
+    /// mic for the whole call (measured with the release edition). It belongs
+    /// to Firefox alone, so unlike Safari's no private symbol is needed, and
+    /// the App Store build watches it too.
+    ///
+    /// The ESR and the beta share the release's bundle ID. The names are those
+    /// of the apps, which their windows carry as owner.
+    static let firefoxPatterns: [MicPattern] = [
+        firefoxPattern(appName: "Firefox", bundleID: "org.mozilla.firefox"),
+        firefoxPattern(appName: "Firefox Developer Edition", bundleID: "org.mozilla.firefoxdeveloperedition"),
+        firefoxPattern(appName: "Firefox Nightly", bundleID: "org.mozilla.nightly"),
+    ]
+
+    /// The executable of every Firefox edition, the name the assertion channel
+    /// would file it under. That channel leaves it to this one
+    /// (`PowerAssertionDetector.claimedProcesses`), or one call could be asked
+    /// about under two names.
+    static let firefoxExecutable = "firefox"
+
+    private static func firefoxPattern(appName: String, bundleID: String) -> MicPattern {
+        MicPattern(
+            appName: appName,
+            bundleIDs: [bundleID],
+            usesBuiltInMeetingPattern: false,
+            requiresRecordingConsent: AppMeetingPattern.browserMeetings.requiresRecordingConsent,
+        )
+    }
+
     /// The `defaultPatterns` subset selected by the user's "Apps to Watch"
     /// toggles — same contract as `PowerAssertionDetector.patterns(watching:)`
-    /// — plus `safariPatterns` when Browser Web Meetings is on.
+    /// — plus `safariPatterns` and `firefoxPatterns` when browser meetings is on.
     /// Custom bundle IDs a selected built-in already matches are dropped, so
     /// one process is never watched under two patterns; with that built-in
     /// deselected the custom entry applies again. The Safari patterns take no
     /// part in that: they claim only the GPU processes Safari is responsible
     /// for, so a custom `com.apple.WebKit.GPU` entry still sees the rest, and
-    /// sits after them so a Safari call is filed under Safari.
+    /// sits after them so a Safari call is filed under Safari. A custom entry
+    /// for Firefox, which Settings refuses, comes after `firefoxPatterns` for
+    /// the same reason: with browser meetings on, the call is asked about.
     package static func patterns(watching watchedAppNames: [String], customBundleIDs: [String] = []) -> [MicPattern] {
         let watched = Set(watchedAppNames)
         let builtIns = defaultPatterns.filter { watched.contains($0.appName) }
         #if APPSTORE
             // The sandboxed build cannot resolve responsibility (private
-            // symbol), so a Safari pattern could never match there; leaving
-            // them out keeps the browser toggle from starting a Core Audio
-            // enumeration on every poll for nothing.
-            let browsers: [MicPattern] = []
+            // symbol), so a Safari pattern could never match there.
+            let browserPatterns = firefoxPatterns
         #else
-            let browsers = watched.contains(AppMeetingPattern.browserMeetings.appName) ? safariPatterns : []
+            let browserPatterns = safariPatterns + firefoxPatterns
         #endif
+        let browsers = watched.contains(AppMeetingPattern.browserMeetings.appName) ? browserPatterns : []
         let customs = customBundleIDs
             .filter { id in !builtIns.contains { $0.matches(bundleID: id) } }
             .map(customPattern(bundleID:))
@@ -204,7 +237,7 @@ package class MicInputDetector: MeetingDetecting {
         return url.deletingPathExtension().lastPathComponent
     }
 
-    private let patterns: [MicPattern]
+    private var patterns: WatchedPatterns<MicPattern>
     private let confirmationCount: Int
     private var consecutiveHits: [String: Int] = [:]
     private var cooldownUntil: [String: Date] = [:]
@@ -237,8 +270,6 @@ package class MicInputDetector: MeetingDetecting {
     /// every other app's confirmation count each time the gate skipped it.
     package var isIdentityDenied: (String) -> Bool = { _ in false }
 
-    private let matchers: [String: MeetingTitleMatcher]
-
     struct AudioProcessSnapshot {
         let bundleID: String
         let pid: pid_t
@@ -250,15 +281,17 @@ package class MicInputDetector: MeetingDetecting {
         let bundleID: String
     }
 
-    package init(
+    /// `patterns` is asked on every poll, see `WatchedPatterns`.
+    package init(patterns: @escaping () -> [MicPattern], confirmationCount: Int = 2) {
+        self.patterns = WatchedPatterns(patterns)
+        self.confirmationCount = confirmationCount
+    }
+
+    package convenience init(
         patterns: [MicPattern] = MicInputDetector.defaultPatterns,
         confirmationCount: Int = 2,
     ) {
-        self.patterns = patterns
-        self.confirmationCount = confirmationCount
-        matchers = patterns.reduce(into: [:]) { dict, pattern in
-            dict[pattern.meetingPattern.appName] = MeetingTitleMatcher(pattern: pattern.meetingPattern)
-        }
+        self.init(patterns: { patterns }, confirmationCount: confirmationCount)
     }
 
     package func checkOnce() -> DetectedMeeting? {
@@ -266,14 +299,20 @@ package class MicInputDetector: MeetingDetecting {
         // this detector with an empty pattern set. Skip the whole round then: no Core Audio
         // enumeration every poll, and no diagnostic naming every mic-using
         // bundle on machines that never opted into this channel.
-        guard !patterns.isEmpty else { return nil }
+        let watched = patterns.current()
+        guard !watched.isEmpty else {
+            // The last app may just have been turned off. Its sightings would
+            // otherwise wait here and count once it is turned on again.
+            consecutiveHits.removeAll()
+            return nil
+        }
 
         let processes = processProvider()
         var hitsThisRound: Set<String> = []
         var firstMatch: [String: (pid: pid_t, pattern: AppMeetingPattern)] = [:]
 
         for process in processes where process.isRunningInput {
-            guard let claim = claim(process) else {
+            guard let claim = claim(process, among: watched) else {
                 logUnmatchedRunningInput(bundleID: process.bundleID)
                 continue
             }
@@ -309,9 +348,10 @@ package class MicInputDetector: MeetingDetecting {
                     < (rhs.value.pattern.requiresRecordingConsent ? 1 : 0, rhs.key)
             }
         guard let (appName, match) = pick else { return nil }
+        patterns.remember(watched, for: match.pattern)
         return DetectedMeeting(
             pattern: match.pattern,
-            selection: matchers[appName]?.selectWindowTitle(from: windowListProvider()),
+            selection: MeetingTitleMatcher(pattern: match.pattern).selectWindowTitle(from: windowListProvider()),
             placeholderAppName: appName,
             ownerName: appName,
             windowPID: match.pid,
@@ -319,16 +359,19 @@ package class MicInputDetector: MeetingDetecting {
     }
 
     package func isMeetingActive(_ meeting: DetectedMeeting) -> Bool {
-        processProvider().contains { process in
-            process.isRunningInput && claim(process)?.pattern.meetingPattern.appName == meeting.pattern.appName
+        let patterns = patterns.judging(meeting)
+        return processProvider().contains { process in
+            process.isRunningInput && claim(process, among: patterns)?.pattern.meetingPattern.appName == meeting.pattern.appName
         }
     }
 
     /// The pattern that takes `process` and the PID the recorder should tap
-    /// for it, or nil when no watched pattern does. First match in pattern
+    /// for it, or nil when none of `patterns` does. First match in pattern
     /// order wins. The responsible app is resolved at most once, and only
     /// when a pattern needs it.
-    private func claim(_ process: AudioProcessSnapshot) -> (pattern: MicPattern, tapRoot: pid_t)? {
+    private func claim(
+        _ process: AudioProcessSnapshot, among patterns: [MicPattern],
+    ) -> (pattern: MicPattern, tapRoot: pid_t)? {
         var owner: ResponsibleApp?
         var ownerResolved = false
         for pattern in patterns where pattern.matches(bundleID: process.bundleID) {
@@ -378,7 +421,7 @@ package class MicInputDetector: MeetingDetecting {
         guard loggedDenied.insert(appName).inserted else { return }
         logger.info("""
         Mic input from \(appName, privacy: .public) matched but is ignored: \
-        the app is on the "Never for this app" list (Settings → General).
+        the app is on the "Never for this app" list (\(SettingID.consentDeniedApps.tab.location, privacy: .public)).
         """)
     }
 

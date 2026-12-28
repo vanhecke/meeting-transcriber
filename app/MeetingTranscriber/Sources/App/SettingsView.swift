@@ -6,6 +6,8 @@ import UserNotifications
 
 struct SettingsView: View {
     @Bindable var settings: AppSettings
+    /// Not defaulted: a fresh one with every update would close the groups again.
+    let navigator: SettingsNavigator
     var whisperKitEngine: WhisperKitEngine
     var parakeetEngine: ParakeetEngine
     /// Not defaulted: a fresh engine here would show "Loads when needed" for
@@ -16,15 +18,18 @@ struct SettingsView: View {
     var loginItem: LoginItemController?
 
     /// Notification visibility from `PermissionsController`, forwarded to the
-    /// General tab so it can warn when browser-meeting consent cannot reach the
+    /// Meetings tab so it can warn when browser-meeting consent cannot reach the
     /// user. Nil until the first permission check completes.
     var notificationVisibility: NotificationVisibility?
-    /// Required: the same actor instance the pipeline writes to, so the Stats
-    /// tab and the pipeline don't race two writers on `recognition_log.jsonl`.
+    /// Required: the same actor instance the pipeline writes to, so the
+    /// Diagnostics tab and the pipeline don't race two writers on `recognition_log.jsonl`.
     var recognitionStatsLog: RecognitionStatsLog
-    /// Same actor instance the pipeline writes to, so the Processing Stats tab
+    /// Same actor instance the pipeline writes to, so the Diagnostics tab
     /// and the pipeline don't race two writers on `stage_timing.jsonl`.
     var stageTimingLog: StageTimingLog
+    /// Asked before a change deletes recordings. Required: without it the
+    /// question could name no number, and nothing else would show that.
+    let recordingsDeleted: RecordingRetentionPeriodDraft.Count
     /// Factory for the voice-enrollment diarizer. nil → enroll button hidden.
     var enrollmentDiarizerFactory: (() -> any DiarizationProvider)?
     /// True when a meeting is currently waiting on a naming dialog. We gate
@@ -39,30 +44,45 @@ struct SettingsView: View {
     /// out, which is what tests and the App Store build get.
     var legacyWhisperModels: LegacyWhisperModelsState?
     var captionWarmup: LiveCaptionsWarmup = .idle
-    /// What the launch probe found, for the FLAC toggle in Output.
+    /// What the launch probe found, for the FLAC toggle in Recordings.
     var keptRecordingCodec: KeptRecordingCodecStatus = .unknown
-    /// The "Compress Existing Recordings" rows in Output; nil leaves them out.
+    /// The "Compress Existing Recordings" rows in Recordings; nil leaves them out.
     var compressExistingRecordings: CompressExistingRecordingsState?
     var combinedRecordingExport: CombinedRecordingExport?
 
-    @State private var selection: SettingsTab = .general
+    #if !APPSTORE
+        /// The user's hooks in Integrations; nil leaves them out.
+        private(set) var hooksModel: HooksSettingsModel?
+
+        /// Apart from the initializer, whose arguments cannot differ by build
+        /// variant at the call.
+        func hooks(_ model: HooksSettingsModel?) -> Self {
+            var view = self
+            view.hooksModel = model
+            return view
+        }
+    #endif
+
+    @State private var search = SettingsSearchState()
+    @State private var columnVisibility = NavigationSplitViewVisibility.automatic
 
     var body: some View {
         splitView
+            .environment(navigator)
+            .background(searchShortcut)
     }
 
     private var splitView: some View {
-        NavigationSplitView {
-            List(SettingsTab.allCases, selection: $selection) { tab in
-                Label(tab.label, systemImage: tab.systemImage)
-                    .tag(tab)
-                    .accessibilityIdentifier(A11yID.settingsTab(tab.rawValue))
-            }
+        NavigationSplitView(columnVisibility: $columnVisibility) {
+            SettingsSidebar(
+                settings: settings, search: search, navigator: navigator,
+                hasLeftoverWhisperKitModels: legacyWhisperModels?.models.isEmpty == false,
+            )
             .navigationSplitViewColumnWidth(min: 180, ideal: 200, max: 240)
         } detail: {
-            detailView(for: selection)
+            detailView(for: settings.settingsPane)
         }
-        .navigationTitle("Settings")
+        .navigationTitle(settings.settingsPane.label)
         .frame(
             minWidth: 760,
             idealWidth: 860,
@@ -73,15 +93,28 @@ struct SettingsView: View {
         )
     }
 
+    /// Shows the sidebar first when it was hidden.
+    private var searchShortcut: some View {
+        Button("Search Settings") {
+            columnVisibility = .all
+            search.focus()
+        }
+        .keyboardShortcut("f")
+        .opacity(0)
+        .accessibilityHidden(true)
+    }
+
     @ViewBuilder
     func detailView(for tab: SettingsTab) -> some View {
         switch tab {
         case .general:
             GeneralSettingsView(
                 settings: settings,
-                notificationVisibility: notificationVisibility,
                 loginItem: loginItem,
             )
+
+        case .meetings:
+            MeetingsSettingsView(settings: settings, notificationVisibility: notificationVisibility)
 
         case .audio:
             AudioSettingsView(settings: settings)
@@ -107,8 +140,6 @@ struct SettingsView: View {
         case .speakers:
             SpeakersSettingsView(
                 settings: settings,
-                recognitionStatsLog: recognitionStatsLog,
-                stageTimingLog: stageTimingLog,
                 enrollmentDiarizerFactory: enrollmentDiarizerFactory,
                 namingDialogActive: namingDialogActive,
                 pipelineBusy: pipelineBusy,
@@ -116,51 +147,28 @@ struct SettingsView: View {
                 matcherFactory: speakerMatcherFactory,
             )
 
-        case .output:
-            OutputSettingsView(
+        case .recordings:
+            RecordingsSettingsView(
                 settings: settings, keptRecordingCodec: keptRecordingCodec, compressExisting: compressExistingRecordings,
-                combinedRecordingExport: combinedRecordingExport,
+                combinedRecordingExport: combinedRecordingExport, recordingsDeleted: recordingsDeleted,
             )
 
-        case .advanced:
-            AdvancedSettingsView(settings: settings)
+        case .meetingNotes:
+            MeetingNotesSettingsView(settings: settings)
+
+        case .integrations:
+            IntegrationsSettingsView(settings: settings)
+            #if !APPSTORE
+                .hooks(hooksModel)
+            #endif
+
+        case .diagnostics:
+            DiagnosticsSettingsView(
+                settings: settings, recognitionStatsLog: recognitionStatsLog, stageTimingLog: stageTimingLog,
+            )
 
         case .about:
             AboutSettingsView(settings: settings, updateChecker: updateChecker)
-        }
-    }
-}
-
-enum SettingsTab: String, CaseIterable, Identifiable {
-    case general, audio, transcription, captions, speakers, output, advanced, about
-
-    var id: String {
-        rawValue
-    }
-
-    var label: String {
-        switch self {
-        case .general: "General"
-        case .audio: "Audio"
-        case .transcription: "Transcription"
-        case .captions: "Captions"
-        case .speakers: "Speakers"
-        case .output: "Output"
-        case .advanced: "Advanced"
-        case .about: "About"
-        }
-    }
-
-    var systemImage: String {
-        switch self {
-        case .general: "gear"
-        case .audio: "mic"
-        case .transcription: "waveform"
-        case .captions: "captions.bubble"
-        case .speakers: "person.2"
-        case .output: "doc.text"
-        case .advanced: "wrench.and.screwdriver"
-        case .about: "info.circle"
         }
     }
 }

@@ -1,4 +1,4 @@
-// Settings → Output → Meeting Notes Templates: the default template, one row per
+// Settings → Meeting Notes → Meeting Notes Templates: the default template, one row per
 // template file with the split button Edit and Delete, New Template… and Open
 // Templates Folder. Templates open in the app the user chose last
 // (`TemplateEditor`); the New Template window is `NewProtocolTemplateSheet`.
@@ -332,7 +332,7 @@ final class ProtocolTemplatesModel {
 /// Holds the section's model for a view that keeps it as a `StateObject`:
 /// that takes its value as an autoclosure and builds it once, when SwiftUI
 /// installs the view, so the folder listing in the model's init does not run
-/// in every init of the Output tab, as `State(initialValue:)` made it. The
+/// in every init of the Meeting Notes tab, as `State(initialValue:)` made it. The
 /// model itself is `@Observable` and drives the section, so this publishes
 /// nothing.
 @MainActor
@@ -366,11 +366,11 @@ struct ProtocolTemplatesSettingsView: View {
 
     var body: some View {
         let editor = model.editor
-        Section("Meeting Notes Templates") {
+        Section(.meetingNotesTemplates, help: editor.helpText) {
             defaultPicker
             templateRows(editor: editor)
             actionsRow
-            Text(editor.helpText)
+            Text("A template is a Markdown file that tells the AI provider how to write the notes.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }
@@ -381,7 +381,7 @@ struct ProtocolTemplatesSettingsView: View {
     /// Also carries the section's reloads: the picker is always shown, so
     /// they run exactly once however many rows the section has.
     private var defaultPicker: some View {
-        Picker("Default template", selection: $model.defaultSelection) {
+        SettingPicker(.defaultTemplate, selection: $model.defaultSelection) {
             Text(ProtocolTemplatesModel.builtInLabel).tag(ProtocolTemplateID.builtIn)
             if let missing = model.missingDefaultName {
                 Text(ProtocolTemplatesModel.missingLabel(missing)).tag(ProtocolTemplateID.file(name: missing))
@@ -391,7 +391,6 @@ struct ProtocolTemplatesSettingsView: View {
                     .tag(ProtocolTemplateID.file(name: name))
             }
         }
-        .accessibilityIdentifier(A11yID.protocolTemplateDefaultPicker)
         .onAppear { model.reload() }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             model.reload()
@@ -468,14 +467,14 @@ struct ProtocolTemplatesSettingsView: View {
                 Button {
                     model.showNewTemplate()
                 } label: {
-                    Label("New Template…", systemImage: "plus")
+                    Label(SettingID.newTemplate.name, systemImage: "plus")
                 }
                 .accessibilityIdentifier(A11yID.protocolTemplateNewButton)
+                .settingRow(.newTemplate)
                 .sheet(isPresented: $model.isNewTemplateShown) {
                     NewProtocolTemplateSheet(model: model)
                 }
-                Button("Open Templates Folder") { model.openFolder() }
-                    .accessibilityIdentifier(A11yID.protocolTemplatesOpenFolderButton)
+                SettingButton(.templatesFolder) { model.openFolder() }
             }
             noticeLine
         }

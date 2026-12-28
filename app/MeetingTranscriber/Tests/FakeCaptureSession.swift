@@ -16,11 +16,15 @@ final class FakeCaptureSession: AudioCapturing {
     var appLevelDBFS: Double = -120
     var micLevelDBFS: Double = -120
     var appCaptureGaveUp = false
+    var appCaptureStartFailure: AppStartFailure?
     var micCaptureGaveUp = false
     var micCaptureStartTimedOut = false
     var appSilentTrackWatchdogGaveUp = false
     var micDeliveryUnrecovered = false
+    var appWriteFailure: TrackWriteFailure?
+    var micWriteFailure: TrackWriteFailure?
     var appCarriesOnlyNoiseFloor = false
+    var appUntappedCalls: [UntappedCall] = []
     var micEnteredRawArrayState = false
     var micOnRawArray = false
     var micRawArrayBoosted = false

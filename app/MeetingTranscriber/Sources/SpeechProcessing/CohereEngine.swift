@@ -74,6 +74,8 @@ package final class CohereEngine: TranscribingEngine {
         /// With a replaced load, whether the model files are still checked and
         /// fetched for real; off, a replaced load needs no files.
         private var modelLoadChecksFiles = false
+        /// The decoder the last load asked for, for a test that replaces the load.
+        private(set) var requestedDecoder: CoherePipeline.DecoderVariant?
         private var sampleLoadOverride: (@MainActor (URL) async throws -> [Float])?
         private var transcriptionOverride: (([Float], DecodeOptions) async throws -> CoherePipeline.TranscriptionResult)?
         private var modelDownloadOverride: (onDisk: Bool, download: @MainActor (@escaping @MainActor (Double) -> Void) async throws -> Void)?
@@ -159,8 +161,7 @@ package final class CohereEngine: TranscribingEngine {
             loadFetchingFiles = generation
             try await fetchModelFiles(variant) { [weak self] fraction in
                 guard let self, generation == modelGeneration, loadFetchingFiles == generation else { return }
-                modelState = .downloading
-                downloadProgress = fraction
+                showDownloadProgress(fraction)
             }
             // Here, not in a defer: a report hopping in during the CoreML load must find it cleared.
             loadFetchingFiles = nil
@@ -186,15 +187,17 @@ package final class CohereEngine: TranscribingEngine {
     }
 
     private func loadModels(_ variant: CohereModelVariant) async throws {
+        let dir = modelDirectory(variant)
+        let decoder = variant.decoder(in: dir)
         #if DEBUG
+            requestedDecoder = decoder
             if let modelLoadOverride {
                 try await modelLoadOverride(variant)
                 return
             }
         #endif
-        let dir = modelDirectory(variant)
         let loaded = try await CoherePipeline.loadModels(
-            encoderDir: dir, decoderDir: dir, vocabDir: dir, model: variant.model,
+            encoderDir: dir, decoderDir: dir, vocabDir: dir, model: variant.model, decoderVariant: decoder,
         )
         if loaded.alignment == nil {
             // Transcripts still come out; their segments are then timed by estimate.
@@ -289,8 +292,9 @@ package final class CohereEngine: TranscribingEngine {
         if result.cappedWindows > 0 {
             logger.warning("Cohere: \(result.cappedWindows) window(s) ran out of decode budget; the end of those windows is missing from the transcript")
         }
-        if let error = result.alignmentError {
-            logger.warning("Cohere: word alignment incomplete: \(error, privacy: .public)")
+        // FluidAudio's fixed texts with counts, no word of the transcript.
+        if let reason = result.alignmentError {
+            logger.warning("Cohere: word alignment incomplete: \(reason, privacy: .public)")
         }
         if grouped.estimated {
             logger.warning("Cohere: no word times, \(grouped.segments.count) segment times estimated from text length")
@@ -338,7 +342,7 @@ package final class CohereEngine: TranscribingEngine {
             if modelLoadOverride != nil, !modelLoadChecksFiles { return true }
         #endif
         let dir = modelDirectory(variant)
-        return ModelNames.CohereTranscribe.requiredModelsWithWordTimestamps.allSatisfy { name in
+        return variant.requiredFiles(in: dir).allSatisfy { name in
             FileManager.default.fileExists(atPath: dir.appendingPathComponent(name).path)
         }
     }
@@ -367,7 +371,7 @@ package final class CohereEngine: TranscribingEngine {
         try await ModelHub.loadWithRecovery(
             variant.model.repo,
             directory: modelsRoot,
-            requiredFiles: ModelNames.CohereTranscribe.requiredModelsWithWordTimestamps,
+            requiredFiles: variant.requiredFiles(in: modelDirectory(variant)),
             progressHandler: { progress in
                 // The download weighs as the first half of a download-and-compile
                 // run, and nothing is compiled here, so its fraction stops at 0.5.
@@ -387,11 +391,17 @@ extension CohereEngine {
         _ = await modelLoad.run { [self] in await performDownload() }
     }
 
+    private func showDownloadProgress(_ fraction: Double) {
+        if modelState != .downloading { modelState = .downloading }
+        downloadProgress = fraction
+    }
+
     private func performDownload() async -> Int {
         // Matches no caller's generation, so a load that joined runs its own pass.
         let joinersRetry = -1
         let variant = variant
         guard loadedVariant == nil else { return joinersRetry }
+        loadFailureReason = nil
         if !modelsOnDisk(variant) {
             modelState = .downloading
             downloadProgress = 0
@@ -403,12 +413,14 @@ extension CohereEngine {
             try await fetchModelFiles(variant) { [weak self] fraction in
                 // Progress of a variant no longer picked is not this engine's to show.
                 guard let self, launchDownloadVariant == variant, self.variant == variant else { return }
-                modelState = .downloading
-                downloadProgress = fraction
+                showDownloadProgress(fraction)
             }
         } catch {
+            let reason = CohereLoadFailureReason.describe(error)
+            // A failure of a variant no longer picked is not this one's.
+            if variant == self.variant { loadFailureReason = reason }
             logger.error(
-                "Cohere \(variant.rawValue, privacy: .public) model download failed: \(CohereLoadFailureReason.describe(error), privacy: .public) (\(error.localizedDescription, privacy: .private))",
+                "Cohere \(variant.rawValue, privacy: .public) model download failed: \(reason, privacy: .public) (\(error.localizedDescription, privacy: .private))",
             )
         }
         if loadedVariant == nil {
@@ -468,6 +480,15 @@ package enum CohereEngineError: LocalizedError {
 
         case let .unreadableAudio(underlying):
             "Cohere Transcribe could not read the audio: \(underlying.localizedDescription)"
+        }
+    }
+}
+
+extension CohereEngineError: LogSafeError {
+    package var safeLogText: String {
+        switch self {
+        case .modelNotLoaded: "Cohere Transcribe model not loaded"
+        case let .unreadableAudio(underlying): "Cohere Transcribe could not read the audio: \(underlying.logText)"
         }
     }
 }
