@@ -413,44 +413,41 @@ final class DiagnosticLogStoreTests: XCTestCase {
         XCTAssertTrue(readCount <= 0, "a failed write should leave the FIFO empty")
     }
 
-    func testChmodFailureStillLeavesTheWriterUsable() throws {
-        try XCTSkipIf(geteuid() == 0, "root can fchmod /dev/null, so the chmod failure path would not run")
-        let now = try fixedLogDate()
-        let tmp = try makeTempDirectory(prefix: "DiagnosticLogStoreChmodFail")
-        let logFile = tmp.appendingPathComponent(PersistentDiagnosticLog.logFileName(for: now))
-        try FileManager.default.createSymbolicLink(atPath: logFile.path, withDestinationPath: "/dev/null")
-
-        let clock = MutableClock(now: now)
-        let store = DiagnosticLogStore(now: clock.current)
-        try store.startWriting(to: tmp)
-        defer { store.stopWriting() }
-
-        store.record(
-            level: "info", subsystem: AppPaths.logSubsystem, category: "t",
-            message: "after-chmod-failure",
-        )
-        store.flush()
-        store.record(
-            level: "info", subsystem: AppPaths.logSubsystem, category: "t",
-            message: "after-second-chmod-line",
-        )
-        store.flush()
-
-        XCTAssertEqual(
-            store.snapshot(since: .distantPast).map(\.message),
-            ["after-chmod-failure", "after-second-chmod-line"],
-        )
-        // fchmod on /dev/null fails with EPERM for a non-root user. The
-        // store logs that to os.Logger; there is no public hook for the
-        // failure line. A later record still lands in memory.
-    }
-
     func testPosixErrnoUsesThePOSIXCodeAndFallsBackForOtherErrors() {
         let store = DiagnosticLogStore()
         XCTAssertEqual(store.posixErrno(from: POSIXError(.EACCES)), String(POSIXError.EACCES.rawValue))
 
         let other = NSError(domain: "DiagnosticLogStoreTests", code: 7)
         XCTAssertEqual(store.posixErrno(from: other), DiagnosticExporter.errorCode(other))
+    }
+
+    func testSymlinkAtTheDailyLogPathIsRefusedWithoutTouchingTheTarget() throws {
+        let now = try fixedLogDate()
+        let tmp = try makeTempDirectory(prefix: "DiagnosticLogStoreSymlink")
+        let target = tmp.appendingPathComponent("symlink-target.log")
+        let original = "do-not-touch\n"
+        XCTAssertTrue(FileManager.default.createFile(atPath: target.path, contents: Data(original.utf8)))
+        try FileManager.default.setAttributes(
+            [.posixPermissions: 0o644], ofItemAtPath: target.path,
+        )
+        let logFile = tmp.appendingPathComponent(PersistentDiagnosticLog.logFileName(for: now))
+        try FileManager.default.createSymbolicLink(atPath: logFile.path, withDestinationPath: target.path)
+
+        let clock = MutableClock(now: now)
+        let store = DiagnosticLogStore(now: clock.current)
+        XCTAssertThrowsError(try store.startWriting(to: tmp)) { error in
+            let posix = error as? POSIXError
+            XCTAssertEqual(posix?.code, .ELOOP, "\(error)")
+        }
+
+        XCTAssertEqual(try String(contentsOf: target), original)
+        let attrs = try FileManager.default.attributesOfItem(atPath: target.path)
+        let perms = try XCTUnwrap(attrs[.posixPermissions] as? Int)
+        XCTAssertEqual(perms & 0o777, 0o644)
+        XCTAssertEqual(
+            try FileManager.default.destinationOfSymbolicLink(atPath: logFile.path),
+            target.path,
+        )
     }
 
     private func fixedLogDate() throws -> Date {

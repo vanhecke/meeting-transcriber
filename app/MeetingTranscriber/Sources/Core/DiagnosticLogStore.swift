@@ -216,15 +216,18 @@ package final class DiagnosticLogStore: @unchecked Sendable {
         }
     }
 
-    /// Open or create the daily file with `O_APPEND` and owner-only mode.
-    /// Two copies of the app can share the log folder, so each write has to
-    /// land at the current end of file rather than at a remembered offset.
+    /// Open or create the daily file with `O_APPEND`, `O_NOFOLLOW` and
+    /// owner-only mode. Two copies of the app can share the log folder, so
+    /// each write has to land at the current end of file rather than at a
+    /// remembered offset. `O_NOFOLLOW` refuses a symbolic link in place of
+    /// the day's file, so `fchmod` on the opened descriptor cannot change
+    /// another file's permissions.
     private func openFile(for date: Date) throws {
         guard let directory = fileDirectory else { return }
         let target = directory.appendingPathComponent(PersistentDiagnosticLog.logFileName(for: date))
         let fd = open(
             target.path,
-            O_WRONLY | O_CREAT | O_APPEND,
+            O_WRONLY | O_CREAT | O_APPEND | O_NOFOLLOW,
             mode_t(FileManager.ownerOnlyPermissions),
         )
         guard fd >= 0 else {
