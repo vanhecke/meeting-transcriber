@@ -40,6 +40,20 @@ final class LiveTranscriptionCoordinator {
     /// Whether the current recording's captions are paused (`applyPause`); false between recordings.
     private(set) var captionsPaused = false
 
+    /// Whether the user stopped the current recording's captions from the menu; false between recordings.
+    private(set) var recordingCaptionsStopped = false
+
+    /// Whether a recording's captions run now. False once it stopped, while its last captions still
+    /// decode: a stop pressed then would outlive the recording.
+    var recordingCaptionsRunning: Bool {
+        holdsRecording && !captionsPaused && !recordingCaptionsStopped
+    }
+
+    /// Whether a captioned recording runs, also before its deferred reset (`deferReset`).
+    private var holdsRecording: Bool {
+        isRecordingActive || deferredRecording != nil
+    }
+
     /// Whether sinks are attached to a recording: set by `attachSinks`, cleared by `endRecordingPause()`.
     private var isRecordingActive = false
 
@@ -297,6 +311,10 @@ final class LiveTranscriptionCoordinator {
         if forRecording, !deferredResets.isEmpty || resetBehindFlush && controller.pendingFlush != nil {
             return deferReset(of: controller)
         }
+        if forRecording {
+            // A call split runs no `endRecordingPause()` on this path.
+            recordingCaptionsStopped = false
+        }
         attachInFlight = true
         defer { attachInFlight = false }
         await controller.prepareForNextRecording()
@@ -313,8 +331,8 @@ final class LiveTranscriptionCoordinator {
     }
 
     /// Returns `controller`'s sinks before its reset, which runs once the flush in
-    /// flight ended. Until then the feeds accept nothing, so the recording's first
-    /// captions are lost, but none of its audio.
+    /// flight ended, unless the recording is over by then. Until then the feeds accept
+    /// nothing, so the recording's first captions are lost, but none of its audio.
     private func deferReset(of controller: LiveTranscriptionController) -> LiveCaptionSinks {
         // A call split from a captioned recording ends that one's pause here.
         endRecordingPause()
@@ -322,8 +340,16 @@ final class LiveTranscriptionCoordinator {
         deferredRecording = generation
         logger.notice("Recording starts while live captions finish decoding; its captions follow")
         deferredResets.enqueue { [weak self] in
+            // Waited for here, not in the reset: that opens the transcript file, and the
+            // recording can end during the wait.
+            await controller.pendingFlush?.value
+            let isCurrent = { self?.deferredRecording == generation && self?.controller === controller }
+            guard isCurrent() else { return }
             await controller.prepareForNextRecording()
-            guard let self, self.deferredRecording == generation, self.controller === controller else { return }
+            guard let self, isCurrent() else {
+                controller.discardTranscriptFile()
+                return
+            }
             self.deferredRecording = nil
             self.isRecordingActive = true
             self.applyPause()
@@ -415,17 +441,25 @@ final class LiveTranscriptionCoordinator {
         observeSettings()
     }
 
+    /// Stops or resumes the current recording's captions, for that recording only.
+    func setRecordingCaptionsStopped(_ stopped: Bool) {
+        recordingCaptionsStopped = stopped
+        applyPause()
+    }
+
     /// Pause the current controller's caption audio while an active recording
-    /// has nothing displaying it (overlay hidden and no live transcript file).
+    /// has nothing displaying it (overlay hidden and no live transcript file)
+    /// or the user stopped its captions.
     private func applyPause() {
         guard isRecordingActive, let controller else { return }
-        let paused = LiveCaptionsGate.captionsPaused(
+        let paused = recordingCaptionsStopped || LiveCaptionsGate.captionsPaused(
             overlayEnabled: overlayEnabled(), transcriptFileOpen: controller.transcriptFile != nil,
         )
         controller.setPaused(paused)
         guard paused != captionsPaused else { return }
         captionsPaused = paused
-        logger.notice("Live captions \(paused ? "paused: overlay hidden, no transcript file" : "resumed", privacy: .public)")
+        let cause = recordingCaptionsStopped ? "stopped from the menu" : "overlay hidden, no transcript file"
+        logger.notice("Live captions \(paused ? "paused: \(cause)" : "resumed", privacy: .public)")
     }
 
     /// Clears recording-scoped pause state when a recording ends, fails to
@@ -434,6 +468,7 @@ final class LiveTranscriptionCoordinator {
     private func endRecordingPause() {
         isRecordingActive = false
         captionsPaused = false
+        recordingCaptionsStopped = false
         deferredRecording = nil
     }
 
@@ -471,7 +506,7 @@ final class LiveTranscriptionCoordinator {
     /// current engine), re-arm the observer, and let the idle work rebuild it: after a recording's stop, or once
     /// the queued deferred resets drained. Either way the change takes effect on the next recording. An
     /// `attachSinks` in flight binds it because a manual start builds its recorder before the state says so;
-    /// a queued reset binds it because it would open the recording's transcript on a dropped controller.
+    /// a queued reset binds it because the recording waiting for it would lose its captions.
     private func handleSettingsChange() {
         guard !deferIfControllerIsBound() else {
             needsRewarmWhenIdle = true
@@ -484,7 +519,7 @@ final class LiveTranscriptionCoordinator {
     }
 
     /// Whether the controller may not be dropped now: a recording, an `attachSinks` in flight or a queued
-    /// deferred reset binds it, and a reset run on a dropped controller opens a transcript nothing discards.
+    /// deferred reset binds it, and a reset whose controller is gone leaves its recording without captions.
     /// A recording's stop runs the idle work again; for queued resets this schedules it for once they drained.
     private func deferIfControllerIsBound() -> Bool {
         if isRecording() || attachInFlight { return true }
@@ -592,7 +627,7 @@ final class LiveTranscriptionCoordinator {
                 self.captionsUseEngine = controller.usesTranscriptionEngine
                 // A CoreML load error can carry a model path under the home directory.
                 self.warmup = controller.prepareFailure
-                    .map { .failed(AppPaths.abbreviatingHome(in: $0, home: NSHomeDirectory())) } ?? .ready
+                    .map { .failed(AppPaths.abbreviatingHome(in: $0)) } ?? .ready
                 logger.notice(
                     "Live caption warm-up \(self.warmup.name, privacy: .public) after \(seconds, format: .fixed(precision: 1), privacy: .public) s",
                 )

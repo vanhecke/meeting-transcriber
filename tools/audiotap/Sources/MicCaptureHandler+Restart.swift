@@ -61,7 +61,7 @@ extension MicCaptureHandler {
         if stalled { noteRevival() }
         recordRestart(stalled: stalled, fromConfigurationChange: fromConfigurationChange, reason: reason)
         // A stalled capture's engine was released when it stalled.
-        launchRestartAttempt(deviceUID: deviceUID, generation: generation, outgoingReleased: stalled)
+        launchRestartAttempt(deviceUID: deviceUID, generation: generation, outgoingReleased: stalled, reviving: stalled)
         return true
     }
 
@@ -77,7 +77,8 @@ extension MicCaptureHandler {
     /// (`+Delivery`), so that a retry of it, which goes back to the configured
     /// device, says so.
     func launchRestartAttempt(
-        deviceUID: String?, generation: Int, outgoingReleased: Bool = false, asDeliveryFallback: Bool = false,
+        deviceUID: String?, generation: Int, outgoingReleased: Bool = false, reviving: Bool = false,
+        asDeliveryFallback: Bool = false,
     ) {
         // Only when the device is in fact gone: the delivery watch's fallback
         // (`+Delivery`) also aims at the default with the device present.
@@ -87,12 +88,10 @@ extension MicCaptureHandler {
         }
 
         // Everything that owns the OUTGOING session happens here, on the main
-        // queue, including its teardown. An AVAudioEngine must be released on the
-        // thread that drove it: handing it to the restart queue and stopping it
-        // there moves engine teardown off the main thread for the first time, and
-        // the retain-grace comment in MicEngineSession records what that class of
-        // mistake already cost once. The compiler says the same thing, since the
-        // session is not Sendable.
+        // queue, including its teardown, which every other owner of a session
+        // does here too. It is short: `MicInputSession` gives the device back on
+        // a thread of its own, and waits a second at most for a block that is
+        // stuck in its write.
         //
         // The attempt therefore carries nothing but its device and its generation.
         // It never reads `session`, so a stop running later on this same queue
@@ -100,10 +99,31 @@ extension MicCaptureHandler {
         removeConfigChangeObserver()
         if !outgoingReleased { session.teardown() }
         noteSessionReleased()
-        anchorTimelineIfNothingDelivered()
 
         restartQueue.async { [weak self] in
-            self?.runRestartAttempt(deviceUID: deviceUID, generation: generation, asDeliveryFallback: asDeliveryFallback)
+            guard let self else { return }
+            guard prepareTimelineForRestart(reviving: reviving) else {
+                return retryAfterStuckWrite(
+                    deviceUID: deviceUID, generation: generation, reviving: reviving, asDeliveryFallback: asDeliveryFallback,
+                )
+            }
+            runRestartAttempt(deviceUID: deviceUID, generation: generation, asDeliveryFallback: asDeliveryFallback)
+        }
+    }
+
+    /// The outgoing input's last write has not ended, so no input is opened:
+    /// nothing it captures could be written. Counts as a failed attempt, so a
+    /// volume that answers again is recorded to and one that does not ends in
+    /// `onGiveUp`; the attempt's own deadline is not armed yet.
+    private func retryAfterStuckWrite(deviceUID: String?, generation: Int, reviving: Bool, asDeliveryFallback: Bool) {
+        guard case .retry = arbiter.withLock({ state in
+            state.handle(.attemptReturned(generation: generation, succeeded: false))
+        }) else { return }
+        logger.error("Mic: the last write has not finished, so no input is opened; scheduling retry")
+        DispatchQueue.main.async { [weak self] in
+            self?.scheduleRestartRetry(
+                deviceUID: deviceUID, asDeliveryFallback: asDeliveryFallback, pinDidNotOpen: false, reviving: reviving,
+            )
         }
     }
 
@@ -133,8 +153,8 @@ extension MicCaptureHandler {
                 self?.handleAttemptTimeout(generation: generation)
             }
         }
-        // AVAudioEngine can be in a bad state after a config change, so an
-        // attempt always builds a new session rather than reusing the engine.
+        // One session is one opened input, so an attempt always builds a new
+        // one.
         let candidate = sessionFactory()
         var started: MicEngineStart?
         var thrown: (any Error)?
@@ -164,13 +184,16 @@ extension MicCaptureHandler {
         case .retry:
             // A transient invalid format / installTap raise (issue #379) is
             // recoverable: the device usually settles within a few hundred ms.
-            let reason = failure?.localizedDescription ?? "unknown error"
+            let reason = failure?.logText ?? "unknown error"
             logger.error(
                 "Failed to restart mic after device change: \(reason, privacy: .public) — scheduling retry",
             )
+            let pinDidNotOpen = Self.isPinThatDidNotOpen(failure, on: candidate)
             candidate.teardown()
             DispatchQueue.main.async { [weak self] in
-                self?.scheduleRestartRetry(deviceUID: deviceUID, asDeliveryFallback: asDeliveryFallback)
+                self?.scheduleRestartRetry(
+                    deviceUID: deviceUID, asDeliveryFallback: asDeliveryFallback, pinDidNotOpen: pinDidNotOpen,
+                )
             }
 
         default:
@@ -211,8 +234,10 @@ extension MicCaptureHandler {
             logger.warning("Mic: hardware format rate is \(rate) after restart — may produce incorrect audio")
         }
         noteRecoveryAdoptedIfPending()
-        // Last, so a stall it decides on is logged after the adoption it judges.
+        // After the lines above, so a stall it decides on is logged after the
+        // adoption it judges.
         noteRestartAdopted(handover)
+        watchForConfiguredDevice()
     }
 
     /// The attempt for `generation` never came back. Abandon the microphone
@@ -284,14 +309,18 @@ extension MicCaptureHandler {
             logger.info("Mic: default input device changed; the pinned engine is not on it, keeping it")
             return
         }
+        // It followed already, when its own device went away for one. Not with
+        // a configured microphone to go back to.
+        if isRecording, currentRestartTarget() == nil, session.isOnDefaultInput() {
+            logger.info("Mic: default input device changed to the one in use, keeping it")
+            return
+        }
         logger.info("Mic: default input device changed")
         handleDeviceChange()
     }
 
     func removeConfigChangeObserver() {
-        guard let observer = configChangeObserver else { return }
-        NotificationCenter.default.removeObserver(observer)
-        configChangeObserver = nil
+        session.onConfigurationChange = nil
     }
 
     /// Re-attempt a restart that came back with an error, bounded by the retry
@@ -302,8 +331,18 @@ extension MicCaptureHandler {
     /// No `isRecording` guard anywhere in here: during the backoff the phase is
     /// `.backingOff`, so capture is deliberately not "running". The arbiter is the
     /// guard, and it answers `.ignore` for both events once the session is sealed.
-    private func scheduleRestartRetry(deviceUID: String?, asDeliveryFallback: Bool) {
+    ///
+    /// `pinDidNotOpen`: the attempt failed on a configured microphone that is
+    /// there and refuses to open. When its retries are used up, one more goes to
+    /// the system default instead of ending the track. That one cannot come
+    /// back here with `pinDidNotOpen`, so it is the last. `reviving`: the
+    /// attempt did not get to set the bridge over the stall up, so the next does.
+    private func scheduleRestartRetry(deviceUID: String?, asDeliveryFallback: Bool, pinDidNotOpen: Bool, reviving: Bool = false) {
         switch restartRetryAction() {
+        case .giveUp where pinDidNotOpen:
+            restartRetryCount += 1
+            whenRetryIsAllowed { [weak self] in self?.launchRetryOnDefault() }
+
         case .giveUp:
             let outcome = arbiter.withLock { $0.handle(.retryBudgetExhausted) }
             switch outcome {
@@ -324,6 +363,7 @@ extension MicCaptureHandler {
                 restartRetryCount = 0
                 recordEvent(.stall)
                 onStall?(stallDetails)
+                watchForConfiguredDevice()
 
             default:
                 break
@@ -334,13 +374,13 @@ extension MicCaptureHandler {
             let attempt = restartRetryCount
             scheduleOnMain(delay) { [weak self] in
                 self?.whenRetryIsAllowed { [weak self] in
-                    self?.launchRetry(attempt, deviceUID: deviceUID, asDeliveryFallback: asDeliveryFallback)
+                    self?.launchRetry(attempt, deviceUID: deviceUID, asDeliveryFallback: asDeliveryFallback, reviving: reviving)
                 }
             }
         }
     }
 
-    private func launchRetry(_ attempt: Int, deviceUID: String?, asDeliveryFallback: Bool) {
+    private func launchRetry(_ attempt: Int, deviceUID: String?, asDeliveryFallback: Bool, reviving: Bool) {
         guard case let .launchAttempt(generation) = arbiter.withLock({ $0.handle(.retryDue) }) else { return }
         logger.info("Mic: restart retry \(attempt)")
         recordEvent(.restart(.retry))
@@ -357,7 +397,18 @@ extension MicCaptureHandler {
         if asDeliveryFallback, target != nil {
             logger.info("Mic: the system default input did not come up; going back to the configured microphone")
         }
-        launchRestartAttempt(deviceUID: target ?? deviceUID, generation: generation, outgoingReleased: true)
+        launchRestartAttempt(deviceUID: target ?? deviceUID, generation: generation, outgoingReleased: true, reviving: reviving)
+    }
+
+    /// `selectedDeviceUID` is left alone, so the next restart of any kind tries
+    /// the configured microphone again. Its return causes one only after it was
+    /// gone in between (`MicPinReport`).
+    private func launchRetryOnDefault() {
+        guard case let .launchAttempt(generation) = arbiter.withLock({ $0.handle(.retryDue) }) else { return }
+        logger.warning("Mic: the selected device does not open, falling back to system default")
+        recordPinFailure(.refused, didNotOpen: true)
+        recordEvent(.restart(.retry))
+        launchRestartAttempt(deviceUID: nil, generation: generation, outgoingReleased: true)
     }
 
     /// The device a restart should aim at right now, or nil to take the default.

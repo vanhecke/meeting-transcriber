@@ -23,9 +23,9 @@ final class ProtocolGeneratorTests: XCTestCase {
 
     func testDiarizationNoteContainsSpeakerFormats() {
         let note = ProtocolGenerator.diarizationNote
-        XCTAssertTrue(note.contains("[SPEAKER_00]"))
-        XCTAssertTrue(note.contains("[Me]"))
-        XCTAssertTrue(note.contains("[Remote]"))
+        XCTAssertTrue(note.contains("SPEAKER_0"))
+        XCTAssertTrue(note.contains("- Me:"))
+        XCTAssertTrue(note.contains("- Remote:"))
     }
 
     // MARK: - Basename (meeting-start anchored)
@@ -327,12 +327,6 @@ final class ProtocolGeneratorTests: XCTestCase {
     func testRecorderErrorNoAudioData() {
         let error: RecorderError = .noAudioData
         XCTAssertNotNil(error.errorDescription)
-    }
-
-    func testRecorderErrorUnsupportedOS() {
-        let error: RecorderError = .unsupportedOS
-        XCTAssertNotNil(error.errorDescription)
-        XCTAssertEqual(error.errorDescription?.contains("14.2"), true)
     }
 
     // MARK: - filename timestamp-prefix compounding regression

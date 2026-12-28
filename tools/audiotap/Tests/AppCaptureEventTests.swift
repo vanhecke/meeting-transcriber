@@ -49,6 +49,35 @@ final class AppCaptureEventTests: XCTestCase {
         XCTAssertEqual(capture.eventLog.snapshot().events.last?.detail, .restart(.outputDeviceChange))
     }
 
+    /// The listener hands a change of the default output on, is registered
+    /// once, and stopping removes it once.
+    func testTheOutputDeviceListenerIsRegisteredAndRemovedOnce() throws {
+        let outputUID: @Sendable () -> String? = { "test-output" }
+        // No attempt, as in production: one that stands in turns the listener off.
+        let capture = AppAudioCapture(
+            pids: [],
+            outputFileDescriptor: FileHandle.nullDevice.fileDescriptor,
+            attemptBody: nil,
+            readDefaultOutputUID: outputUID,
+        )
+        let registrations = OSAllocatedUnfairLock<[@Sendable () -> Void]>(initialState: [])
+        let removals = TestCounter()
+        let register: (@escaping @Sendable () -> Void) -> (@Sendable () -> Void)? = { listener in
+            registrations.withLock { $0.append(listener) }
+            return { removals.increment() }
+        }
+
+        capture.installOutputDeviceChangeListener(register: register)
+        capture.installOutputDeviceChangeListener(register: register)
+        XCTAssertEqual(registrations.withLock(\.count), 1)
+        try XCTUnwrap(registrations.withLock(\.first))()
+        XCTAssertEqual(kinds(capture), ["outputDeviceChange"])
+
+        capture.stop()
+        capture.stop()
+        XCTAssertEqual(removals.total, 1)
+    }
+
     /// A change while nothing is capturing is still a change, and restarts
     /// nothing.
     func testAnOutputDeviceChangeWhileStoppedIsRecordedWithoutARestart() {
@@ -141,7 +170,9 @@ final class AppCaptureEventTests: XCTestCase {
     /// first buffer and not for every buffer at the same rate.
     func testAResamplerRebuiltForANewRateIsRecordedWithBothRates() {
         let capture = makeCapture(ScriptedAppAttempt())
-        let fd = FileHandle.nullDevice.fileDescriptor
+        // A descriptor that takes writes: the null device's handle has none.
+        let fd = open("/dev/null", O_WRONLY)
+        defer { close(fd) }
         let second = [Float](repeating: 0.1, count: 4800)
         for rate in [48000, 48000, 24000, 24000] {
             capture.resampleForwardAndWrite(

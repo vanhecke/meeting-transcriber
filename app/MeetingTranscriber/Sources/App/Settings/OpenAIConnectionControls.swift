@@ -2,7 +2,7 @@ import Core
 import SwiftUI
 
 /// Connection picker with Add, Delete and Rename buttons at the top of the
-/// OpenAI-compatible settings in Settings → Output. Each button asks first.
+/// OpenAI-compatible settings in Settings → Meeting Notes. Each button asks first.
 struct OpenAIConnectionControls: View {
     @Bindable var settings: AppSettings
     /// Runs a change of the selected connection; the parent hands the key
@@ -49,7 +49,7 @@ struct OpenAIConnectionControls: View {
         // run outside it (see `DraftTextField`).
         let _ = settings.activeOpenAIConnectionID // swiftlint:disable:this redundant_discardable_let
         HStack {
-            Picker("Connection", selection: Binding(
+            SettingPicker(.openAIConnection, selection: Binding(
                 get: { settings.activeOpenAIConnectionID },
                 set: { id in switchConnection { settings.selectOpenAIConnection(id) } },
             )) {
@@ -57,7 +57,6 @@ struct OpenAIConnectionControls: View {
                     Text(connection.displayName).tag(connection.id)
                 }
             }
-            .accessibilityIdentifier(A11yID.openAIConnectionPicker)
 
             iconButton("Add Connection\u{2026}", systemImage: "plus", id: A11yID.openAIConnectionAddButton) {
                 prompts.beginAdd(settings: settings)

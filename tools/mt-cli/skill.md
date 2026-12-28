@@ -17,7 +17,7 @@ machen" / "ist das im Menü sichtbar".
 - You want to assert on UI structure (a Settings section exists, a control is enabled) without eyeballing a screenshot → `mt-cli ui-tree --window settings`
 - You want to drive a control (press a toggle/button) and check the effect → `mt-cli ui-press <identifier> --window settings`, then `mt-cli state`. A Settings sidebar tab row (e.g. `settings-tab-about`) needs `--via click` — a plain press reports success without actually selecting the row
 - You want to start or stop meeting watching without touching the menu bar → `mt-cli watch start` / `mt-cli watch stop` (prefer these over `toggle`, which flips blind)
-- You want to record the microphone for an in-person meeting → `mt-cli record start` / `mt-cli record stop`. A `412` means nothing would be recorded ("No Microphone" is set, or the mic permission is denied), and it will not clear by retrying; a `409` means something else is being recorded and the request refused rather than clobber it
+- You want to record the microphone for an in-person meeting → `mt-cli record start` / `mt-cli record stop`. A `412` means nothing would be recorded ("No microphone" is set, or the mic permission is denied), and it will not clear by retrying; a `409` means something else is being recorded and the request refused rather than clobber it
 - You want the app's own recent log lines → `mt-cli log --since 120`, then filter with `jq` on `.entries[].subsystem` / `.category` / `.message`. A `429` means another log read is still running in the app; wait and retry. The route reads the app's in-process diagnostic store, so it does not need admin rights or `OSLogStore`.
 - You're debugging a UI bug and would otherwise have to ask the user to describe state
 - You're verifying a fix end-to-end after editing code
@@ -28,7 +28,7 @@ Don't use it for production debugging — RPC is `#if !APPSTORE` only.
 
 Either persistent (preferred for repeated dev sessions):
 
-- Settings → Advanced → toggle **Local Automation API** on. The server starts
+- Settings → Integrations → toggle **Local Automation API** on. The server starts
   immediately and survives app relaunches.
 
 Or per-session (one-shot, e.g. for `scripts/test_rpc.sh`):
@@ -76,7 +76,7 @@ cd tools/mt-cli && swift build
 
 - **"app is not running on http://127.0.0.1:9876"** → either the dev app
   isn't running, or the toggle / env flag was off when it launched. Ask the
-  user to enable Settings → Advanced → Local Automation API, or relaunch with
+  user to enable Settings → Integrations → Local Automation API, or relaunch with
   `MEETINGTRANSCRIBER_DEBUG_RPC=1 ./scripts/run_app.sh`.
 - **"RPC token not found"** → same as above; the app writes a new token each
   time its server starts listening.

@@ -45,8 +45,12 @@ protocol MicEngineSessionProviding: AnyObject {
     /// a real recording from following a headset being plugged or pulled.
     var followsSystemDefaultInput: Bool { get }
 
-    /// The object `AVAudioEngineConfigurationChange` notifications are keyed on.
-    var notificationObject: AnyObject { get }
+    /// Called on the main queue when the running session's device or format
+    /// may no longer be what it was started for. Set by the handler once it
+    /// adopted the session and cleared before it lets go of it; main queue
+    /// only, like `teardown`. No default, so no conformer can forget to
+    /// report.
+    var onConfigurationChange: (@Sendable () -> Void)? { get set }
 
     /// Bring the engine up far enough to report the live hardware format,
     /// pinning `deviceUID` when one is given and still present.
@@ -79,13 +83,26 @@ protocol MicEngineSessionProviding: AnyObject {
     /// Remove the tap if one was installed, stop and reset the engine.
     func teardown()
 
+    /// `teardown` for the end of a recording: what was captured and has not
+    /// reached the tap block yet still does, within the same time. The same as
+    /// `teardown` for a session that holds nothing back.
+    func finish()
+
     /// What an engine configuration change finds on this engine, for
     /// `MicConfigurationChangePolicy`; nil when no pin was confirmed or the
     /// unit could not be read. Main queue, like `teardown`.
     func configurationChangeReading() -> MicConfigurationChangeReading?
+
+    /// Whether this input follows the system default input and is, unchanged,
+    /// on the device that is the default now. Main queue.
+    func isOnDefaultInput() -> Bool
 }
 
 extension MicEngineSessionProviding {
+    func finish() {
+        teardown()
+    }
+
     /// A session that does not track its device reports nothing, which the
     /// diagnostics render exactly as CoreAudio declining to answer, and which
     /// never matches `MicRawArrayDetector`. Only the real session can know, so
@@ -97,6 +114,12 @@ extension MicEngineSessionProviding {
     /// A session that pins nothing has nothing to report.
     var pinOutcome: MicDevicePinOutcome {
         .notRequested
+    }
+
+    /// The engine sits on an aggregate that does not say which device is
+    /// beneath it.
+    func isOnDefaultInput() -> Bool {
+        false
     }
 
     /// A session that cannot read its unit restarts on every configuration
@@ -136,9 +159,20 @@ final class MicEngineSession: MicEngineSessionProviding {
     /// getter that can wedge (issue #588); it lives as long as `engine`.
     private var pinned: (uid: String, unit: AudioUnit, atStart: MicEngineConfiguration)?
 
-    var notificationObject: AnyObject {
-        engine
+    /// The engine's `AVAudioEngineConfigurationChange` notification, observed
+    /// only while a callback is set.
+    var onConfigurationChange: (@Sendable () -> Void)? {
+        didSet {
+            if let configChangeObserver { NotificationCenter.default.removeObserver(configChangeObserver) }
+            configChangeObserver = onConfigurationChange.map { report in
+                NotificationCenter.default.addObserver(
+                    forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main,
+                ) { _ in report() }
+            }
+        }
     }
+
+    private var configChangeObserver: (any NSObjectProtocol)?
 
     /// The pinned device when the pin took, the system default input otherwise.
     ///
@@ -175,6 +209,10 @@ final class MicEngineSession: MicEngineSessionProviding {
 
     init(removeInputTap: @escaping (AVAudioEngine) -> Void = { $0.inputNode.removeTap(onBus: 0) }) {
         self.removeInputTap = removeInputTap
+    }
+
+    deinit {
+        if let configChangeObserver { NotificationCenter.default.removeObserver(configChangeObserver) }
     }
 
     func hardwareFormat(deviceUID: String?) throws -> AVAudioFormat {
@@ -280,7 +318,7 @@ final class MicEngineSession: MicEngineSessionProviding {
         do {
             try engine.inputNode.safeInstallTap(onBus: 0, bufferSize: 4096, format: format, block: block)
         } catch {
-            logger.error("Mic: installTap failed (\(error.localizedDescription, privacy: .public)) — restart will retry")
+            logger.error("Mic: installTap failed (\(error.logText, privacy: .public)) — restart will retry")
             throw error
         }
         // inputNode accessed and a tap attached: teardown must remove it even if

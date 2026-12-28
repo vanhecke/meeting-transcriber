@@ -21,7 +21,7 @@ final class WatchingControllerManualRecordingTests: XCTestCase {
         try await super.tearDown()
     }
 
-    /// The "No Microphone (app audio only)" setting has to be enforced here,
+    /// The "No microphone (app audio only)" setting has to be enforced here,
     /// not only by the menu item's `.disabled`. A disabled control is an
     /// explanation, never an enforcement: the automation API reaches this same
     /// method, and without the guard it would record the one thing that setting
@@ -67,7 +67,7 @@ final class WatchingControllerManualRecordingTests: XCTestCase {
         XCTAssertEqual(notifier.calls.map(\.title), ["Microphone Recording Refused"])
     }
 
-    /// Control for the refusal above: No Microphone only takes the microphone out of an app
+    /// Control for the refusal above: No microphone only takes the microphone out of an app
     /// recording, which goes on with the app alone.
     func testPickingNoMicrophoneWhileAskingRecordsTheAppAlone() async throws {
         var settings: AppSettings?
@@ -105,6 +105,33 @@ final class WatchingControllerManualRecordingTests: XCTestCase {
         }
 
         XCTAssertTrue(controller.isManualRecording)
+    }
+
+    /// A check of its own would open the microphone a second time and hold the
+    /// recording up for another full check, which costs its first words.
+    func testAStartWhileTheLaunchCheckIsOutTakesThatChecksResult() async throws {
+        let gate = MainActorGate()
+        var probes = 0
+        let permissions = PermissionsController(notifier: RecordingNotifier()) { _ in
+            probes += 1
+            await gate.wait()
+            return HealthCheckResult(screenRecording: .healthy, microphone: .broken)
+        }
+        let controller = makeWatchingController(
+            logDir: tmpDir,
+            ensureMicAccess: { gate.open(); return true },
+            permissionHealth: nil,
+            permissions: permissions,
+        )
+        let launchCheck = Task { await permissions.check() }
+        await waitFor(gate.hasWaiter, timeout: regressionCeiling)
+
+        let start = try XCTUnwrap(controller.beginManualRecording(.microphone))
+        let outcome = await start.value
+        await launchCheck.value
+
+        XCTAssertEqual(outcome, .permissionRefused, "the check's verdict decides")
+        XCTAssertEqual(probes, 1)
     }
 
     // MARK: - What the user is told
@@ -219,6 +246,26 @@ final class WatchingControllerManualRecordingTests: XCTestCase {
         await waitFor(!existingLoop.isActive, timeout: .seconds(2))
 
         XCTAssertFalse(existingLoop.isActive, "the loop being taken over from must be stopped")
+    }
+
+    /// The app picker's start, failing for a reason other than a permission:
+    /// the recorder does not open. Watching was on, so it is on again.
+    func testAFailedAppPickerStartPutsWatchingBack() async {
+        let notifier = RecordingNotifier()
+        let controller = makeWatchingController(
+            // swiftlint:disable:next trailing_closure
+            logDir: tmpDir, notifier: notifier, makeRecorder: { ThrowingRecorder() },
+        )
+        addTeardownBlock { await controller.watchLoop?.stop() }
+        await controller.startWatching()
+        XCTAssertTrue(controller.isWatching, "precondition")
+
+        controller.startManualRecording(pid: getpid(), appName: "Chrome", title: "Standup")
+        XCTAssertTrue(controller.isManualRecording, "precondition: the start is under way")
+        await waitFor(!controller.isManualRecording && controller.isWatching)
+
+        XCTAssertTrue(controller.isWatching)
+        XCTAssertEqual(notifier.calls.map(\.title), ["Error"])
     }
 
     /// The app-picker half of the #624 ownership rule, which the two guards in

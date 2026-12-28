@@ -57,6 +57,8 @@ public class AudioCaptureSession {
     /// also keeps a thread and a good share of a core until the process
     /// restarts. Read from the polling path that already watches channel levels.
     public private(set) var appCaptureGaveUp = false
+    /// With `appCaptureGaveUp`: the app track never started, and why.
+    public private(set) var appCaptureStartFailure: AppStartFailure?
     public private(set) var micCaptureGaveUp = false
     /// Set when the microphone's first start did not return within its
     /// deadline and the recording went on without it (issue #778). Tells the
@@ -133,68 +135,48 @@ public class AudioCaptureSession {
     /// requested (by output URL or live-only sink). At least one is required.
     ///
     /// The microphone goes first, and that order is load-bearing (issue #693).
-    /// Opening the input flips a Bluetooth headset out of A2DP into the call
+    /// Opening the input can flip a Bluetooth headset out of A2DP into the call
     /// profile, which changes its sample rate. With the tap opened first, that
-    /// rate change landed underneath an aggregate device that had been created
-    /// and started but had not yet run its first IO cycle, and the tap then
-    /// delivered nothing at all for the rest of the recording. Measured with a
-    /// throwaway probe that is not in this repository: 9 failures in 30 starts
-    /// with the tap first, 0 in 30 with the microphone first, which bounds what
-    /// is left rather than proving it gone. An aggregate that has already run a
-    /// cycle survives the same change with a fraction of a second of loss, which
-    /// is why moving the flip ahead of the tap is the repair.
+    /// change landed underneath an aggregate device that had been created and
+    /// started but had not yet run its first IO cycle, and the tap then delivered
+    /// nothing at all for the rest of the recording. An aggregate that has
+    /// already run a cycle survives the same change with a fraction of a second
+    /// of loss.
     ///
-    /// Stated to the evidence, which is narrower than the story but points at
-    /// the same repair. The diagnostics log attached to issue #693 holds eight
-    /// recordings from one machine, seven of them reporting the rate their
-    /// aggregate was created at:
+    /// The order alone is not enough, because the input runs before the change
+    /// comes. So with a Bluetooth microphone and a Bluetooth output the tap is
+    /// built only once the output has settled, at most 3 s later, and this
+    /// returns before that: `AppAudioCapture.start(besideInput:)` and
+    /// `OutputRouteSettle`. Every other combination, a microphone that did not
+    /// open and an app-only recording build it in here, with no wait.
     ///
-    /// - Five were created at 24 kHz with the microphone side already reading
-    ///   24 kHz, and every one delivered its first callback 37 to 50 ms later.
-    /// - Two were created at 48 kHz while the microphone side already read
-    ///   24 kHz. Neither ever delivered a buffer: no `Audio format:` line at
-    ///   all, and `lastBufferAge=never` at stop.
+    /// What is measured. With `AVAudioEngine` as the input, whose start took
+    /// 0.55 to 0.8 s on a headset: 9 failures in 30 starts with the tap first,
+    /// 0 in 30 with the microphone first, by a probe that is not in this
+    /// repository. The diagnostics log attached to the issue agrees: five
+    /// aggregates created with the output already at 24 kHz delivered within
+    /// 50 ms, two created at 48 kHz while the microphone side already read
+    /// 24 kHz never did. With today's input, which runs some 30 ms after this
+    /// is called, on one simulated headset: 30 silent taps in 30 starts without
+    /// the wait, 0 in 30 with it. What is NOT measured: any real headset.
     ///
-    /// So the failures are not "a rate change arrived late". They are the
-    /// aggregate being built against a device that was mid-transition, its
-    /// output side still reporting A2DP while its input side had already moved
-    /// to the call profile. That is why opening the microphone first is the
-    /// repair: it drives the transition before the aggregate is created rather
-    /// than underneath it.
+    /// The reading that settles it on any recording is the rate on `Created
+    /// aggregate device` against the rate on `App audio: output settled`, plus
+    /// whether an `Audio format:` line follows at all.
     ///
-    /// What this does NOT establish. Those five healthy runs were already fully
-    /// in the call profile before the recording began, so they show which
-    /// configuration survives, not that this order produces it. One machine,
-    /// one session. And the survivor with a measured flip (the 2026-09-11
-    /// excerpt) transitioned while its aggregate was already cycling, losing
-    /// 0.32 s: that recording's `Mic: engine configuration changed` lands 194 ms
-    /// after `Mic recording started`, which is the same event as the 836 ms
-    /// measured from its first callback, not a second data point.
+    /// What stays open. An output that changes only after the wait, or a headset
+    /// behind an aggregate or multi-output device, which does not say that it is
+    /// Bluetooth. A device change mid-recording, which restarts the two channels
+    /// independently. And an app-only recording, where the meeting app opening
+    /// its own input is the same trigger in the same window. Only a delivery
+    /// check after the fact can catch those. It exists behind the opt-in
+    /// silent-track watchdog: a no-first-buffer probe that finds a tapped process
+    /// rendering rebuilds the tap, see `AppAudioCapture+SilentTrackWatchdog.swift`.
     ///
-    /// The residual this leaves. A healthy first callback is 30 to 60 ms, but
-    /// the slowest on record is 0.78 s (`NoFirstBufferProbeSchedule`), so a
-    /// transition that begins after the aggregate is created can still land
-    /// before its first cycle. The reading that settles it on any recording is
-    /// the rate on `Created aggregate device` against the rate on `Mic hardware
-    /// format`, plus whether an `Audio format:` line follows at all. On a
-    /// transition invisible to the microphone side, `Measured rate … differs
-    /// from cached` is the only place it shows.
-    ///
-    /// Three costs, accepted rather than fixed here. A slow first microphone open
-    /// now delays app capture by that much. A microphone open that wedges delays it
-    /// by `RestartArbiter.attemptTimeout`, the first start's deadline (issue #778),
+    /// A microphone open that wedges delays app capture by
+    /// `RestartArbiter.attemptTimeout`, the first start's deadline (issue #778),
     /// and the recording then goes on without the microphone until the open comes
-    /// back and is recovered, or for good if it does not (issue #1092); with the
-    /// tap first it would have left a running tap behind it and lost nothing of the
-    /// app track. Before that deadline existed the same wedge prevented app capture
-    /// outright. A device change mid-recording restarts the two channels
-    /// independently, so the same race stays reachable there. And an app-only
-    /// recording opens no microphone at all, so the ordering buys it nothing: the
-    /// meeting app opening its own input is the same trigger in the same window,
-    /// which only a delivery check after the fact can catch. That check exists
-    /// behind the opt-in silent-track watchdog: a no-first-buffer probe that finds
-    /// a tapped process rendering rebuilds the tap, see
-    /// `AppAudioCapture+SilentTrackWatchdog.swift`.
+    /// back and is recovered, or for good if it does not (issue #1092).
     public func start() throws {
         guard !config.hasMixedRecordedAndLiveOnly else {
             throw AudioCaptureSessionError.mixedRecordedAndLiveOnlyTracks
@@ -206,7 +188,7 @@ public class AudioCaptureSession {
         // What an earlier recording left. Kept, `stop()` deletes a good track.
         (micKeptForRecovery, micCaptureStartTimedOut, micCaptureGaveUp) = (false, false, false)
         (appCaptureGaveUp, appSilentTrackWatchdogGaveUp, micDeliveryUnrecovered) = (false, false, false)
-        micCaptureStall = MicCaptureStall()
+        (micCaptureStall, appCaptureStartFailure) = (MicCaptureStall(), nil)
 
         // Ahead of both channels, because it is the one app-track precondition
         // that cannot touch the audio route. Failing it here costs nothing;
@@ -306,7 +288,7 @@ public class AudioCaptureSession {
             }
             // "Will continue", not "continuing": the tap has not been
             // attempted yet and can still fail after this line.
-            logger.error("Failed to start mic capture: \(error.localizedDescription, privacy: .public). Will continue with app audio only.")
+            logger.error("Failed to start mic capture: \(error.logText, privacy: .public). Will continue with app audio only.")
         }
     }
 
@@ -344,7 +326,7 @@ public class AudioCaptureSession {
     /// Bring the app-audio tap up on the descriptor opened for it, or do nothing
     /// when no app track was requested. Throws: with an app track requested it is
     /// the primary one, so a tap that cannot start fails the session rather than
-    /// degrading it.
+    /// degrading it, unless it had to wait for a Bluetooth output (`start()`).
     private func startAppCapture(writingTo handle: FileHandle?) throws {
         guard config.capturesApp else { return }
 
@@ -356,9 +338,15 @@ public class AudioCaptureSession {
         if capture.followsDefaultOutput {
             eventLog.noteCurrentDevice(.app, readingUID: capture.readDefaultOutputUID)
         }
-        try capture.start()
+        // Not for a microphone kept to recover (issue #1092): it has no input open.
+        try capture.start { [micCapture, micKeptForRecovery] in
+            micKeptForRecovery ? nil : micCapture?.session.boundInputDevice?.transportType
+        }
         appFileHandle = handle
-        capture.onGiveUp = { [weak self] in self?.appCaptureGaveUp = true }
+        capture.onGiveUp = { [weak self, weak capture] in
+            self?.appCaptureStartFailure = capture?.startFailure
+            self?.appCaptureGaveUp = true
+        }
         capture.onSilentTrackWatchdogGaveUp = { [weak self] in self?.appSilentTrackWatchdogGaveUp = true }
         appCapture = capture
     }
@@ -383,6 +371,7 @@ public class AudioCaptureSession {
             liveSink: config.appLiveSink,
             attemptBody: attemptBody,
             droppedHelpers: config.droppedHelpers,
+            callAudio: CallAudioProcessWatch(lookup: .init(bundleIDs: config.callAudioBundleIDs)),
             silentTrackWatchdog: config.silentTrackWatchdog,
             eventLog: eventLog,
         )
@@ -397,7 +386,7 @@ public class AudioCaptureSession {
         { fd, eventLog in makeAppCapture(config, fileDescriptor: fd, attemptBody: attemptBody, eventLog: eventLog) }
     }
 
-    /// The microphone handler a configuration describes, with the real engine
+    /// The microphone handler a configuration describes, with the real input
     /// session unless a test stands one in. Split out for the same reason as
     /// `makeAppCapture`, and so that whether the handler hears the host's
     /// device changes is assertable without opening an input.
@@ -414,14 +403,9 @@ public class AudioCaptureSession {
             debugFault: config.micDebugFault,
             boostsQuietBuiltInMic: config.boostQuietBuiltInMic,
             rawArrayStartGains: config.micRawArrayStartGains,
-            // `MicCaptureHandler`'s own convenience init builds the same
-            // session, and going through it would mean restating this call's
-            // four arguments in a second branch. The cost of not doing so: its
-            // default is no longer on any production path, so changing the
-            // session it builds would leave this line on the old one. It cannot
-            // be collapsed the other way either, since a public init may not
-            // name an internal protocol.
-            sessionFactory: sessionFactory ?? { MicEngineSession() },
+            // The same as `MicCaptureHandler`'s public init, which cannot be
+            // used here: it may not name the internal protocol a test needs.
+            sessionFactory: sessionFactory ?? MicInputSource.makeSession,
             eventLog: eventLog,
         )
     }
@@ -513,6 +497,11 @@ public class AudioCaptureSession {
     /// to 1ch.
     public var micOnRawArray: Bool {
         micCapture?.isOnRawArray ?? false
+    }
+
+    /// `appWriteFailure` for the microphone track.
+    public var micWriteFailure: TrackWriteFailure? {
+        micCapture?.events.outages.failure
     }
 
     /// The microphone counterpart of `appSignalAges`.

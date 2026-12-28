@@ -18,14 +18,20 @@ import SwiftUI
 /// Clear button): the owner's value wins over an edit in progress, because the
 /// alternative is a field that shows one path while the setting holds another.
 ///
+/// `leave` takes the place of `commit` when the field is left without Return,
+/// for a value that needs the deliberate key.
+///
 /// `secure` makes it a `SecureField`, for a secret such as an API key, where a
-/// keystroke written through would be a Keychain write.
+/// keystroke written through would be a Keychain write. There the owner
+/// brings `draft` up to date itself when `value` changes (`APIKeyDraft`): a saved
+/// key is read in the background and must not replace one being pasted.
 struct DraftTextField: View {
     let title: String
     let prompt: Text?
     let value: String
     @Binding var draft: String
     let secure: Bool
+    let leave: (String) -> Void
     let commit: (String) -> Void
     @FocusState private var isFocused: Bool
 
@@ -35,6 +41,7 @@ struct DraftTextField: View {
         draft: Binding<String>,
         prompt: Text? = nil,
         secure: Bool = false,
+        leave: ((String) -> Void)? = nil,
         commit: @escaping (String) -> Void,
     ) {
         self.title = title
@@ -42,6 +49,7 @@ struct DraftTextField: View {
         self.value = value
         _draft = draft
         self.secure = secure
+        self.leave = leave ?? commit
         self.commit = commit
     }
 
@@ -63,21 +71,25 @@ struct DraftTextField: View {
     private func committing(_ field: some View) -> some View {
         field
             .focused($isFocused)
-            .onAppear { draft = value }
-            .onChange(of: value) { _, newValue in draft = newValue }
-            .onChange(of: isFocused) { _, focused in
-                if !focused { commitIfEdited() }
+            .onAppear {
+                if !secure { draft = value }
             }
-            .onSubmit { commitIfEdited() }
+            .onChange(of: value) { _, newValue in
+                if !secure { draft = newValue }
+            }
+            .onChange(of: isFocused) { _, focused in
+                if !focused { handOver(to: leave) }
+            }
+            .onSubmit { handOver(to: commit) }
             // Clicking a button or switching the Settings tab need not take focus
             // from the field, so without this an edit would leave with the field.
-            .onDisappear { commitIfEdited() }
+            .onDisappear { handOver(to: leave) }
     }
 
     /// An unchanged value is not handed over: every write re-runs the settings
     /// observers, and a field that was merely tabbed through has nothing to say.
-    private func commitIfEdited() {
+    private func handOver(to owner: (String) -> Void) {
         guard draft != value else { return }
-        commit(draft)
+        owner(draft)
     }
 }

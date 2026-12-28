@@ -475,13 +475,21 @@ extension StandaloneCaptionsControllerTests {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: folder) }
         let coordinator = fixture.makeCoordinator(transcriptFile: folder)
-        let (controller, _) = make(coordinator: coordinator)
+        // Held: left to itself the flush can be done before the test looks at it.
+        let (flushed, finishFlush) = AsyncStream<Void>.makeStream()
+        addTeardownBlock { finishFlush.finish() }
+        let (controller, _) = fixture.make(coordinator: coordinator) {
+            Task { for await _ in flushed {} }
+        }
         controller.setEnabled(true)
         await controller.settled()
 
         controller.setEnabled(false)
-        await controller.settled()
+        let settled = await StandaloneCaptionsFixture.raceTimeout(.seconds(2), operation: {
+            await controller.settled()
+        }, onTimeout: { finishFlush.finish() })
 
+        XCTAssertTrue(settled, "turned off with the flush still held")
         XCTAssertTrue(controller.isFlushing)
         XCTAssertFalse(coordinator.transcriptEnds.isEmpty)
     }
@@ -500,7 +508,7 @@ extension StandaloneCaptionsControllerTests {
 
         settings.noMic = true
         await waitForCaptures(3, controller)
-        XCTAssertNil(configurations.last?.micLiveSink, "No Microphone restarts without the mic")
+        XCTAssertNil(configurations.last?.micLiveSink, "No microphone restarts without the mic")
     }
 
     /// A start that fails leaves no live transcript holding only its `start` line.

@@ -16,13 +16,14 @@ struct CaptionsSettingsView: View {
 
     var body: some View {
         Form {
+            RecordOnlyHint(settings: settings, tab: .captions)
             captionSections
         }
         .formStyle(.grouped)
     }
 
     @ViewBuilder private var captionSections: some View {
-        Section("Live captions") {
+        Section(.liveCaptions) {
             CaptionModeSettings(
                 settings: settings, needsModelConsent: needsCaptionModelConsent, help: captionBackendFootnote,
             )
@@ -34,27 +35,29 @@ struct CaptionsSettingsView: View {
             }
             Self.footnote(Self.followsTranscriptionNote)
         }
-        .accessibilityIdentifier(A11yID.captionsSection)
-        Section("Live captions source") {
+        Section(.liveCaptionsSource) {
             StandaloneCaptionsSourceSettings(settings: settings)
         }
-        Section("Caption overlay") {
+        Section(.captionOverlay) {
             captionOverlayToggle
-            captionSizePicker
+            CaptionStyleSettings(settings: settings)
             Self.footnote(Self.overlayHelp)
         }
-        Section("Save captions") {
+        Section(.saveCaptions) {
             LiveTranscriptFileSettings(settings: settings)
-            Self.footnote(Self.liveCaptionsFootnote)
+            Self.footnote(Self.captionsFileNote)
+            if !settings.recordOnly {
+                Self.footnote(Self.fullTranscriptNote)
+            }
         }
     }
 
-    static let overlayHelp = "Hidden with Save captions off, captions pause. "
+    static let overlayHelp = "Captions run only while this bar is shown or they are saved to a file. "
         + "Hold \u{2325} (Option) to drag the bar; its position is remembered."
 
-    static let followsTranscriptionNote = "Captions use the engine and language set in Transcription."
-    static let liveCaptionsFootnote =
-        "Lets other apps read the captions as they appear. Recordings get their full transcript either way."
+    static let followsTranscriptionNote = "Captioning depends on the engine and spoken language chosen in \(SettingID.transcriptionEngine.tab.label)."
+    static let captionsFileNote = "Lets other apps read the captions as they appear."
+    static let fullTranscriptNote = "Recordings get their full transcript either way."
 
     static func footnote(_ text: String) -> some View {
         Text(text).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
@@ -69,24 +72,8 @@ struct CaptionsSettingsView: View {
     /// recording's captions (`LiveTranscriptionCoordinator.applyPause`) and
     /// stops standalone captions' capture.
     private var captionOverlayToggle: some View {
-        Toggle("Show caption overlay", isOn: $settings.liveCaptionsOverlayEnabled)
+        SettingToggle(.captionOverlay, isOn: $settings.liveCaptionsOverlayEnabled)
             .help(Self.overlayHelp)
-            .accessibilityIdentifier(A11yID.liveCaptionsOverlayToggle)
-    }
-
-    /// Nested one level deeper than the overlay toggle: a hidden bar has no
-    /// size, so the picker is disabled whenever the toggle is off or disabled.
-    /// Segmented, since three named presets read better side by side than in
-    /// a menu.
-    private var captionSizePicker: some View {
-        Picker("Caption size", selection: $settings.liveCaptionsSize) {
-            ForEach(LiveCaptionsSize.allCases, id: \.self) { size in
-                Text(size.label).tag(size)
-            }
-        }
-        .pickerStyle(.segmented)
-        .disabled(!settings.liveCaptionsOverlayEnabled)
-        .accessibilityIdentifier(A11yID.liveCaptionsSizePicker)
     }
 
     /// The backend live captions would use if enabled, from the one routing rule.

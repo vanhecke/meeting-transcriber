@@ -56,6 +56,26 @@ package enum ChannelFault: String, Equatable {
     /// #1107). The channel still records, unlike `gaveUp`; what it records
     /// may play at the wrong speed and run too long.
     case deliveryUnrecovered
+
+    /// The app track has never delivered a buffer while another process runs
+    /// microphone and playback at once, as a call does: the recording is most
+    /// likely of the wrong app (issue #1148). App channel only, and reported
+    /// at once, since the capture layer asked twice before it said so.
+    case missesRunningCall
+
+    /// Audio arrives but could not be saved, because the disk is full.
+    /// Writing is tried again with every buffer, so it can
+    /// go on once there is space; what was lost by then is silence.
+    case diskFull
+
+    /// Like `diskFull`, for any other error of the write.
+    case writeFailed
+
+    /// The recording's file is the problem, not the channel. A disk usually
+    /// fails both tracks at once, and that is one piece of news.
+    package var isWriteFailure: Bool {
+        self == .diskFull || self == .writeFailed
+    }
 }
 
 /// Decides whether one capture channel has failed, from what the capture layer
@@ -104,6 +124,9 @@ package struct ChannelFaultMonitor {
     private var reportedGiveUp = false
     /// The delivery watch's stop was reported; it is never cleared, so once.
     private var reportedDeliveryUnrecovered = false
+    /// A failed write was reported; never cleared, so once.
+    private var reportedWriteFailure = false
+    private var reportedMissedCall = false
 
     /// Where the watchdog give-up's report stands. Its own state for the same
     /// reason the give-up has a latch: it says something the silence report
@@ -151,9 +174,15 @@ package struct ChannelFaultMonitor {
         self.window = window
     }
 
-    /// The give-up and the delivery watch's stop: each reported at once and
-    /// once, before any window, and the delivery fault not after a give-up.
-    private mutating func immediateReport(gaveUp: Bool, deliveryUnrecovered: Bool) -> ChannelFault? {
+    /// The give-up, the delivery watch's stop, a failed write and the missed
+    /// call: each reported at once and once, before any window, and the last
+    /// three not after a give-up. A missed call after a silence report would
+    /// be late, and after a failed write wrong: there was audio to write. The
+    /// other way round the failed write is still news.
+    private mutating func immediateReport(
+        gaveUp: Bool, deliveryUnrecovered: Bool, writeFailure: TrackWriteFailure?,
+        missesRunningCall: Bool,
+    ) -> ChannelFault? {
         if gaveUp, !reportedGiveUp {
             reportedGiveUp = true
             return .gaveUp
@@ -161,6 +190,14 @@ package struct ChannelFaultMonitor {
         if deliveryUnrecovered, !reportedDeliveryUnrecovered, !reportedGiveUp {
             reportedDeliveryUnrecovered = true
             return .deliveryUnrecovered
+        }
+        if let writeFailure, !reportedWriteFailure, !reportedGiveUp {
+            reportedWriteFailure = true
+            return writeFailure == .diskFull ? .diskFull : .writeFailed
+        }
+        if missesRunningCall, !reportedMissedCall, !reportedSilence, !reportedWriteFailure, !reportedGiveUp {
+            reportedMissedCall = true
+            return .missesRunningCall
         }
         return nil
     }
@@ -195,9 +232,16 @@ package struct ChannelFaultMonitor {
     ///     at once, uncorroborated: it is not silence, and the watch already
     ///     waited out its own rebuilds. Defaulted because only the microphone
     ///     has that watch.
+    ///   - writeFailure: why audio of this channel did not reach its file.
+    ///     Reported once and at once, uncorroborated: audio is being lost
+    ///     whatever the other channel does.
     ///   - noiseFloor: whether the capture layer's noise-floor sensor holds
     ///     that this channel carries only a level below one 16-bit step.
     ///     Defaulted because only the app channel has that sensor.
+    ///   - missesRunningCall: whether another process carries a call this
+    ///     channel has nothing of. Reported once and at once, and stands for
+    ///     `noBuffers` for as long as it holds. Defaulted because only the app
+    ///     channel can record the wrong app.
     package mutating func update(
         ages: ChannelSignalAges,
         gaveUp: Bool,
@@ -206,11 +250,16 @@ package struct ChannelFaultMonitor {
         rebuildsExhausted: Bool = false,
         stall: MicCaptureStall = MicCaptureStall(),
         deliveryUnrecovered: Bool = false,
+        writeFailure: TrackWriteFailure? = nil,
         noiseFloor: Bool = false,
+        missesRunningCall: Bool = false,
     ) -> ChannelFault? {
         // First, and without waiting for the window, which exists to rule out
         // states that recover on their own; see `immediateReport`.
-        if let fault = immediateReport(gaveUp: gaveUp, deliveryUnrecovered: deliveryUnrecovered) {
+        if let fault = immediateReport(
+            gaveUp: gaveUp, deliveryUnrecovered: deliveryUnrecovered, writeFailure: writeFailure,
+            missesRunningCall: missesRunningCall,
+        ) {
             return fault
         }
         // Without the window, because the watchdog only gives up after
@@ -264,7 +313,11 @@ package struct ChannelFaultMonitor {
         }
         // While stalled the stall message covers the silence.
         let observed = elapsedSinceStart - windowStart
-        guard !reportedSilence, !reportedGiveUp, !stall.isActive, observed >= window else { return nil }
+        // The missed call said already that nothing arrives, and why. Once
+        // that no longer holds the track is judged like any other: the call
+        // may have been somebody else's, and this tap may be broken too.
+        let missedCallCoversIt = reportedMissedCall && missesRunningCall
+        guard !reportedSilence, !reportedGiveUp, !missedCallCoversIt, !stall.isActive, observed >= window else { return nil }
 
         let bufferAge = min(ages.secondsSinceLastBuffer ?? elapsedSinceStart, observed)
         if bufferAge >= window {
@@ -296,6 +349,8 @@ package struct ChannelFaultMonitor {
         reportedSilence = false
         reportedGiveUp = false
         reportedDeliveryUnrecovered = false
+        reportedWriteFailure = false
+        reportedMissedCall = false
         watchdogReport = .unseen
         reportedStalls = 0
         wasStalled = false

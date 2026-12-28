@@ -30,7 +30,7 @@ extension AppAudioCapture {
             let newName = getDefaultOutputDeviceName() ?? "?"
             let newUID = getDefaultOutputDeviceUID() ?? "?"
             logger.info(
-                "[debug] Output device change → name=\(newName, privacy: .public) uid=\(newUID, privacy: .public)",
+                "[debug] Output device change → name=\(newName, privacy: .private) uid=\(newUID, privacy: .public)",
             )
         }
         applyAction(action)
@@ -39,12 +39,16 @@ extension AppAudioCapture {
     /// Run one attempt off the main queue under a deadline, then feed the result
     /// into the coordinator. A result that arrives after the deadline is dropped:
     /// the tap it built, if any, is not adopted.
-    func completeRestart() {
+    ///
+    /// `due` is `.settledStartDue` for the first tap of a settled start.
+    func completeRestart(due: RestartArbiter.Event = .retryDue) {
         // `.retryDue`, not `.deviceChanged`: every launch on this path arrives
         // through scheduleRetry, and after a failed attempt the phase is
         // `.backingOff`, where a device change is deliberately ignored.
-        guard case let .launchAttempt(generation) = restartArbiter.withLock({ $0.handle(.retryDue) })
+        guard case let .launchAttempt(generation) = restartArbiter.withLock({ $0.handle(due) })
         else { return }
+        // Read here: the coordinator is main queue state.
+        let fallback = callAudioFallbackForRestart()
 
         DispatchQueue.main.asyncAfter(deadline: .now() + RestartArbiter.attemptTimeout) { [weak self] in
             self?.handleRestartTimeout(generation: generation)
@@ -52,15 +56,15 @@ extension AppAudioCapture {
 
         restartQueue.async { [weak self] in
             guard let self else { return }
-            var failed = false
+            var failure: String?
             var built: AppTapSession?
             do {
-                built = try self.performAttempt()
+                built = try self.performAttempt(fallback: fallback)
             } catch {
-                logger.error("Failed to restart app audio capture: \(error.localizedDescription, privacy: .public)")
-                failed = true
+                logger.error("Failed to restart app audio capture: \(error.logText, privacy: .public)")
+                failure = error.localizedDescription
             }
-            let succeeded = !failed
+            let succeeded = failure == nil
             let outcome = self.restartArbiter.withLock { state in
                 state.handle(.attemptReturned(generation: generation, succeeded: succeeded))
             }
@@ -77,15 +81,21 @@ extension AppAudioCapture {
                 silentTrackDiagnostics.cancelNoBufferProbes()
                 return
             }
-            DispatchQueue.main.async {
-                self.finishRestart(generation: generation, succeeded: succeeded, built: built)
+            if succeeded, outcome == .retry {
+                logger.info("App audio: the first tap came back after its deadline, building a new one")
+                built?.destroy()
+                silentTrackDiagnostics.cancelNoBufferProbes()
+                built = nil
+            }
+            DispatchQueue.main.async { [built, failure] in
+                self.finishRestart(generation: generation, succeeded: outcome == .commit, built: built, failure: failure)
             }
         }
     }
 
     /// Publish or discard a returned attempt, then let the coordinator decide what
     /// comes next. Main queue only, so a stop and an adoption cannot interleave.
-    private func finishRestart(generation: Int, succeeded: Bool, built: AppTapSession?) {
+    private func finishRestart(generation: Int, succeeded: Bool, built: AppTapSession?, failure: String?) {
         if succeeded {
             guard case .adopt = restartArbiter.withLock({ $0.handle(.commitReady(generation: generation)) })
             else {
@@ -104,6 +114,9 @@ extension AppAudioCapture {
             // attempt that built nothing.
             if let built { install(built) }
             isRunning = true
+            startFailure = nil
+        } else if startFailure != nil {
+            startFailure = failure.map(AppStartFailure.error) ?? .noAnswer
         }
         let event: OutputDeviceChangeCoordinator.Event = succeeded
             ? .startSucceeded(rate: actualSampleRate)
@@ -114,13 +127,32 @@ extension AppAudioCapture {
     /// The attempt for `generation` never came back. Abandon app-audio capture
     /// without touching the HAL resources it is stuck inside: any teardown here
     /// would block behind the same call.
+    ///
+    /// The first tap of a settled start is given until `lateFirstTapWindow` first.
     private func handleRestartTimeout(generation: Int) {
-        guard case .giveUp = restartArbiter.withLock({ $0.handle(.attemptTimedOut(generation: generation)) })
-        else { return }
+        let action = restartArbiter.withLock { $0.handle(.attemptTimedOut(generation: generation)) }
+        switch action {
+        case .awaitLateReturn:
+            logger.warning("App audio: the first tap is not built after \(RestartArbiter.attemptTimeout, privacy: .public)s, still waiting for it")
+            DispatchQueue.main.asyncAfter(deadline: .now() + lateFirstTapWindow) { [weak self] in
+                guard let self,
+                      case .giveUp = restartArbiter.withLock({ $0.handle(.lateReturnWindowElapsed(generation: generation)) })
+                else { return }
+                abandonWedgedAttempt(after: RestartArbiter.attemptTimeout + lateFirstTapWindow)
+            }
 
-        logger.error(
-            "App audio: restart attempt did not return within \(RestartArbiter.attemptTimeout, privacy: .public)s — giving up on the app track",
-        )
+        case .giveUp:
+            abandonWedgedAttempt(after: RestartArbiter.attemptTimeout)
+
+        default:
+            break
+        }
+    }
+
+    private func abandonWedgedAttempt(after seconds: TimeInterval) {
+        // An earlier attempt's error is not why this one is given up.
+        if startFailure != nil { startFailure = .noAnswer }
+        logger.error("App audio: restart attempt did not return within \(seconds, privacy: .public)s, giving up on the app track")
         markStoppedAfterGiveUp()
         noteRestartGaveUpForWatchdog()
         eventLog.record(.app, .giveUp)
@@ -147,6 +179,8 @@ extension AppAudioCapture {
 
         case .complete:
             logger.info("App audio: tap restarted (rate: \(self.actualSampleRate) Hz)")
+            // What appeared while the restart ran was not acted on.
+            callAudio.check()
 
         case .giveUp:
             // The coordinator also emits this for a rate-zero "success" while
@@ -178,21 +212,20 @@ extension AppAudioCapture {
         isRunning = false
     }
 
-    func installOutputDeviceChangeListener() {
-        guard listensForOutputDeviceChanges, !outputListenerInstalled else { return }
-        let listener: AudioObjectPropertyListenerBlock = { [weak self] _, _ in
-            self?.handleOutputDeviceChanged()
-        }
-        let status = AudioObjectAddPropertyListenerBlock(
-            AudioObjectID(kAudioObjectSystemObject),
-            &defaultOutputAddress,
-            DispatchQueue.main,
-            listener,
-        )
-        if status == noErr {
-            outputDeviceChangeListener = listener
-            outputListenerInstalled = true
+    /// `register` is a test seam; production registers with CoreAudio.
+    func installOutputDeviceChangeListener(
+        register: (@escaping @Sendable () -> Void) -> (@Sendable () -> Void)? = { listener in
+            DefaultInputListenerRegistrar.register(listener, for: kAudioHardwarePropertyDefaultOutputDevice)
+        },
+    ) {
+        guard listensForOutputDeviceChanges, removeOutputDeviceChangeListener == nil else { return }
+        let changed: @Sendable () -> Void = { [weak self] in self?.handleOutputDeviceChanged() }
+        // Not a block listener: removed from Swift, one stays registered.
+        removeOutputDeviceChangeListener = register(changed)
+        if removeOutputDeviceChangeListener != nil {
             logger.info("App audio: listening for default output device changes")
+        } else {
+            logger.warning("App audio: not listening for default output device changes")
         }
     }
 }

@@ -2,28 +2,27 @@ import AppKit
 import Core
 import SwiftUI
 
-/// Settings → Captions "Live captions source": what live captions without a
+/// Settings → Captions "Live Captions Source": what live captions without a
 /// recording hear. A recording captions its own audio instead.
 struct StandaloneCaptionsSourceSettings: View {
     @Bindable var settings: AppSettings
     /// Regular apps running now, offered as sources. Tests replace it.
     var runningApps: @MainActor () -> [CaptionSourceApp] = { CaptionSourceApp.running() }
 
-    static let note = "Used by Always while nothing is recording. Choose an app to use Always; recordings caption their own app."
+    static let note = "With \(SettingID.captionMode.name) set to \(CaptionMode.always.label), this app is captioned while nothing is recording, "
+        + "so \(CaptionMode.always.label) needs one. During a recording, the recorded app is captioned instead."
     static let micHelp = "Bluetooth earbuds that are also your microphone switch to call-quality sound while it is on."
 
     var body: some View {
-        Picker("Listen to", selection: $settings.standaloneCaptionsAppBundleID) {
+        SettingPicker(.standaloneCaptionsSource, selection: $settings.standaloneCaptionsAppBundleID) {
             Text("None").tag(String?.none)
             ForEach(sourceApps) { app in
                 Text(app.name).tag(Optional(app.bundleID))
             }
         }
-        .accessibilityIdentifier(A11yID.standaloneCaptionsSourcePicker)
-        Toggle("Include microphone", isOn: $settings.standaloneCaptionsIncludeMic)
-            .disabled(settings.noMic)
-            .help(settings.noMic ? "Off while Audio uses No Microphone" : Self.micHelp)
-            .accessibilityIdentifier(A11yID.standaloneCaptionsMicToggle)
+        SettingToggle(.standaloneCaptionsMicrophone, isOn: $settings.standaloneCaptionsIncludeMic)
+            .rowDisabled(settings.noMic)
+            .help(settings.noMic ? "Off while \(SettingID.noMicrophone.tab.label) uses No microphone" : Self.micHelp)
         CaptionsSettingsView.footnote(Self.note)
     }
 

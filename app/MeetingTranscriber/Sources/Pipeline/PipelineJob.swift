@@ -111,6 +111,14 @@ package struct PipelineJob: Identifiable, Codable {
     /// as authoritative meeting context.
     var meetingStartTime: Date?
 
+    /// When this app recorded the meeting, for a job made from a recording it
+    /// ended itself. Nil for every other job (imports, uploads, picked
+    /// transcripts, recovered recordings) and for one from a snapshot written
+    /// before this field. Apart from `meetingStartTime`, which a re-import sets
+    /// too: a consumer that matches its own observations by time must not
+    /// match one recording twice.
+    let capture: CaptureWindow?
+
     /// Timestamp used only for output artifact names. Reimports and recovery
     /// have no real meeting start, so their filenames use enqueue time.
     /// Record where stage 3 left this job's audio.
@@ -235,7 +243,17 @@ package struct PipelineJob: Identifiable, Codable {
     /// Nil for single-source jobs and whenever no verdict was possible.
     var echo: EchoDetectionDTO?
     package internal(set) var transcriptPath: URL?
+    /// Whether the lines of the saved transcript name who speaks, taken from
+    /// the segments it was rendered from. The meeting-notes prompt explains the
+    /// speaker labels when they do. Nil for a transcript the user picked and in
+    /// snapshots written before this field existed: only the text is left to ask.
+    var transcriptHasSpeakers: Bool? // swiftlint:disable:this discouraged_optional_boolean
     package internal(set) var protocolPath: URL?
+    /// True once somebody outside the app was told where `protocolPath` is, so
+    /// a successful Notion export must not delete it: a program that runs when
+    /// notes are saved can open the file at any later time. Saved, because the
+    /// export can be retried after a relaunch. Never goes back.
+    var notesFileInUse: Bool? // swiftlint:disable:this discouraged_optional_boolean
     /// Why the meeting notes could not be generated, when they could not. Nil
     /// when they were generated, were not asked for, or for snapshots written
     /// before this field existed.
@@ -439,6 +457,7 @@ package struct PipelineJob: Identifiable, Codable {
         micMuteIntervals: [MicMuteInterval] = [],
         participants: [String] = [],
         meetingStartTime: Date? = nil,
+        capture: CaptureWindow? = nil,
         autoSkipNaming: Bool = false,
         uploadID: String? = nil,
         // swiftlint:disable:next discouraged_optional_boolean
@@ -463,6 +482,7 @@ package struct PipelineJob: Identifiable, Codable {
         self.participants = participants
         self.enqueuedAt = Date()
         self.meetingStartTime = meetingStartTime
+        self.capture = capture
         self.state = .waiting
         self.error = nil
         self.warnings = []
@@ -519,6 +539,7 @@ package struct PipelineJob: Identifiable, Codable {
         warnings = []
         trackViability = nil
         echo = nil
+        transcriptHasSpeakers = nil
         usedDiarizerMode = nil
         namingStartedAt = nil
         // The recorded folders deliberately survive a retry. The retry deletes

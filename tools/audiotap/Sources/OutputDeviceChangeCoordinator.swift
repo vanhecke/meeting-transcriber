@@ -7,6 +7,7 @@ import Foundation
 /// Lifecycle (one cycle per device change):
 ///   .idle → deviceChanged          → .restarting    + .stopAndRetry(initial)
 ///   .idle → rebuildRequested       → the same as deviceChanged
+///   .idle → startDeferred          → .restarting    + .ignore
 ///   .restarting → succeeded(rate>0)  → .idle         + .complete
 ///   .restarting → succeeded(rate≤0)  → .retrying(1) + .stopAndRetry(backoff)
 ///   .restarting → failed             → .retrying(1) + .restart(backoff)
@@ -36,6 +37,10 @@ struct OutputDeviceChangeCoordinator {
         /// triggers exist, and so a rebuild the watchdog asks for while a device
         /// change is already being handled is visibly the same `ignore`.
         case rebuildRequested
+        /// The first start waits for the output to settle before it builds its
+        /// tap (issue #693). The caller launches that attempt; until it is
+        /// through, a device change is ignored as during any restart.
+        case startDeferred
         case startSucceeded(rate: Int)
         case startFailed
     }
@@ -60,6 +65,13 @@ struct OutputDeviceChangeCoordinator {
     /// microphone channel's, because both channels are reacting to the same
     /// device going away.
     let decideRetry: @Sendable (Int) -> CaptureRestartRetryAction
+
+    /// Whether the attempt out now is the last one: if it fails, the next
+    /// action is `giveUp`.
+    var isLastAttempt: Bool {
+        let attemptsSoFar = if case let .retrying(attempts) = state { attempts } else { 0 }
+        return decideRetry(attemptsSoFar) == .giveUp
+    }
 
     init(
         initialRestartDelay: TimeInterval = 0.5,
@@ -91,6 +103,10 @@ struct OutputDeviceChangeCoordinator {
             state = .restarting
             return .stopAndRetry(delay: initialRestartDelay)
 
+        case (.idle, .startDeferred):
+            state = .restarting
+            return .ignore
+
         case let (.restarting, .startSucceeded(rate)) where rate > 0:
             state = .idle
             return .complete
@@ -114,7 +130,8 @@ struct OutputDeviceChangeCoordinator {
             return afterFailedAttempt(attemptsSoFar: attempts, stopFirst: false)
 
         case (.restarting, .deviceChanged), (.retrying, .deviceChanged),
-             (.restarting, .rebuildRequested), (.retrying, .rebuildRequested):
+             (.restarting, .rebuildRequested), (.retrying, .rebuildRequested),
+             (.restarting, .startDeferred), (.retrying, .startDeferred):
             return .ignore
 
         case (.idle, .startSucceeded), (.idle, .startFailed):

@@ -56,6 +56,7 @@ extension PipelineQueue {
         // tracked separately, without comparing every field on PipelineJob.
         let changed = adopted.count != replaced.jobs.count || recoveredNotionExports
         jobs = adopted
+        knownFiles = replaced.knownFiles
         for job in jobs where job.state == .done && job.hasPendingNotionExport {
             recordTerminalJob(job)
         }
@@ -114,7 +115,7 @@ extension PipelineQueue {
             }
             loaded = decoded
         } catch {
-            logger.error("Failed to load pipeline snapshot: \(error.localizedDescription, privacy: .public)")
+            logger.error("Failed to load pipeline snapshot: \(error.logText, privacy: .public)")
             return
         }
 
@@ -122,6 +123,7 @@ extension PipelineQueue {
         // is the one field a discard record is worth reading for.
         let interruptedStates = Dictionary(loaded.map { ($0.id, $0.state) }) { _, last in last }
 
+        Self.updateEarlierWarnings(in: &loaded)
         protocolResumeDispositions = resumeDispositions(for: loaded)
         _ = recoverInterruptedNotionExports(in: &loaded)
 
@@ -276,6 +278,7 @@ extension PipelineQueue {
             }
             eventLog.append(jobID: job.id, event: "finished_after_restore", from: .waiting, to: .done)
             markOutputWritten(jobID: job.id, output: job.protocolPath)
+            noteSavedNotes(of: job.id)
             updateJobState(id: job.id, to: .done)
             return true
         }

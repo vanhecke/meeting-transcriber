@@ -63,6 +63,10 @@ final class WatchingController {
     /// exists.
     var manualStartTask: Task<ManualRecordingStartResult, Never>?
 
+    /// Set by a manual start that ended meeting watching, to what the user had
+    /// answered to its browser prompts; see `restoreWatching(after:)`.
+    var watchingToRestore: BrowserConsentPolicy?
+
     /// Set by `finishForQuit`: a start parked on a permission prompt gives up.
     var isQuitting = false
 
@@ -74,7 +78,7 @@ final class WatchingController {
 
     let settings: AppSettings
     let notifier: any AppNotifying
-    private let pipeline: PipelineController
+    let pipeline: PipelineController
     let channelHealth: ChannelHealthController
     private let permissions: PermissionsController
     let liveTranscription: LiveTranscriptionCoordinator
@@ -189,7 +193,7 @@ final class WatchingController {
         self.joinClock = joinClock
         self.makeRecorder = makeRecorder
         // Tests inject a deterministic detector; production defaults to one
-        // filtered by the "Apps to Watch" toggles, re-read at each watch start.
+        // filtered by the "Apps to Watch" toggles, which it reads on every poll.
         self.makeDetector = makeDetector ?? { [settings] in
             Self.defaultDetector(settings: settings)
         }
@@ -255,10 +259,8 @@ final class WatchingController {
                 syncEngines?()
                 pipeline.rebuild()
 
-                let detector = makeDetector()
-
                 let loop = WatchLoop(
-                    detector: detector,
+                    detector: makeDetector(),
                     recorderFactory: makeRecorderFactory(),
                     pipelineQueue: pipeline.queue,
                     pollInterval: settings.pollInterval,
@@ -274,6 +276,7 @@ final class WatchingController {
                         .production(parent: pipeline.outputDirectory.resolve())
                     },
                     notifier: notifier,
+                    consentPolicy: takeConsentPolicyToRestore(),
                     denyListStore: ConsentDenyListStore(settings: settings),
                     unfinishedWork: unfinishedRecordingWork,
                 )
@@ -315,7 +318,7 @@ final class WatchingController {
     /// health check ran before it and nothing else would correct it until the
     /// next activation. `isJustRefused` for a refusal that is news.
     ///
-    /// Not with "No Microphone": the start does without it and says nothing, so
+    /// Not with "No microphone": the start does without it and says nothing, so
     /// a refusal stored here would be known without anyone having been told, and
     /// the next check, and the start after the setting is off, would stay silent.
     private func askForMicrophone() async -> (isGranted: Bool, isJustRefused: Bool) {
@@ -325,7 +328,7 @@ final class WatchingController {
 
     /// The one notice a manual recording starts with. Without access to the
     /// microphone it says so every time: nothing in the recording itself tells
-    /// that one side is missing. Not with "No Microphone", which is a choice.
+    /// that one side is missing. Not with "No microphone", which is a choice.
     private func reportManualRecording(of request: ManualRecordingRequest, title: String, micIsGranted: Bool) {
         if case .app = request, !micIsGranted, !settings.noMic {
             notifier.notify(
@@ -374,7 +377,7 @@ final class WatchingController {
     /// sit unanswered behind other windows for as long as nobody looks. Awaiting
     /// its value directly would hold an HTTP handler and its connection open for
     /// exactly that long — the leak `joinStart` above exists to prevent. The task
-    /// clears `manualStartTask` in its own `defer`, so polling that is polling
+    /// clears `manualStartTask` once it has its result, so polling that is polling
     /// its completion, and giving up here does not cancel a start the user may
     /// still be about to answer.
     func joinManualStart() async -> Bool {
@@ -427,7 +430,7 @@ final class WatchingController {
     /// Record the system microphone with no app audio, for a meeting happening
     /// in the room (issue #633). Same ownership rules as the app path.
     ///
-    /// Refused outright while "No Microphone (app audio only)" is set. The menu
+    /// Refused outright while "No microphone (app audio only)" is set. The menu
     /// disables the item for the same reason, but a disabled control cannot be
     /// the enforcement: every other entry point onto this path (the automation
     /// API, a future shortcut) would otherwise record the one thing that setting
@@ -437,7 +440,7 @@ final class WatchingController {
         beginManualRecording(.microphone)
     }
 
-    /// Whether No Microphone rules `request` out, telling the user when it does.
+    /// Whether No microphone rules `request` out, telling the user when it does.
     private func refusedByNoMicSetting(_ request: ManualRecordingRequest) -> Bool {
         guard case .microphone = request, settings.noMic else { return false }
         notifier.notify(
@@ -466,9 +469,14 @@ final class WatchingController {
         // The picker disables Start for the same reason, but it cannot be the
         // enforcement: a recording can begin between opening it and pressing.
         guard watchLoop?.isManualRecording != true else { return nil }
+        // A watch start still waiting for the microphone's answer gives way to
+        // this one, so it is ended by it just like a running loop.
+        watchingToRestore = startTask == nil ? nil : watchingToRestore ?? BrowserConsentPolicy()
         let task = Task { @MainActor in
-            defer { manualStartTask = nil }
-            return await performManualRecording(request)
+            let result = await performManualRecording(request)
+            manualStartTask = nil
+            await restoreWatching(after: result)
+            return result
         }
         // Assigned after construction, not inline: the body is `@MainActor` and
         // so is this, so it cannot run before we return, and the field is set
@@ -503,6 +511,8 @@ final class WatchingController {
                 )
                 return .blockedByActiveRecording
             }
+            // Read before the stop, which answers an open prompt with no.
+            watchingToRestore = loop.consentPolicy
             loop.stop()
             watchLoop = nil
         }
@@ -511,7 +521,7 @@ final class WatchingController {
         // reads the health below.
         let micIsGranted = await askForMicrophone().isGranted
         guard !isQuitting else { return .failed }
-        // The callers checked this before the wait; No Microphone may have been
+        // The callers checked this before the wait; No microphone may have been
         // picked while the permission dialog was open.
         if refusedByNoMicSetting(request) { return .permissionRefused }
 
@@ -549,10 +559,9 @@ final class WatchingController {
         // for manual recordings too.
         attachStateChangeHandler(to: loop, notifyOnRecording: false)
 
-        // Use cached health check result instead of live probe
-        if let health = permissions.health {
-            loop.permissionChecker = { health }
-        }
+        // The stored result, or the launch check that is still out, instead of
+        // a second one that would hold the recording up for as long again.
+        loop.permissionChecker = { [permissions] in await permissions.healthForStart() }
 
         do {
             switch request {

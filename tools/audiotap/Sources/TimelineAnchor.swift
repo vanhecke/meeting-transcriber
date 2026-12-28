@@ -15,23 +15,17 @@ import Foundation
 ///
 /// Survives restarts: it is anchored once and never reset, so
 /// the gap between the last pre-restart buffer and the first post-restart buffer
-/// is bridged automatically. Not thread-safe. `silenceFramesBefore` runs in the
-/// capture callback. The calls from elsewhere, `anchorBeforeFirstBuffer` and
-/// `bridgeNextGap` on the main queue and the pending bridge on the restart
-/// queue, are made while a restart attempt is out, when no callback
-/// can reach the anchor: the outgoing engine was torn down and the new one's
-/// tap drops every buffer until the restart arbiter flips the phase to
-/// capturing, which happens after those calls and under the lock the callback
-/// reads the phase through, so the callback sees what they wrote. One window
-/// stays open: tearing the outgoing engine down does not wait for a callback
-/// that already passed its phase check, so that one buffer can still reach
-/// the anchor while a restart is starting, as it always could for the gap
-/// fill.
+/// is bridged automatically. Not thread-safe: the capture handler calls it
+/// under the lock it writes the track under (`TimelineBridgeGate`).
 struct TimelineAnchor {
     let rate: Int
     private var anchorHostSeconds: Double?
     private var framesWritten = 0
     private var bridgingNextGap = false
+    /// How much of the silence still owed was told of before: frames a failed
+    /// write lost, and gaps whose silence it did not take. The rest of what is
+    /// owed is a gap of the input that nobody has seen yet.
+    private(set) var framesNotWritten = 0
 
     /// Gaps beyond this are treated as a corrupt timestamp, not a real device
     /// outage: no silence is inserted (the write would be gigabytes of zeros on
@@ -56,9 +50,8 @@ struct TimelineAnchor {
     /// Anchor a track that has no buffer yet at `hostSeconds`, the moment its
     /// capture started, and bridge the wait for its first buffer. For a
     /// capture restarted before it ever delivered: anchored at that first
-    /// buffer instead, the track would begin however late the buffer came,
-    /// and a microphone delay past the mixer's 30 s clamp puts it early in
-    /// the mix by the rest. Returns whether it anchored, which it does only
+    /// buffer instead, the track would begin however late the buffer came.
+    /// Returns whether it anchored, which it does only
     /// before the first buffer.
     mutating func anchorBeforeFirstBuffer(atHostSeconds hostSeconds: Double) -> Bool {
         guard anchorHostSeconds == nil else { return false }
@@ -81,8 +74,23 @@ struct TimelineAnchor {
 
     /// Count `frames` of a pending bridge as written. The bridge stays
     /// pending for whatever is still owed, up to the next buffer's own time.
-    mutating func noteBridgeWritten(frames: Int) {
+    /// Returns how many of them are a gap of the input: what a failed write
+    /// left out came first and is made up for first.
+    @discardableResult
+    mutating func noteBridgeWritten(frames: Int) -> Int {
         framesWritten += frames
+        let madeUpFor = min(frames, framesNotWritten)
+        framesNotWritten -= madeUpFor
+        return frames - madeUpFor
+    }
+
+    /// `frames` that `silenceFramesBefore` counted did not reach the file. The
+    /// next buffer owes them as silence, however long the outage: the loss is
+    /// known, not read off a timestamp that may be corrupt, so no cap applies.
+    mutating func noteNotWritten(frames: Int) {
+        framesWritten -= frames
+        framesNotWritten += frames
+        bridgingNextGap = true
     }
 
     init(rate: Int) {
@@ -92,12 +100,14 @@ struct TimelineAnchor {
     /// Silent frames to insert before a buffer that presents at `hostSeconds`
     /// carrying `frameCount` frames, to keep the written stream aligned to
     /// wall-clock. The first call sets the anchor and inserts nothing. Never
-    /// negative — an early/jittered timestamp just appends.
+    /// negative — an early/jittered timestamp just appends. Includes what
+    /// `framesNotWritten` said before the call, and settles it.
     mutating func silenceFramesBefore(
         hostSeconds: Double,
         frameCount: Int,
         arrivedAt nowSeconds: Double = .infinity,
     ) -> Int {
+        framesNotWritten = 0
         guard let anchor = anchorHostSeconds else {
             anchorHostSeconds = hostSeconds
             framesWritten = frameCount

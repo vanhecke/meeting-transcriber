@@ -29,7 +29,7 @@ package struct OfflineDiarizerTuning: Equatable {
     /// it embeds. Measurements are in docs/architecture/diarization.md.
     static let defaults = Self(
         clusterThreshold: 0.6,
-        warmStartFa: 0.07,
+        warmStartFa: 0.1,
         warmStartFb: 0.8,
         minSegmentDurationSeconds: 0.0,
         excludeOverlap: true,
@@ -173,7 +173,7 @@ package final class FluidDiarizer: DiarizationProvider, @unchecked Sendable {
             }
 
             logger.warning(
-                "Diarization failed with speakers min=\(speakers.min ?? 0) max=\(speakers.max ?? 0), retrying with auto-detect: \(error.localizedDescription, privacy: .public)",
+                "Diarization failed with speakers min=\(speakers.min ?? 0) max=\(speakers.max ?? 0), retrying with auto-detect: \(error.logText, privacy: .public)",
             )
 
             try await offlineProcessor.prepare(speakers: .auto)

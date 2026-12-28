@@ -43,10 +43,12 @@ struct TranscriptionSettingsView: View {
 
     /// Also the variants `LegacyWhisperModelsState` may offer to remove from the
     /// old location: the picker has offered exactly these since the app first
-    /// downloaded into `Documents`.
+    /// downloaded into `Documents`. The first two are the same model: OpenAI's
+    /// `v20240930` release is Large V3 Turbo, and the `_turbo` ending names a
+    /// Core ML build of it. "Large V3" without Turbo is not offered.
     static let whisperKitModels: [(variant: String, label: String)] = [
         ("openai_whisper-large-v3-v20240930_turbo", "Large V3 Turbo (recommended)"),
-        ("openai_whisper-large-v3-v20240930", "Large V3"),
+        ("openai_whisper-large-v3-v20240930", "Large V3 Turbo (alternative build)"),
         ("openai_whisper-large-v2", "Large V2"),
         ("openai_whisper-small", "Small"),
         ("openai_whisper-base", "Base"),
@@ -55,22 +57,18 @@ struct TranscriptionSettingsView: View {
 
     var body: some View {
         Form {
+            RecordOnlyHint(settings: settings, tab: .transcription)
+
             transcriptionSection
             vocabularySection
-            legacyModelsSection
+            VoiceActivityDetectionSection(settings: settings)
+            ModelStorageSection(settings: settings, legacyModels: legacyModels)
         }
         .formStyle(.grouped)
         // On appear, and again whenever the model settings change, so the list
         // never offers what just became the selected or picked model.
         .onAppear { legacyModels?.paneAppeared() }
         .task(id: LegacyWhisperModelsState.ScopeInputs(settings)) { await legacyModels?.refresh() }
-    }
-
-    /// Last, so it moves no control the view tests reach by position.
-    @ViewBuilder private var legacyModelsSection: some View {
-        if let legacyModels {
-            LegacyWhisperModelsSection(state: legacyModels)
-        }
     }
 
     /// Each group of controls is a named property rather than inline in
@@ -81,27 +79,19 @@ struct TranscriptionSettingsView: View {
     /// some controls by their position in the section, so merging two of them
     /// into one property would move every control after it.
     private var transcriptionSection: some View {
-        Section("Transcription") {
+        Section(.transcription) {
             enginePicker
             whisperKitPickers
             parakeetOrCohereRows
             engineStatusView
-            Toggle("Unload models when idle", isOn: $settings.unloadModelsWhenIdle)
-                .accessibilityIdentifier(A11yID.unloadModelsWhenIdleToggle)
-                .help(
-                    "Free transcription model memory while waiting for meetings. "
-                        + "Models load automatically for processing; live captions keep the models they need.",
-                )
         }
-        .accessibilityIdentifier(A11yID.transcriptionSection)
-        .recordOnlyDisabled(settings.recordOnly)
         // Not while a removal runs: a model picked or loaded meanwhile could be
         // one whose old copy is on its way to the Trash.
         .disabled(legacyModels?.isRemoving == true)
     }
 
     private var enginePicker: some View {
-        Picker("Engine", selection: $settings.transcriptionEngine) {
+        SettingPicker(.transcriptionEngine, selection: $settings.transcriptionEngine) {
             ForEach(TranscriptionEngineSetting.availableCases, id: \.self) { engine in
                 Text(engine.label).tag(engine)
             }
@@ -113,7 +103,7 @@ struct TranscriptionSettingsView: View {
         if settings.transcriptionEngine == .whisperKit {
             whisperKitModelPicker
 
-            Picker("Language", selection: $settings.whisperLanguage) {
+            SettingPicker(.whisperKitLanguage, selection: $settings.whisperLanguage) {
                 ForEach(PickerLanguages.whisperKit, id: \.code) { lang in
                     Text(lang.label).tag(lang.code)
                 }
@@ -125,13 +115,12 @@ struct TranscriptionSettingsView: View {
     /// this body rather than `whisperKitPickers`.
     @ViewBuilder
     private var whisperKitModelPicker: some View { // swiftlint:disable:this attributes
-        Picker("Model", selection: whisperKitModelPickerSelection) {
+        SettingPicker(.whisperKitModel, selection: whisperKitModelPickerSelection) {
             ForEach(Self.whisperKitModels, id: \.variant) { model in
                 Text(model.label).tag(model.variant)
             }
             Text("Custom model\u{2026}").tag(Self.customModelTag)
         }
-        .accessibilityIdentifier(A11yID.whisperKitModelPicker)
 
         if settings.whisperKitCustomModelEnabled {
             customWhisperKitModelFields
@@ -170,24 +159,26 @@ struct TranscriptionSettingsView: View {
     @ViewBuilder private var customWhisperKitModelFields: some View {
         let drafts = Bindable(customModelDrafts)
         DraftTextField(
-            "Hugging Face repository",
+            SettingID.whisperKitCustomRepo.name,
             value: settings.whisperKitCustomRepo,
             draft: drafts.repo,
             prompt: Text("owner/name"),
         ) { settings.whisperKitCustomRepo = $0 }
             .textFieldStyle(.roundedBorder)
             .accessibilityIdentifier(A11yID.whisperKitCustomRepoField)
+            .settingRow(.whisperKitCustomRepo)
         DraftTextField(
-            "Variant",
+            SettingID.whisperKitCustomVariant.name,
             value: settings.whisperKitCustomVariant,
             draft: drafts.variant,
             prompt: Text("folder in the repository"),
         ) { settings.whisperKitCustomVariant = $0 }
             .textFieldStyle(.roundedBorder)
             .accessibilityIdentifier(A11yID.whisperKitCustomVariantField)
+            .settingRow(.whisperKitCustomVariant)
         HStack {
             DraftTextField(
-                "Or model folder",
+                SettingID.whisperKitCustomModelFolder.name,
                 value: settings.whisperKitCustomModelFolderPath,
                 draft: drafts.folder,
             ) { settings.setWhisperKitCustomModelFolderPath($0) }
@@ -202,12 +193,15 @@ struct TranscriptionSettingsView: View {
                     customModelDrafts.chooseFolder(url, in: settings)
                 }
             }
+            .accessibilityIdentifier(A11yID.whisperKitCustomModelFolderChooseButton)
             Button("Clear") {
                 customModelDrafts.clearFolder(in: settings)
             }
             .disabled(settings.whisperKitCustomModelFolderPath.isEmpty)
+            .accessibilityIdentifier(A11yID.whisperKitCustomModelFolderClearButton)
         }
         .help(Self.customModelFolderHelpText)
+        .settingRow(.whisperKitCustomModelFolder)
         Text(settings.whisperKitCustomModelValidation.message)
             .font(.caption)
             .foregroundStyle(.secondary)
@@ -273,6 +267,7 @@ struct TranscriptionSettingsView: View {
                 }
                 Task { await engine.loadModel() }
             }
+            .accessibilityIdentifier(A11yID.loadModelButton)
         }
 
         // Why the last load failed, next to the state it explains. The engine keeps
@@ -291,28 +286,25 @@ struct TranscriptionSettingsView: View {
 /// the type-length limit.
 extension TranscriptionSettingsView {
     private var vocabularySection: some View {
-        Section("Vocabulary") {
+        Section(.vocabulary) {
             customVocabularyToggle
             customVocabularyFileRows
-            terminologyRulesEditor
+            terminologyRules
         }
-        .accessibilityIdentifier(A11yID.vocabularySection)
-        .recordOnlyDisabled(settings.recordOnly)
     }
 
     /// WhisperKit's help adds the experimental warning: it is the engine where the
     /// vocabulary can cost completeness.
     private var customVocabularyToggle: some View {
         HelpfulToggle(
-            title: "Use custom vocabulary",
+            .customVocabulary,
             help: settings.transcriptionEngine == .whisperKit
                 ? SettingsHelp.customVocabularyWhisperKit
                 : SettingsHelp.customVocabulary,
             isOn: $settings.customVocabularyEnabled,
         )
-        .accessibilityIdentifier(A11yID.customVocabularyToggle)
         // The stored choice stays for the engines that read the file.
-        .disabled(!settings.transcriptionEngine.supportsCustomVocabulary)
+        .rowDisabled(!settings.transcriptionEngine.supportsCustomVocabulary)
     }
 
     /// Hidden while the switch is off, since no engine reads the file then.
@@ -327,14 +319,14 @@ extension TranscriptionSettingsView {
         }
         if settings.customVocabularyEnabled {
             customVocabularyRow
-                .disabled(!settings.transcriptionEngine.supportsCustomVocabulary)
+                .rowDisabled(!settings.transcriptionEngine.supportsCustomVocabulary)
             customVocabularyValidation
         }
     }
 
     private var customVocabularyRow: some View {
         HStack {
-            TextField("Custom vocabulary file", text: Binding(
+            TextField(SettingID.customVocabularyFile.name, text: Binding(
                 get: { settings.customVocabularyPath },
                 set: { settings.setCustomVocabularyPath($0) },
             ))
@@ -348,8 +340,10 @@ extension TranscriptionSettingsView {
                     settings.setCustomVocabularyFile(url)
                 }
             }
+            .accessibilityIdentifier(A11yID.customVocabularyChooseButton)
         }
         .help(Self.vocabularyHelpText(for: settings.transcriptionEngine))
+        .settingRow(.customVocabularyFile)
     }
 
     private var customVocabularyValidation: some View {
@@ -366,31 +360,41 @@ extension TranscriptionSettingsView {
 // MARK: - Terminology rules
 
 private extension TranscriptionSettingsView {
+    /// Checked with the pane and not with the rows: a closed group has to know
+    /// that its rules file went missing in order to open.
+    var terminologyRules: some View {
+        SettingsFoldRows(
+            fold: .preferredSpellings, settings: settings,
+            needsAttention: settings.terminologyRulesValidation.needsAttention,
+        ) { terminologyRulesEditor }
+            .onAppear { settings.refreshTerminologyRulesValidation() }
+            .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+                settings.refreshTerminologyRulesValidation()
+            }
+    }
+
     var terminologyRulesEditor: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text("Canonical terminology")
+            Text(.terminologyRules)
             terminologyRulesFileRow
             terminologyRulesSource
             Text(
-                "Applied to saved transcripts after ASR. One rule per line: "
-                    + "Canonical spelling => spoken variant | another variant. "
-                    + "Rules only replace whole words or phrases.",
+                "Corrects saved transcripts. One rule per line: "
+                    + "Preferred spelling => heard variant | another variant. "
+                    + "Only whole words or phrases are replaced.",
             )
             .font(.caption)
             .foregroundStyle(.secondary)
             Text(settings.terminologyRulesValidation.message)
                 .font(.caption)
                 .foregroundStyle(.secondary)
-                .onAppear { settings.refreshTerminologyRulesValidation() }
-                .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-                    settings.refreshTerminologyRulesValidation()
-                }
         }
+        .settingRow(.terminologyRules)
     }
 
     var terminologyRulesFileRow: some View {
         HStack {
-            TextField("Terminology rules file (optional)", text: Binding(
+            TextField("Spelling rules file (optional)", text: Binding(
                 get: { settings.terminologyRulesFilePath },
                 set: { settings.setTerminologyRulesFilePath($0) },
             ))
@@ -404,6 +408,7 @@ private extension TranscriptionSettingsView {
                     settings.setTerminologyRulesFile(url)
                 }
             }
+            .accessibilityIdentifier(A11yID.terminologyRulesFileChooseButton)
         }
         .help("When a file is set, its rules are used instead of the text area and are read again at the start of each job.")
     }

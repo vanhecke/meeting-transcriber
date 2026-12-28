@@ -1,4 +1,5 @@
 import Audio
+import Automation
 import Core
 
 // swiftlint:disable file_length
@@ -59,12 +60,24 @@ final class PipelineController {
     /// "Export Combined Recording"; here so an export outlives the Settings
     /// window it was started from.
     let combinedRecordingExport: CombinedRecordingExport
+    #if !APPSTORE
+        /// Starts the user's hooks. One for the app's life, so that what waits
+        /// and what failed survives a rebuild of the queue.
+        let hooks: HookDispatcher
+        /// Finished recordings whose hooks have not all been started; a quit
+        /// waits for them.
+        let recordingHooks = UnfinishedWork()
+        let hookJobListWait: Duration
+        /// The Hooks section of Settings. One instance, so that an open question
+        /// survives the Settings scene being rebuilt.
+        @ObservationIgnored private(set) lazy var hooksSettings = HooksSettingsModel(settings: settings, dispatcher: hooks)
+    #endif
     /// The launch probe and the run after it (`startRecordingCompaction`),
     /// kept so a caller that needs that run over can wait for it, as the
     /// queue keeps `lastRecordingRelocation`. It opens and closes the output
     /// folder's scope once.
     @ObservationIgnored private(set) var compactionLaunch: Task<Void, Never>?
-    /// The "Compress Existing Recordings" rows in Settings → Output, on this
+    /// The "Compress Existing Recordings" rows in Settings → Recordings, on this
     /// compactor. One instance, so the confirmation survives the Settings
     /// scene being rebuilt.
     @ObservationIgnored private(set) lazy var existingRecordingsCompression = CompressExistingRecordingsState(pipeline: self)
@@ -107,6 +120,15 @@ final class PipelineController {
         /// environment's folders. A test passes one wired to mocks, so the
         /// controller never holds a queue the test did not choose.
         var initialQueue: PipelineQueue?
+        #if !APPSTORE
+            /// How a hook is run; a test passes programs that never start one.
+            var runHook = HookDispatcher.runProgram
+            /// At launch, off the main actor, with the user's temporary folder.
+            var removeAbandonedHookFolders: @Sendable (URL) -> Void = HookRunner.removeAbandonedFolders(in:)
+            /// How long `recording.finished` waits for the job list to reach
+            /// the disk. Any healthy write takes milliseconds.
+            var hookJobListWait: Duration = .seconds(2)
+        #endif
     }
 
     @ObservationIgnored let queueEnvironment: QueueEnvironment
@@ -165,6 +187,10 @@ final class PipelineController {
             ?? PipelineQueue(
                 logDir: queueEnvironment.logDir, stagingDir: queueEnvironment.stagingDir,
             )
+        #if !APPSTORE
+            hookJobListWait = queueEnvironment.hookJobListWait
+            hooks = Self.makeHooks(settings: settings, notifier: notifier, run: queueEnvironment.runHook)
+        #endif
         recordingRetention = Self.makeRecordingRetention(
             logDir: queueEnvironment.logDir, settings: settings, notifier: notifier,
         )
@@ -180,6 +206,10 @@ final class PipelineController {
         observeOutputFolder()
         startRecordingRetention()
         compactionLaunch = startRecordingCompaction()
+        #if !APPSTORE
+            let removeAbandonedHookFolders = queueEnvironment.removeAbandonedHookFolders
+            Task.detached(priority: .utility) { removeAbandonedHookFolders(FileManager.default.temporaryDirectory) }
+        #endif
     }
 
     // MARK: - Queue lifecycle
@@ -352,7 +382,7 @@ final class PipelineController {
             stagingDir: queueEnvironment.stagingDir,
             diarizeEnabled: settings.diarize,
             staleNamingMaxAge: { [settings] in settings.staleNamingTimeout.maxAge },
-            echoDedupEnabled: settings.echoDedupEnabled,
+            echoDedupEnabled: { [settings] in settings.echoDedupEnabled },
             echoCancellationEnabled: { [settings] in settings.echoCancellationEnabled },
             autoOpenSpeakerNaming: { [settings] in settings.autoOpenSpeakerNaming },
             speakerRange: settings.speakerRange,
@@ -423,9 +453,7 @@ final class PipelineController {
 
         case .openAICompatible:
             OpenAIProtocolGenerator(
-                endpoint: URL(string: settings.openAIEndpoint)
-                    // swiftlint:disable:next force_unwrapping
-                    ?? URL(string: AppSettings.defaultOpenAIEndpoint)!,
+                endpoint: settings.usedOpenAIEndpoint,
                 model: settings.openAIModel,
                 language: settings.protocolLanguage,
                 apiKey: settings.openAIAPIKey.isEmpty ? nil : settings.openAIAPIKey,
@@ -442,6 +470,10 @@ final class PipelineController {
 
     func configureCallbacks(on target: PipelineQueue? = nil) {
         let queue = target ?? queue
+        #if !APPSTORE
+            queue.onNotesFinished = { [hooks] in hooks.send(HookPayload($0)) }
+            queue.wantsFinishedNotes = { [hooks] in hooks.hasSubscriber(for: .notesFinished) }
+        #endif
         queue.onNotionExportFinished = { [notifier] in notifier.notifyNotionExport(job: $0, failureReason: $1) }
         queue.onJobStateChange = { [notifier, settings] job, _, newState in
             switch newState {
@@ -508,7 +540,7 @@ final class PipelineController {
             )
             let title = sidecar?.title ?? group.stem
             let appName = sidecar?.appName ?? "File"
-            let micDelay = sidecar?.micDelaySeconds ?? 0
+            let micDelay = sidecar?.usableMicDelay(app: group.app, mic: group.mic) ?? 0
             let participants = sidecar?.participants ?? []
 
             // For paired groups: pass `group.mix` directly (nil when only app+mic

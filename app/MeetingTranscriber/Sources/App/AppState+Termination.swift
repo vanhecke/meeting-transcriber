@@ -3,7 +3,8 @@
 // a loop or a queue earlier, so it follows whichever ones exist by then.
 extension AppState: AppTerminating {
     var hasWorkBeforeQuit: Bool {
-        watching.hasWorkBeforeQuit || pipeline.hasPendingSnapshotWrites || standaloneCaptions.holdsCaptions
+        watching.hasWorkBeforeQuit || pipeline.hasPendingSnapshotWrites || pipeline.hasRecordingHooksToStart
+            || standaloneCaptions.holdsCaptions
     }
 
     func finishRecordingBeforeQuit() async {
@@ -13,6 +14,9 @@ extension AppState: AppTerminating {
         await captions.value
         // Their caption flush may have begun after the watching finish waited for transcript ends.
         await liveTranscription.transcriptEnds.waitForAll()
+        // Last, since it needs no waiting to happen: when the budget runs out
+        // before, the start still comes if the process lives long enough.
+        await pipeline.awaitRecordingHookStarts()
     }
 
     func flushSnapshotsBeforeQuit() async {
@@ -20,8 +24,15 @@ extension AppState: AppTerminating {
     }
 
     func tearDownBeforeExit() {
+        idleSleepGuard.stop()
         // What the quit's budget did not let finish: an `end` now, so a reader stops.
         liveTranscription.endTranscriptsNow()
+        #if !APPSTORE
+            pipeline.hooks.dropWaiting()
+        #endif
         stopPersistentLogStreamer()
+        // Last: while macOS asks the user about the key, this waits, up to its
+        // limit. A second of that is left to a pane that still has one to hand over.
+        settings.finishSavingAPIKeysBeforeQuit(reserve: 1)
     }
 }

@@ -76,7 +76,7 @@ final class DualSourceRecorderLifecycleTests: XCTestCase {
         XCTAssertTrue(configuration.pids.isEmpty)
     }
 
-    /// The mirror image: "No Microphone" opens the tap and no mic track.
+    /// The mirror image: "No microphone" opens the tap and no mic track.
     func testAnAppOnlyRecordingOpensNoMicrophone() throws {
         let dir = try makeTempDirectory(prefix: "lifecycle_app_only")
         let (recorder, session) = makeRecorder(dir: dir)
@@ -115,6 +115,44 @@ final class DualSourceRecorderLifecycleTests: XCTestCase {
         let configuration = try XCTUnwrap(session.lastConfiguration)
         XCTAssertEqual(configuration.pids, [42, 200])
         XCTAssertEqual(configuration.droppedHelpers, leftOut)
+    }
+
+    /// The process that carries the app's calls reaches the capture as a
+    /// bundle ID, for it to look up at each tap it builds (issue #1148).
+    func testTheCallAudioProcessReachesTheCapture() throws {
+        let dir = try makeTempDirectory(prefix: "lifecycle_call_audio")
+        let session = FakeCaptureSession()
+        let recorder = DualSourceRecorder(
+            recordingsDir: dir,
+            makeCaptureSession: { configuration in
+                session.lastConfiguration = configuration
+                return session
+            },
+            selectTapPIDs: { .init(kept: [$0], callAudioBundleIDs: ["com.example.daemon"]) },
+        )
+
+        try recorder.start(source: .appOnly(pid: 42))
+
+        XCTAssertEqual(session.lastConfiguration?.callAudioBundleIDs, ["com.example.daemon"])
+    }
+
+    /// The warning tells the user which app to record instead (issue #1148),
+    /// so a process that belongs to no app gives none, except the daemon whose
+    /// apps are known.
+    func testTheRecorderNamesTheOtherAppInACall() throws {
+        let dir = try makeTempDirectory(prefix: "lifecycle_missed_call")
+        let (recorder, session) = makeRecorder(dir: dir)
+        let nameless = UntappedCall(appName: nil, bundleID: "com.example.daemon")
+        session.appUntappedCalls = [nameless, UntappedCall(appName: "Caller", bundleID: nil)]
+        XCTAssertNil(recorder.otherAppInCall, "no session yet")
+
+        try recorder.start(source: .micOnly)
+
+        XCTAssertEqual(recorder.otherAppInCall, "Caller")
+        session.appUntappedCalls = [UntappedCall(appName: nil, bundleID: "com.apple.avconferenced")]
+        XCTAssertEqual(recorder.otherAppInCall, "Phone or FaceTime")
+        session.appUntappedCalls = [nameless, UntappedCall(appName: nil, bundleID: nil)]
+        XCTAssertNil(recorder.otherAppInCall)
     }
 
     /// A start that threw before capture opened is not an interrupted
@@ -307,8 +345,11 @@ final class DualSourceRecorderLifecycleTests: XCTestCase {
         // Differs from `micCaptureGaveUp` on purpose, so a forwarder reading
         // the give-up under this name fails.
         session.micCaptureStartTimedOut = true
+        session.appCaptureStartFailure = .noAnswer
         session.appSilentTrackWatchdogGaveUp = true
         session.micDeliveryUnrecovered = true
+        session.appWriteFailure = .diskFull
+        session.micWriteFailure = .other
         session.appCarriesOnlyNoiseFloor = true
         session.appSignalAges = ChannelSignalAges(secondsSinceLastBuffer: 1, secondsSinceLastEnergy: 2)
         session.micSignalAges = ChannelSignalAges(secondsSinceLastBuffer: 3, secondsSinceLastEnergy: 4)
@@ -320,9 +361,12 @@ final class DualSourceRecorderLifecycleTests: XCTestCase {
         XCTAssertEqual(recorder.micLevelDBFS, -120, accuracy: 0.001)
         XCTAssertFalse(recorder.appCaptureGaveUp)
         XCTAssertFalse(recorder.micCaptureGaveUp)
+        XCTAssertNil(recorder.appCaptureStartFailure)
         XCTAssertFalse(recorder.micCaptureStartTimedOut)
         XCTAssertFalse(recorder.appSilentTrackWatchdogGaveUp)
         XCTAssertFalse(recorder.micDeliveryUnrecovered)
+        XCTAssertNil(recorder.appWriteFailure)
+        XCTAssertNil(recorder.micWriteFailure)
         XCTAssertFalse(recorder.appCarriesOnlyNoiseFloor)
         // Never opened, not "opened and long silent": the fault monitor reads
         // the two apart, so the no-session answer has to be the absent one.
@@ -336,10 +380,13 @@ final class DualSourceRecorderLifecycleTests: XCTestCase {
         XCTAssertTrue(recorder.appCaptureGaveUp)
         XCTAssertFalse(recorder.micCaptureGaveUp)
         XCTAssertTrue(recorder.micCaptureStartTimedOut)
+        XCTAssertEqual(recorder.appCaptureStartFailure, .noAnswer)
         XCTAssertTrue(recorder.appSilentTrackWatchdogGaveUp)
         // The only true microphone flag besides the timeout, so a forwarder
         // reading another flag under this name fails.
         XCTAssertTrue(recorder.micDeliveryUnrecovered)
+        XCTAssertEqual(recorder.appWriteFailure, .diskFull)
+        XCTAssertEqual(recorder.micWriteFailure, .other)
         // Its own flag, not the give-up one read under another name.
         session.appCaptureGaveUp = false
         XCTAssertTrue(recorder.appSilentTrackWatchdogGaveUp)

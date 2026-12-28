@@ -61,11 +61,7 @@ extension PipelineQueue {
         do {
             report = try await canceller.cancelEcho(
                 micURL: micURL, referenceURL: appURL, outputURL: staged,
-                // Clamped exactly as the detector and the mix clamp it, and for
-                // the same reason: a device switch mid-recording can reset one
-                // source's first-frame timestamp, and an absurd lead would seek
-                // the reference past the end of itself.
-                referenceLead: AudioMixer.clampMicDelay(micDelay),
+                referenceLead: micDelay,
             )
         } catch is CancellationError {
             try? FileManager.default.removeItem(at: staged)
@@ -77,7 +73,7 @@ extension PipelineQueue {
         } catch {
             try? FileManager.default.removeItem(at: staged)
             logger.error(
-                "echo_cancel failed error=\(error.localizedDescription, privacy: .public)",
+                "echo_cancel failed error=\(error.logText, privacy: .public)",
             )
             addWarning(
                 id: jobID,
@@ -146,7 +142,7 @@ extension PipelineQueue {
     /// outcome than an echo left in.
     private func reportAdoptFailure(_ error: any Error, jobID: UUID) -> Bool {
         logger.error(
-            "echo_cancel adopt failed error=\(error.localizedDescription, privacy: .public)",
+            "echo_cancel adopt failed error=\(error.logText, privacy: .public)",
         )
         addWarning(
             id: jobID,

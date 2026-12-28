@@ -43,7 +43,7 @@ final class StandaloneCaptionsSettingsTests: XCTestCase {
             ),
             isRecording: { true },
             captionsAvailable: { available },
-            makeCaptureSession: { _ in throw RecorderError.unsupportedOS },
+            makeCaptureSession: { _ in throw RecorderError.noAudioData },
         )
     }
 
@@ -170,7 +170,7 @@ final class StandaloneCaptionsSettingsTests: XCTestCase {
         XCTAssertTrue(settings.standaloneCaptionsIncludeMic)
     }
 
-    /// The source rows stay enabled with captions off; only No Microphone disables the mic row.
+    /// The source rows stay enabled with captions off; only No microphone disables the mic row.
     func testSourceRowsStayEnabledWithCaptionsOff() throws {
         let settings = AppSettings(defaults: defaults)
         let source = try makeSourceView(settings).inspect()
@@ -206,18 +206,23 @@ final class StandaloneCaptionsSettingsTests: XCTestCase {
         }
     }
 
+    /// The text quotes the picker and its entry, which are named elsewhere.
+    func testTheNoteNamesTheChoiceTheAppIsFor() {
+        XCTAssertTrue(StandaloneCaptionsSourceSettings.note.contains("\(SettingID.captionMode.name) set to \(CaptionMode.always.label)"))
+    }
+
     /// Live captions have their own tab, so the Transcription tab no longer holds them.
     func testCaptionsHaveTheirOwnTab() throws {
         let settings = makeSettings()
         let window = SettingsView(
-            settings: settings, whisperKitEngine: WhisperKitEngine(), parakeetEngine: ParakeetEngine(),
+            settings: settings, navigator: SettingsNavigator(), whisperKitEngine: WhisperKitEngine(), parakeetEngine: ParakeetEngine(),
             cohereEngine: CohereEngine(), recognitionStatsLog: RecognitionStatsLog(), stageTimingLog: StageTimingLog(),
-        )
+        ) { _ in nil }
         let transcription = TranscriptionSettingsView(
             settings: settings, whisperKitEngine: WhisperKitEngine(), parakeetEngine: ParakeetEngine(),
         )
 
-        XCTAssertNoThrow(try window.inspect().find(viewWithAccessibilityIdentifier: A11yID.settingsTab("captions")))
+        XCTAssertNoThrow(try window.inspect().find(viewWithAccessibilityIdentifier: A11yID.settingsTab(.captions)))
         XCTAssertNoThrow(try window.detailView(for: .captions).inspect().find(viewWithAccessibilityIdentifier: A11yID.captionModePicker))
         XCTAssertThrowsError(try transcription.inspect().find(viewWithAccessibilityIdentifier: A11yID.captionModePicker))
     }
@@ -300,7 +305,7 @@ final class StandaloneCaptionsSettingsTests: XCTestCase {
             onProcessFiles: {}, onDismissJob: { _ in }, onQuit: {},
         )
         sut.standaloneCaptions = StandaloneCaptionsMenuItem(isOn: true)
-        sut.onToggleStandaloneCaptions = { toggles += 1 }
+        sut.onToggleLiveCaptions = { toggles += 1 }
 
         let body = try sut.inspect()
         try body.find(viewWithAccessibilityIdentifier: A11yID.menuStandaloneCaptionsToggle).button().tap()

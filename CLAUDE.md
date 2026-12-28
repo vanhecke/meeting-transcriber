@@ -45,9 +45,10 @@ bash scripts/tests/test_test_shards.sh
 # Release build, which reports Sendable errors a debug build accepts; --with-appstore adds the other variant
 ./scripts/pre-push.sh
 
-# Thread and address sanitizer, after concurrency or C-bridging changes (minutes each)
-cd app/MeetingTranscriber && CFFIXED_USER_HOME="$HOME/Library/Caches/MeetingTranscriber-tests" swift test --parallel --skip ModelPreloadTests --sanitize=thread
-cd app/MeetingTranscriber && CFFIXED_USER_HOME="$HOME/Library/Caches/MeetingTranscriber-tests" swift test --parallel --skip ModelPreloadTests --sanitize=address
+# Thread and address sanitizer, after concurrency or C-bridging changes (minutes each).
+# For tools/audiotap: the same from that folder, without --skip
+cd app/MeetingTranscriber && swift build --build-tests --sanitize=thread && CFFIXED_USER_HOME="$HOME/Library/Caches/MeetingTranscriber-tests" ../../scripts/ci/test-shards.sh run --shards 8 --sanitize thread --skip ModelPreloadTests
+cd app/MeetingTranscriber && swift build --build-tests --sanitize=address && CFFIXED_USER_HOME="$HOME/Library/Caches/MeetingTranscriber-tests" ../../scripts/ci/test-shards.sh run --shards 8 --sanitize address --skip ModelPreloadTests
 
 # Accuracy of transcription and diarization on the fixtures: after changing a model, threshold or parameter there.
 # Loads the large models. CI runs the full comparison after the merge and nightly; the
@@ -103,7 +104,8 @@ Read the matching doc before changing or debugging that area. Each holds the are
 - `docs/architecture/transcription.md`: read before adding any WhisperKit call, which must pass `downloadBase`, or the model lands in `~/Documents`, which iCloud can sync (issue #640); ASR engines, WhisperKit model storage and custom models, vocabulary, live captions, VAD
 - `docs/architecture/diarization.md`: diarizer modes, dual-track merging, speaker matching and voice profiles
 - `docs/architecture/echo.md`: echo bleed detection, transcript dedup, embedding quarantine, LocalVQE cancellation
-- `docs/architecture/pipeline.md`: `PipelineQueue` and concurrency, audio import and relocation, job restore, protocol generation, record-only mode, output folders
+- `docs/architecture/pipeline.md`: `PipelineQueue` and concurrency, keeping the Mac awake, audio import and relocation, job restore, protocol generation, record-only mode, output folders
+- `docs/architecture/hooks.md`: the programs a user can have started when a recording is finished or notes are saved: before changing `HookPayload` or a sample in `docs/hooks/`, both a public contract, or how and when such a program is started
 - `docs/architecture/permissions-lifecycle.md`: permission health checks and probes, unclean-exit detection
 - `docs/architecture/build-variants.md`: before touching code under `#if APPSTORE` or `#if !APPSTORE`, entitlements, a private symbol or a `Process()` call
 - `docs/architecture/debug-rpc.md`: `DebugRPCServer`, its debug endpoints and auth (the `/v1` contract is in `docs/automation-api.md`)
@@ -111,7 +113,7 @@ Read the matching doc before changing or debugging that area. Each holds the are
 - `docs/architecture/diagnostics.md`: reading or adding log lines, triaging a silent-track report
 - `docs/architecture/e2e-bt-headset.md`: the Bluetooth headset E2E rig, what runs where and over which link, before changing `e2e-bt-headset.yml`, `scripts/e2e-bt-headset.sh` or `scripts/lib/bt-headset.sh`
 - `docs/architecture-macos.md`: overview of source files, layers, state machine, data flow and settings UI
-- `docs/automation-api.md`: the `/v1` API reference; `docs/stream-deck.md`: Stream Deck and hotkey control; `docs/live-transcript.md`: the live transcript file format, a versioned contract for readers
+- `docs/automation-api.md`: the `/v1` API reference; `docs/stream-deck.md`: Stream Deck and hotkey control; `docs/live-transcript.md`: the live transcript file format, a versioned contract for readers; `docs/hooks.md`: what a hook gets, for its authors
 
 Two more guides are kept as skills. Claude Code loads them by name; with any other assistant, open the file:
 
@@ -129,7 +131,7 @@ Two more guides are kept as skills. Claude Code loads them by name; with any oth
 
 ## Critical Notes
 
-- The app needs macOS 14.2 or later, because of the app-audio tap (`CATapDescription`).
+- The app needs macOS 14.2 or later, because of the app-audio tap (`CATapDescription`). `LSMinimumSystemVersion` in `Info.plist` states it; `scripts/tests/test_minimum_macos.sh` keeps the package manifests, the Casks and the release notes in step, not the README and `site/`.
 - **Meeting detection needs no Screen Recording.** The watch loop uses `CompositeMeetingDetector` over `PowerAssertionDetector` (IOKit power assertions) and `MicInputDetector` (Core Audio process objects), and neither reads window titles. The grant only gives the real meeting *title* (`CGWindowListCopyWindowInfo`) instead of a placeholder, and it is a fallback for the audio tap (next item). The window-title `MeetingDetector`, which would need it, is not the production detector (issue #562).
 - **The app-audio tap fails silently without permission.** It needs the "Audio Recording" grant (`NSAudioCaptureUsageDescription`) or, as a fallback, Screen Recording. With neither, the tap returns `noErr` and captures silence, with no error and nothing logged (issue #524, measured on macOS 26). So a silent app track on a fresh build is first a question of permissions.
 - FluidAudio diarization models are downloaded on first use (about 50 MB); the Nemotron 3 mode adds about 200 MB.

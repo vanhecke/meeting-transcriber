@@ -7,25 +7,21 @@ import Foundation
 /// that class, not part of what the capture library offers: the library's own
 /// tests drive `AppAudioCapture` and `MicCaptureHandler` directly and need no
 /// seam over the session.
-///
-/// Separately, it is deliberately *not* `@available`-gated even though its only
-/// production conformer is. The OS floor belongs to the hardware, so it is
-/// stated once, in `LiveCaptureSession.make`, where the compiler enforces it.
-/// Gating the role instead would put an `@available` type back into
-/// `DualSourceRecorder`'s stored properties — exactly what the type-erased
-/// `AnyObject` storage there used to be working around — and would also let a
-/// caller on 14.0 declare an `any AudioCapturing` it could never obtain.
 package protocol AudioCapturing: AnyObject {
     func start() throws
     func stop() -> AudioCaptureResult
     var appLevelDBFS: Double { get }
     var micLevelDBFS: Double { get }
     var appCaptureGaveUp: Bool { get }
+    var appCaptureStartFailure: AppStartFailure? { get }
     var micCaptureGaveUp: Bool { get }
     var micCaptureStartTimedOut: Bool { get }
     var appSilentTrackWatchdogGaveUp: Bool { get }
     var micDeliveryUnrecovered: Bool { get }
+    var appWriteFailure: TrackWriteFailure? { get }
+    var micWriteFailure: TrackWriteFailure? { get }
     var appCarriesOnlyNoiseFloor: Bool { get }
+    var appUntappedCalls: [UntappedCall] { get }
     var micEnteredRawArrayState: Bool { get }
     var micOnRawArray: Bool { get }
     var micRawArrayBoosted: Bool { get }
@@ -63,7 +59,6 @@ extension AudioCapturing {
     }
 }
 
-@available(macOS 14.2, *)
 extension AudioCaptureSession: AudioCapturing {}
 
 /// Builds the capture session a recording runs on. Injected into
@@ -112,12 +107,7 @@ package enum LiveCaptureSession {
     }
 
     @MainActor
-    package static func make(_ configuration: AudioCaptureConfiguration) throws -> any AudioCapturing {
-        // The one place the 14.2 floor is stated, and the compiler requires it
-        // here: `AudioCaptureSession` is gated and this function is not. Every
-        // caller reaches a real session through here, so no copy of this check
-        // is needed anywhere else — and a copy elsewhere would be unenforced.
-        guard #available(macOS 14.2, *) else { throw RecorderError.unsupportedOS }
-        return AudioCaptureSession(configurationForThisBuild(configuration))
+    package static func make(_ configuration: AudioCaptureConfiguration) -> any AudioCapturing {
+        AudioCaptureSession(configurationForThisBuild(configuration))
     }
 }

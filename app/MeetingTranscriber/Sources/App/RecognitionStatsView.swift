@@ -1,4 +1,5 @@
 import AppKit
+import Core
 import SpeechProcessing
 import SwiftUI
 
@@ -9,9 +10,11 @@ struct RecognitionStatsView: View {
     @State private var aggregate: RecognitionStats.Aggregate?
     @State private var windowDays: WindowChoice = .thirty
 
+    private let settings: AppSettings
     private let log: RecognitionStatsLog
 
-    init(log: RecognitionStatsLog) {
+    init(settings: AppSettings, log: RecognitionStatsLog) {
+        self.settings = settings
         self.log = log
     }
 
@@ -27,37 +30,49 @@ struct RecognitionStatsView: View {
     }
 
     var body: some View {
-        Section("Recognition Stats") {
-            Picker("Window", selection: $windowDays) {
-                ForEach(WindowChoice.allCases) { choice in
-                    Text(choice.label).tag(choice)
-                }
-            }
-            .pickerStyle(.segmented)
+        Section(.recognitionStats) {
+            SettingsFoldRows(fold: .recognitionStats, settings: settings) {
+                // The log is read once somebody looks.
+                windowPicker
+                    .task(id: windowDays) { await reload() }
 
-            if let aggregate {
-                if aggregate.total > 0 {
-                    statsBody(aggregate)
+                if let aggregate {
+                    if aggregate.total > 0 {
+                        statsBody(aggregate)
+                    } else {
+                        Text("No data yet — confirm a meeting to start collecting.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
                 } else {
-                    Text("No data yet — confirm a meeting to start collecting.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                    ProgressView().frame(maxWidth: .infinity, alignment: .center)
                 }
-            } else {
-                ProgressView().frame(maxWidth: .infinity, alignment: .center)
-            }
 
-            HStack {
-                Button("Open Log Folder") {
-                    NSWorkspace.shared.activateFileViewerSelecting([RecognitionStatsLog.defaultPath])
-                }
-                Spacer()
-                Button("Reload") {
-                    Task { await reload() }
+                HStack {
+                    Button("Open Log Folder") {
+                        NSWorkspace.shared.activateFileViewerSelecting([RecognitionStatsLog.defaultPath])
+                    }
+                    .accessibilityIdentifier(A11yID.recognitionStatsLogFolderButton)
+                    Spacer()
+                    Button("Reload") {
+                        Task { await reload() }
+                    }
+                    .accessibilityIdentifier(A11yID.recognitionStatsReloadButton)
                 }
             }
         }
-        .task(id: windowDays) { await reload() }
+    }
+
+    /// Not a `SettingPicker`, which would draw these segments two points narrower.
+    private var windowPicker: some View {
+        Picker(SettingID.recognitionStats.name, selection: $windowDays) {
+            ForEach(WindowChoice.allCases) { choice in
+                Text(choice.label).tag(choice)
+            }
+        }
+        .pickerStyle(.segmented)
+        .accessibilityIdentifier(SettingID.recognitionStats.id)
+        .settingRow(.recognitionStats)
     }
 
     @ViewBuilder

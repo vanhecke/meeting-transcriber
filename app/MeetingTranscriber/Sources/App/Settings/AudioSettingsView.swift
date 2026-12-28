@@ -4,44 +4,52 @@ import SwiftUI
 
 struct AudioSettingsView: View {
     @Bindable var settings: AppSettings
+    /// Handed in by a test; the row makes its own.
+    var shortcutCapture: MicMuteHotkeyCapture?
     @State private var audioDevices: [(id: String, name: String)] = []
 
     var body: some View {
         Form {
-            Section("Microphone") {
-                Toggle("No Microphone (app audio only)", isOn: $settings.noMic)
+            RecordOnlyHint(settings: settings, tab: .audio)
 
-                if !settings.noMic {
-                    Picker("Microphone", selection: $settings.micDeviceUID) {
-                        Text("System Default").tag("")
-                        ForEach(audioDevices, id: \.id) { device in
-                            Text(device.name).tag(device.id)
-                        }
-                    }
-                    .onAppear { refreshAudioDevices() }
+            Section(.microphone) {
+                SettingToggle(.noMicrophone, isOn: $settings.noMic)
 
-                    Toggle("Start Recordings with Mic Muted", isOn: $settings.startRecordingsMicMuted)
-                        .accessibilityIdentifier(A11yID.startRecordingsMicMutedToggle)
-                        .help("Your voice stays out of app recordings until you unmute. Microphone-only recordings always start unmuted.")
-
-                    MicMuteHotkeyRow(hotkey: $settings.micMuteHotkey)
-
-                    HelpfulToggle(
-                        title: "Boost the built-in microphone when another app uses voice processing",
-                        help: SettingsHelp.boostQuietBuiltInMic,
-                        isOn: $settings.boostQuietBuiltInMic,
-                    )
-                    .accessibilityIdentifier(A11yID.boostQuietBuiltInMicToggle)
-                }
+                microphoneRows
+                    .rowDisabled(settings.noMic)
             }
-
-            VoiceActivityDetectionSection(settings: settings)
 
             EchoSection(settings: settings)
 
-            PerChannelIndicatorSection(settings: settings)
+            SilentCaptureSection(settings: settings)
         }
         .formStyle(.grouped)
+    }
+
+    @ViewBuilder private var microphoneRows: some View {
+        SettingPicker(.microphone, selection: $settings.micDeviceUID) {
+            Text("System Default").tag("")
+            ForEach(audioDevices, id: \.id) { device in
+                Text(device.name).tag(device.id)
+            }
+        }
+        .onAppear { refreshAudioDevices() }
+
+        SettingToggle(.startRecordingsMicMuted, isOn: $settings.startRecordingsMicMuted)
+            .help("Your voice stays out of app recordings until you unmute.")
+        // In view rather than in the tooltip: whoever relies on the switch has to know.
+        Text("Microphone-only recordings always start unmuted.")
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            .accessibilityIdentifier(A11yID.micOnlyStartsUnmutedNote)
+
+        MicMuteHotkeyRow(hotkey: $settings.micMuteHotkey, capture: shortcutCapture)
+
+        HelpfulToggle(
+            .boostQuietBuiltInMic,
+            help: SettingsHelp.boostQuietBuiltInMic,
+            isOn: $settings.boostQuietBuiltInMic,
+        )
     }
 
     private func refreshAudioDevices() {
@@ -54,103 +62,71 @@ struct AudioSettingsView: View {
     }
 }
 
-private struct VoiceActivityDetectionSection: View {
-    @Bindable var settings: AppSettings
-
-    var body: some View {
-        Section("Voice Activity Detection") {
-            HelpfulToggle(
-                title: "Voice Activity Detection (VAD)",
-                help: SettingsHelp.vad,
-                isOn: $settings.vadEnabled,
-            )
-
-            if settings.vadEnabled {
-                HStack {
-                    Text("Threshold:")
-                    Slider(value: $settings.vadThreshold, in: 0.3 ... 0.9, step: 0.05)
-                    Text(String(format: "%.2f", settings.vadThreshold))
-                        .monospacedDigit()
-                        .frame(width: 35)
-                }
-            }
-        }
-        .accessibilityIdentifier(A11yID.vadSection)
-        .recordOnlyDisabled(settings.recordOnly)
-    }
-}
-
-/// Its own section rather than a row inside the VAD one: the VAD threshold
-/// slider sits directly under whatever shares that section, and a threshold
-/// row reading as if it tuned the echo removal is exactly the knob this
-/// feature refuses to have.
+/// Away from every slider: a threshold row reading as if it tuned the echo
+/// removal is exactly the knob this feature refuses to have.
 private struct EchoSection: View {
     @Bindable var settings: AppSettings
 
     var body: some View {
-        Section("Echo") {
-            HelpfulToggle(
-                title: "Remove echoed remote speech from the microphone audio",
-                help: SettingsHelp.echoCancellation,
-                isOn: $settings.echoCancellationEnabled,
-            )
-            .accessibilityIdentifier(A11yID.echoCancellationToggle)
-
-            HelpfulToggle(
-                title: "Remove echoed remote speech from the transcript",
-                help: SettingsHelp.echoDedup,
-                isOn: $settings.echoDedupEnabled,
-            )
-            .accessibilityIdentifier(A11yID.echoDedupToggle)
-            // Disabled rather than hidden while cancellation is on. The two
-            // remedies do not compose, so this one would not run; a switch
-            // that is on and does nothing is worse than one that is visibly
-            // unavailable, and hiding it would leave a stored setting nobody
-            // can see or change.
-            .disabled(settings.echoCancellationEnabled)
+        Section(.echo) {
+            HStack(spacing: 4) {
+                Text(.echoRemoval)
+                    .accessibilityHidden(true)
+                HelpBadge(text: SettingsHelp.echoRemoval)
+                Spacer()
+                Picker(SettingID.echoRemoval.name, selection: $settings.echoRemoval) {
+                    ForEach(EchoRemoval.allCases) { choice in
+                        Text(choice.label).tag(choice)
+                    }
+                }
+                .labelsHidden()
+                .fixedSize()
+                .accessibilityIdentifier(A11yID.echoRemovalPicker)
+            }
+            .settingRow(.echoRemoval)
         }
-        .recordOnlyDisabled(settings.recordOnly)
     }
 }
 
-private struct PerChannelIndicatorSection: View {
+/// What the app does about a channel that delivers nothing.
+private struct SilentCaptureSection: View {
     @Bindable var settings: AppSettings
 
     var body: some View {
-        Section("Per-Channel Indicator") {
+        Section(.silentCapture) {
             HelpfulToggle(
-                title: "Detect Silent Capture Channel",
+                .silentChannelIndicator,
                 help: SettingsHelp.silentCaptureChannel,
                 isOn: $settings.perChannelIndicatorEnabled,
             )
 
-            // Next to the indicator because it acts on the same failure the
-            // indicator shows: an app channel delivering only zeros.
-            HelpfulToggle(
-                title: "Rebuild a Silent App-Audio Capture",
-                help: SettingsHelp.silentTrackWatchdog,
-                isOn: $settings.silentTrackWatchdogEnabled,
-            )
-            .accessibilityIdentifier(A11yID.silentTrackWatchdogToggle)
-
-            // Shown whether or not the toggle above is on. The toggle decides
+            // Usable whether or not the toggle above is on. The toggle decides
             // whether the menu bar turns red; this number decides how long a
             // channel must be failing before you are told about it, and that
-            // reporting happens either way. Hiding it with the toggle left a
-            // setting that still applied and could no longer be seen or changed.
+            // reporting happens either way. Tying it to the toggle left a
+            // setting that still applied and could no longer be changed.
             HStack {
-                Text("Warn after:")
+                Text(.silenceWarningDelay)
                 HelpBadge(text: SettingsHelp.asymmetricSilenceWarning)
                 Slider(
                     value: $settings.asymmetricSilenceWarningSeconds,
                     in: 30 ... 300,
                     step: 10,
                 )
+                .accessibilityIdentifier(A11yID.silenceWarningDelaySlider)
                 Text("\(Int(settings.asymmetricSilenceWarningSeconds))s")
                     .monospacedDigit()
                     .frame(width: 40)
             }
+            .settingRow(.silenceWarningDelay)
+
+            SettingsFoldRows(fold: .captureRepair, settings: settings) {
+                HelpfulToggle(
+                    .silentTrackWatchdog,
+                    help: SettingsHelp.silentTrackWatchdog,
+                    isOn: $settings.silentTrackWatchdogEnabled,
+                )
+            }
         }
-        .accessibilityIdentifier(A11yID.channelIndicatorSection)
     }
 }

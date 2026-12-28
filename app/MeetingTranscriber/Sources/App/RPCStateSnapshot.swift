@@ -1,6 +1,7 @@
 import Core
 
 #if !APPSTORE
+    import Automation
     import Foundation
     import Pipeline
     import SpeechProcessing
@@ -88,6 +89,9 @@ import Core
         /// The FLAC conversion of kept recordings (`RecordingCompaction`), so a
         /// lane can wait for a run to finish instead of sleeping.
         let recordingStorage: RecordingStorage
+        /// How many events wait, run and have failed over all hooks. Counts
+        /// only: which programs a user has is not a driver's business.
+        let hooks: HookDispatcher.Counts
 
         struct RecordingStorage: Codable {
             /// What the launch probe found: `flac`, `none` or `unknown`.
@@ -172,7 +176,7 @@ import Core
             let warmupFailure: String?
             /// True while auto-detect holds captions to detect the recording's language.
             let detectingLanguage: Bool
-            /// True while a recording's captions are paused: the bar is hidden and no live transcript file is open.
+            /// True while a recording's captions are paused: stopped from the menu, or the bar is hidden and no live transcript file is open.
             let paused: Bool
             /// Live captions without a recording, as `/v1/captions` reports them.
             let standalone: CaptionsStatusDTO
@@ -362,14 +366,20 @@ import Core
                 let liveCaptionsOverlayEnabled: Bool
                 /// `LiveCaptionsSize` raw value ("small" | "medium" | "large").
                 let liveCaptionsSize: String
+                /// `LiveCaptionsTheme` & `LiveCaptionsFontDesign` raw values and bar style toggles.
+                let liveCaptionsTheme: String
+                let liveCaptionsFontDesign: String
+                let liveCaptionsBackgroundOpacity: Double
+                let liveCaptionsShowsSpeakerNames: Bool
+                let liveCaptionsShowsEngine: Bool
                 let liveTranscriptFileEnabled: Bool
                 let asymmetricSilenceWarningSeconds: Double
 
                 static let empty = Self(
-                    endGraceSeconds: 0, noMic: false, recordOnly: false,
-                    micDeviceUID: "", micName: "", perChannelIndicatorEnabled: false,
-                    liveTranscriptionEnabled: false, liveCaptionsOverlayEnabled: false,
-                    liveCaptionsSize: "", liveTranscriptFileEnabled: false, asymmetricSilenceWarningSeconds: 0,
+                    endGraceSeconds: 0, noMic: false, recordOnly: false, micDeviceUID: "", micName: "", perChannelIndicatorEnabled: false,
+                    liveTranscriptionEnabled: false, liveCaptionsOverlayEnabled: false, liveCaptionsSize: "", liveCaptionsTheme: "", liveCaptionsFontDesign: "",
+                    liveCaptionsBackgroundOpacity: 0, liveCaptionsShowsSpeakerNames: false, liveCaptionsShowsEngine: false,
+                    liveTranscriptFileEnabled: false, asymmetricSilenceWarningSeconds: 0,
                 )
             }
 
@@ -524,7 +534,9 @@ import Core
             updateStatus: UpdateStatus = .empty,
             windows: [WindowInfo] = [],
             recordingStorage: RecordingStorage = .empty,
+            hooks: HookDispatcher.Counts = .empty,
         ) {
+            self.hooks = hooks
             self.recordingStorage = recordingStorage
             self.pipeline = pipeline
             self.speakerDB = speakerDB

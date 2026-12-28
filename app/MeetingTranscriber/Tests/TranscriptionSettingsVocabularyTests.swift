@@ -56,7 +56,7 @@ final class TranscriptionSettingsVocabularyTests: XCTestCase {
         XCTAssertThrowsError(try view.find(viewWithAccessibilityIdentifier: A11yID.terminologyRulesEditor))
         let preview = try view.find(viewWithAccessibilityIdentifier: A11yID.terminologyRulesFilePreview)
         XCTAssertEqual(try preview.find(ViewType.Text.self).string(), "Aster => Astor\n")
-        XCTAssertNoThrow(try view.find(text: "1 active terminology rule."))
+        XCTAssertNoThrow(try view.find(text: "1 active spelling rule."))
     }
 
     func testTerminologyRulesFilePathFieldWritesBackThroughTheBookmarkSafeSetter() throws {
@@ -99,7 +99,7 @@ final class TranscriptionSettingsVocabularyTests: XCTestCase {
 
         let vocabularyControl = try makeView(settings: settings)
             .inspect()
-            .find(viewWithAccessibilityIdentifier: A11yID.vocabularySection)
+            .find(section: .vocabulary)
             .find(ViewType.HStack.self) { (try? $0.find(viewWithAccessibilityIdentifier: A11yID.customVocabularyPathField)) != nil }
 
         XCTAssertEqual(
@@ -128,8 +128,7 @@ final class TranscriptionSettingsVocabularyTests: XCTestCase {
         let body = try makeView(settings: settings).inspect()
 
         XCTAssertEqual(
-            try body.find(viewWithAccessibilityIdentifier: A11yID.customVocabularyToggle)
-                .find(HelpBadge.self).actualView().text,
+            try body.helpText(of: .customVocabulary),
             SettingsHelp.customVocabularyWhisperKit,
         )
         XCTAssertThrowsError(try body.find(text: "When enabled, WhisperKit uses a 32-token hint; earlier terms have priority."))
@@ -139,7 +138,7 @@ final class TranscriptionSettingsVocabularyTests: XCTestCase {
         let settings = AppSettings(defaults: defaults)
         settings.transcriptionEngine = .whisperKit
         let section = try makeView(settings: settings).inspect()
-            .find(viewWithAccessibilityIdentifier: A11yID.vocabularySection)
+            .find(section: .vocabulary)
         XCTAssertNoThrow(try section.find(viewWithAccessibilityIdentifier: A11yID.customVocabularyToggle))
         XCTAssertThrowsError(try section.find(viewWithAccessibilityIdentifier: A11yID.customVocabularyPathField))
         XCTAssertNoThrow(try section.find(viewWithAccessibilityIdentifier: A11yID.terminologyRulesEditor))
@@ -147,7 +146,7 @@ final class TranscriptionSettingsVocabularyTests: XCTestCase {
         settings.customVocabularyEnabled = true
         XCTAssertNoThrow(
             try makeView(settings: settings).inspect()
-                .find(viewWithAccessibilityIdentifier: A11yID.vocabularySection)
+                .find(section: .vocabulary)
                 .find(viewWithAccessibilityIdentifier: A11yID.customVocabularyPathField),
         )
     }
@@ -157,7 +156,7 @@ final class TranscriptionSettingsVocabularyTests: XCTestCase {
         settings.transcriptionEngine = .parakeet
         settings.customVocabularyEnabled = false
         let section = try makeView(settings: settings).inspect()
-            .find(viewWithAccessibilityIdentifier: A11yID.vocabularySection)
+            .find(section: .vocabulary)
 
         XCTAssertNoThrow(try section.find(viewWithAccessibilityIdentifier: A11yID.customVocabularyToggle))
         XCTAssertThrowsError(try section.find(viewWithAccessibilityIdentifier: A11yID.customVocabularyPathField))
@@ -168,9 +167,7 @@ final class TranscriptionSettingsVocabularyTests: XCTestCase {
         settings.transcriptionEngine = .parakeet
 
         XCTAssertEqual(
-            try makeView(settings: settings).inspect()
-                .find(viewWithAccessibilityIdentifier: A11yID.customVocabularyToggle)
-                .find(HelpBadge.self).actualView().text,
+            try makeView(settings: settings).inspect().helpText(of: .customVocabulary),
             SettingsHelp.customVocabulary,
         )
     }

@@ -7,6 +7,13 @@ import Foundation
 /// the key follows because `openAIAPIKey` reads the selected connection's
 /// Keychain item.
 package extension AppSettings {
+    /// Where the notes request goes: `openAIEndpoint`, or the default one when
+    /// that is empty or no URL at all.
+    var usedOpenAIEndpoint: URL {
+        // swiftlint:disable:next force_unwrapping
+        URL(string: openAIEndpoint) ?? URL(string: Self.defaultOpenAIEndpoint)!
+    }
+
     var activeOpenAIConnection: OpenAIConnection? {
         openAIConnections.first { $0.id == activeOpenAIConnectionID }
     }
@@ -51,7 +58,7 @@ package extension AppSettings {
         let removed = openAIConnections[index]
         selectOpenAIConnection(openAIConnections[index == 0 ? 1 : index - 1].id)
         openAIConnections.removeAll { $0.id == removed.id }
-        KeychainHelper.delete(key: openAIKeyAccount(for: removed))
+        storedKey(openAIKeyAccount(for: removed)).save("")
     }
 
     private func storeLiveValuesInActiveConnection() {

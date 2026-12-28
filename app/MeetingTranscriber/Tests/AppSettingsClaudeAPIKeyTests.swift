@@ -7,7 +7,7 @@
     import XCTest
 
     /// `AppSettings.claudeAPIKey`: the user-supplied, explicit-opt-in key for
-    /// the Claude CLI protocol generator (Settings → Output → AI Provider). In
+    /// the Claude CLI protocol generator (Settings → Meeting Notes → AI Provider). In
     /// its own file because `AppSettingsTests` sits at the 600-line cap; same
     /// per-test defaults suite and Keychain account convention as
     /// `AppSettingsOutputDirectoryTests` so `--parallel` runs never share
@@ -53,11 +53,11 @@
             XCTAssertEqual(settings.claudeAPIKey, "")
 
             settings.claudeAPIKey = "sk-ant-test-key"
-            XCTAssertEqual(KeychainHelper.read(key: claudeAPIKeyAccount), "sk-ant-test-key")
+            XCTAssertEqual(KeychainHelper.read(key: claudeAPIKeyAccount).value, "sk-ant-test-key")
             XCTAssertEqual(settings.claudeAPIKey, "sk-ant-test-key")
 
             settings.claudeAPIKey = ""
-            XCTAssertNil(KeychainHelper.read(key: claudeAPIKeyAccount))
+            XCTAssertEqual(KeychainHelper.read(key: claudeAPIKeyAccount), .missing)
             XCTAssertEqual(settings.claudeAPIKey, "")
         }
 

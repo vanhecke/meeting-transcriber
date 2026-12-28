@@ -2,36 +2,49 @@
 
 import PackageDescription
 
-// Type-check gate for both targets. Surfaces accidental compile-time blowups:
+// Type-check gate for every target. Surfaces accidental compile-time blowups:
 // pathological generic-overload search or deeply nested SwiftUI builders take
 // seconds to type-check.
 //
-// 1000 ms, not the 100 ms often recommended, because the timer also counts the
-// lazy `@Observable` expansion of a type declared in another file, charged to
-// whichever body first touches it in a compile job. For `AppSettings` and
-// `PipelineQueue` that is about 50 to 70 ms each on an M-series Mac, so a
-// 10-line body that touches both measures over 100 ms on its own, and 300 to
-// 430 ms on a loaded CI runner while the body itself takes 1 ms. Rewriting the
-// body only moves the cost to the next first toucher.
+// The gate for a single expression counts solver scopes, not milliseconds: the
+// count is the same on every machine and under any load, and it leaves out the
+// lazy `@Observable` expansion of a type declared in another file, which a
+// timer charges to whichever expression first touches the type in a compile
+// job. 10,000 is some tens of ms on an M-series Mac; the most expensive expression
+// here stands at about 3,500 (`-warn-long-expression-type-checking-scopes=200`
+// lists the top ones).
 //
-// The expression timer is charged the same way (53 ms on the first
-// `settings.watchApps` expression in `defaultDetectors`), so both flags move
-// together. Raised from 300 ms.
+// The timer on whole bodies stays as a coarse net, since no scope count exists
+// for a body. It is charged for that expansion too: for `AppSettings` and
+// `PipelineQueue` about 50 to 70 ms each, so a 10-line body that touches both
+// measures over 100 ms on its own, and 300 to 430 ms on a loaded CI runner
+// while the body itself takes 1 ms. Rewriting the body only moves the cost to
+// the next first toucher, hence 1000 ms and not the 100 ms often recommended.
+//
+// The scope flag arrived with Swift 6.4 (Xcode 27), and an older compiler
+// rejects it as unknown, so Xcode 26 keeps the timer for expressions as well.
+#if compiler(>=6.4)
+    let expressionGate = "-warn-long-expression-type-checking-scopes=10000"
+#else
+    let expressionGate = "-warn-long-expression-type-checking=1000"
+#endif
 let typeCheckGate: SwiftSetting = .unsafeFlags([
     "-Xfrontend", "-warn-long-function-bodies=1000",
-    "-Xfrontend", "-warn-long-expression-type-checking=1000",
+    "-Xfrontend", expressionGate,
 ])
 
 let package = Package(
     name: "MeetingTranscriber",
-    platforms: [.macOS(.v14)],
+    platforms: [.macOS("14.2")],
     dependencies: [
         .package(url: "https://github.com/nalexn/ViewInspector", from: "0.10.5"),
         .package(url: "https://github.com/pointfreeco/swift-snapshot-testing", from: "1.19.1"),
-        .package(url: "https://github.com/argmaxinc/WhisperKit.git", from: "1.0.0"),
-        // Floor 0.18.7: Cohere Transcribe's word times (`wordTimings`) and the
-        // corrected 2.0 exports (encoder v3, decoder v4) that `CohereEngine`
-        // loads first ship there; 0.18.6 builds neither.
+        .package(url: "https://github.com/argmaxinc/WhisperKit.git", from: "1.2.0"),
+        // Floor 0.18.8: `CohereModelVariant.requiredFiles` names the v5 decoders,
+        // and 0.18.7 knows neither them nor Nano's own file set.
+        //
+        // Before that, 0.18.7: Cohere Transcribe's word times (`wordTimings`)
+        // and the corrected 2.0 exports first ship there.
         //
         // Before that, 0.17.4, for two reasons. API: `Nemotron3Diarizer` streaming
         // (`appendAudio` / `finishStream`) exists since 0.17.0. Behaviour:
@@ -42,7 +55,7 @@ let package = Package(
         // `monolithic/v2` bundles that compile there. It also keeps the older
         // 0.15.5 floor, below which the offline diarizer silently ignores the
         // `computeUnits` passed to `prepareModels` and falls back to Metal.
-        .package(url: "https://github.com/FluidInference/FluidAudio.git", from: "0.18.7"),
+        .package(url: "https://github.com/FluidInference/FluidAudio.git", from: "0.18.8"),
         .package(path: "../../tools/audiotap"),
     ],
     targets: [

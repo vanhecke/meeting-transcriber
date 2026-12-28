@@ -1,4 +1,5 @@
 import AppKit
+import Core
 import Pipeline
 import SwiftUI
 
@@ -10,9 +11,11 @@ struct ProcessingStatsView: View {
     @State private var aggregates: [StageConfig: StageTimingStats.StageAggregate]?
     @State private var windowDays: WindowChoice = .thirty
 
+    private let settings: AppSettings
     private let log: StageTimingLog
 
-    init(log: StageTimingLog) {
+    init(settings: AppSettings, log: StageTimingLog) {
+        self.settings = settings
         self.log = log
     }
 
@@ -28,41 +31,53 @@ struct ProcessingStatsView: View {
     }
 
     var body: some View {
-        Section("Processing Stats") {
-            Picker("Window", selection: $windowDays) {
-                ForEach(WindowChoice.allCases) { choice in
-                    Text(choice.label).tag(choice)
-                }
-            }
-            .pickerStyle(.segmented)
+        Section(.processingStats) {
+            SettingsFoldRows(fold: .processingStats, settings: settings) {
+                // The log is read once somebody looks.
+                windowPicker
+                    .task(id: windowDays) { await reload() }
 
-            if let aggregates {
-                if aggregates.isEmpty {
-                    Text("No data yet — process a meeting to start collecting.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                } else {
-                    ForEach(aggregates.keys.sorted(by: StageConfig.displayedBefore), id: \.self) { config in
-                        if let agg = aggregates[config] {
-                            statRow(config, agg)
+                if let aggregates {
+                    if aggregates.isEmpty {
+                        Text("No data yet — process a meeting to start collecting.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    } else {
+                        ForEach(aggregates.keys.sorted(by: StageConfig.displayedBefore), id: \.self) { config in
+                            if let agg = aggregates[config] {
+                                statRow(config, agg)
+                            }
                         }
                     }
+                } else {
+                    ProgressView().frame(maxWidth: .infinity, alignment: .center)
                 }
-            } else {
-                ProgressView().frame(maxWidth: .infinity, alignment: .center)
-            }
 
-            HStack {
-                Button("Open Log Folder") {
-                    NSWorkspace.shared.activateFileViewerSelecting([StageTimingLog.defaultPath])
-                }
-                Spacer()
-                Button("Reload") {
-                    Task { await reload() }
+                HStack {
+                    Button("Open Log Folder") {
+                        NSWorkspace.shared.activateFileViewerSelecting([StageTimingLog.defaultPath])
+                    }
+                    .accessibilityIdentifier(A11yID.processingStatsLogFolderButton)
+                    Spacer()
+                    Button("Reload") {
+                        Task { await reload() }
+                    }
+                    .accessibilityIdentifier(A11yID.processingStatsReloadButton)
                 }
             }
         }
-        .task(id: windowDays) { await reload() }
+    }
+
+    /// Not a `SettingPicker`, which would draw these segments two points narrower.
+    private var windowPicker: some View {
+        Picker(SettingID.processingStats.name, selection: $windowDays) {
+            ForEach(WindowChoice.allCases) { choice in
+                Text(choice.label).tag(choice)
+            }
+        }
+        .pickerStyle(.segmented)
+        .accessibilityIdentifier(SettingID.processingStats.id)
+        .settingRow(.processingStats)
     }
 
     private func statRow(_ config: StageConfig, _ agg: StageTimingStats.StageAggregate) -> some View {

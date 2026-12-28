@@ -126,6 +126,18 @@ final class StandaloneCaptionsHealthAndEdgeTests: XCTestCase {
         XCTAssertEqual(try XCTUnwrap(configurations.first).droppedHelpers, [helper])
     }
 
+    /// Captions of Phone or FaceTime have to hear the daemon that carries the
+    /// call, as a recording does (issue #1148).
+    func testTheCallAudioProcessIsPassedToCaptureConfiguration() async throws {
+        stage.callAudioBundleIDs[StandaloneCaptionsFixture.defaultAppBundleID] = ["com.example.daemon"]
+        let (controller, _) = make()
+
+        controller.setEnabled(true)
+        await controller.settled()
+
+        XCTAssertEqual(try XCTUnwrap(configurations.first).callAudioBundleIDs, ["com.example.daemon"])
+    }
+
     /// App capture giving up stops captions with a failure instead of leaving a dead capture on.
     func testAppCaptureGiveUpStopsCaptionsWithFailure() async throws {
         let (controller, _) = make(healthCheckInterval: .milliseconds(10))
@@ -139,6 +151,21 @@ final class StandaloneCaptionsHealthAndEdgeTests: XCTestCase {
         XCTAssertEqual(controller.failure, StandaloneCaptionsController.appGaveUpMessage)
         XCTAssertEqual(controller.lastFailure?.remedy, .retry)
         XCTAssertEqual(session.stops, 1)
+    }
+
+    /// App capture that never started stops captions with its own reason.
+    func testAppCaptureThatNeverStartedStopsCaptionsWithItsReason() async throws {
+        let (controller, _) = make(healthCheckInterval: .milliseconds(10))
+        controller.setEnabled(true)
+        await controller.settled()
+        let session = try XCTUnwrap(sessions.first)
+
+        session.appCaptureStartFailure = .error("Likely missing permission.")
+        session.appCaptureGaveUp = true
+        await waitFor({ !controller.isCapturing && !controller.isEnabled }, timeout: .seconds(5))
+
+        XCTAssertEqual(controller.failure, "Live captions stopped. App audio could not be started. Likely missing permission.")
+        XCTAssertEqual(controller.lastFailure?.remedy, .retry)
     }
 
     /// Mic give-up and raw-array flags surface in `silenceHint` (without being cleared by app sound).
@@ -171,7 +198,7 @@ final class StandaloneCaptionsHealthAndEdgeTests: XCTestCase {
         XCTAssertNil(controller.silenceHint)
     }
 
-    /// Changing the pinned mic device or No Microphone does not restart an app-only capture.
+    /// Changing the pinned mic device or No microphone does not restart an app-only capture.
     func testMicDeviceOrNoMicChangeDoesNotRestartAppOnlyCapture() async {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: folder) }
@@ -310,7 +337,7 @@ final class StandaloneCaptionsHealthAndEdgeTests: XCTestCase {
         assertNoSessionHadTheMicrophone()
     }
 
-    /// The same with No Microphone picked in the Audio settings.
+    /// The same with No microphone picked in the Audio settings.
     func testPickingNoMicrophoneWhileAskingDuringPrepareOpensNoMicrophone() async {
         let controller = await startWithMicTurnedOnDuringPrepare { $0.noMic = true }
 

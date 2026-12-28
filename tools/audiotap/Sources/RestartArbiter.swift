@@ -3,7 +3,8 @@ import Foundation
 /// Phase machine that bounds a *single* capture-restart attempt (issue #588).
 ///
 /// Why this exists: a restart attempt can enter an unbounded loop inside AVFAudio
-/// and never return. `-[AVAudioEngine inputNode]` on a fresh engine loops in
+/// and never return: any call can wait on a stuck audio server, and the case
+/// seen in the field was `AVAudioEngine`. `-[AVAudioEngine inputNode]` on a fresh engine loops in
 /// `AVAudioIOUnit_OSX::_GetHWFormat` when the per-process default-device
 /// aggregate still holds dangling sub-device references to a Bluetooth device
 /// that just vanished. The call cannot be cancelled, and in the field it returned
@@ -29,9 +30,10 @@ struct RestartArbiter: Equatable {
     /// It bounds the microphone's first start too (issue #778), which also
     /// shows its number to the user (`MicStartLimits`).
     ///
-    /// A healthy restart completes in roughly 300 ms (measured). How long a
-    /// healthy first start takes is not measured; a Bluetooth profile switch
-    /// or a first permission prompt may make it slower. The timeout only
+    /// A healthy restart completes in roughly 300 ms (measured), a healthy
+    /// first start of the microphone in 25 to 54 ms (74 starts, built-in and on
+    /// a simulated headset). Another headset or a first permission prompt may
+    /// make it slower. The timeout only
     /// has to separate "never returns" from "slow", so it sits far above the
     /// healthy case: the cost of firing too early is a sacrificed microphone
     /// track on a Bluetooth renegotiation that would have succeeded.
@@ -118,6 +120,9 @@ struct RestartArbiter: Equatable {
         /// The overdue first start for `generation` still has not come back
         /// after the window it was given to. Gives the microphone up for good.
         case lateReturnWindowElapsed(generation: Int)
+        /// The app tap that waited for a Bluetooth output is due (issue #693):
+        /// `.retryDue`, but its attempts may miss the deadline once.
+        case settledStartDue
         /// The recovery of an overdue first start may launch now.
         case recoveryDue
         /// The recovery of an overdue first start, or a retry of it, waited its
@@ -140,6 +145,9 @@ struct RestartArbiter: Equatable {
         /// `rejectStale` for an overdue first start that came back: discard it
         /// the same way, then recover with a new attempt (`recoveryDue`).
         case rejectStaleAndRecover
+        /// The attempt missed its deadline and may still come back: leave
+        /// everything alone until `lateReturnWindowElapsed`.
+        case awaitLateReturn
         /// The track is abandoned: either an attempt never returned, or the retry
         /// budget ran out on attempts that did. Seal the session and notify; a
         /// channel that owns an output file also finalizes it. Never retry.
@@ -182,6 +190,13 @@ struct RestartArbiter: Equatable {
     /// a failure that came back leads to. Set by every launch, so a restart
     /// failing later is retried as before.
     private var firstStart = false
+    /// The recording's first app tap is still being built, and may miss the
+    /// deadline once: `AudioDeviceStart` may be waiting for the first "Audio
+    /// Recording" question, which takes as long as the user does.
+    private var mayBeLate = false
+    /// It did, and is still out. The phase stays `.attemptInFlight`, because
+    /// the same holds as for any attempt that is out.
+    private var isLate = false
 
     /// Whether the attempt out now, or backing off, is a rebuild or revival:
     /// its failures are retried until the progress watchdog's budget is spent
@@ -205,6 +220,16 @@ struct RestartArbiter: Equatable {
     var isCapturing: Bool {
         phase == .capturing
     }
+
+    /// Whether audio the engine of `generation` captured belongs in the track.
+    /// Not that of an engine a restart replaced, whose last block can still be
+    /// on its way when the next one captures; but that of the one a stop
+    /// ended, whose last blocks arrive after the stop sealed the session.
+    func takesAudio(of generation: Int) -> Bool {
+        generation == self.generation && (phase == .capturing || (phase == .stopped && stoppedWhileCapturing))
+    }
+
+    private var stoppedWhileCapturing = false
 
     /// Whether a HAL read for the capture event log is safe now. Not while an
     /// attempt is in flight or overdue, which may be wedged inside coreaudiod holding
@@ -242,7 +267,7 @@ struct RestartArbiter: Equatable {
         // here on, retried and bounded like one.
         case (.capturing, .deviceChanged), (.capturing, .retryDue), (.backingOff, .retryDue),
              (.capturing, .progressDeadlineElapsed), (.stalled, .deviceChanged), (.idle, .firstStartRequested),
-             (.recoveryPending, .recoveryDue):
+             (.recoveryPending, .recoveryDue), (.capturing, .settledStartDue):
             if phase == .stalled || event == .progressDeadlineElapsed { recoverable = true }
             firstStart = event == .firstStartRequested
             generation += 1
@@ -259,7 +284,7 @@ struct RestartArbiter: Equatable {
             return firstStart ? .startFailed : .retry
 
         case let (.committing(current), .commitReady(reported)) where reported == current:
-            recoverable = false
+            (recoverable, mayBeLate) = (false, false)
             phase = .capturing
             return .adopt
 
@@ -294,6 +319,7 @@ struct RestartArbiter: Equatable {
         // engine running until deinit.
         case (.idle, .stopRequested), (.capturing, .stopRequested),
              (.backingOff, .stopRequested), (.committing, .stopRequested):
+            stoppedWhileCapturing = phase == .capturing
             phase = .stopped
             return .teardown
 
@@ -307,7 +333,8 @@ struct RestartArbiter: Equatable {
         case (_, .attemptTimedOut), (_, .deviceChanged), (_, .startSucceeded),
              (_, .stopRequested), (_, .retryDue), (_, .retryBudgetExhausted),
              (_, .progressDeadlineElapsed), (_, .progressBudgetExhausted), (_, .firstStartRequested),
-             (_, .lateReturnWindowElapsed), (_, .recoveryDue), (_, .recoveryWaitElapsed):
+             (_, .lateReturnWindowElapsed), (_, .recoveryDue), (_, .recoveryWaitElapsed),
+             (_, .settledStartDue):
             return .ignore
         }
     }
@@ -316,6 +343,26 @@ struct RestartArbiter: Equatable {
     /// split out of `handle`. Nil leaves the event to the main table.
     private mutating func handleFirstStartDeadline(_ event: Event) -> Action? {
         switch (phase, event) {
+        case (.capturing, .settledStartDue):
+            mayBeLate = true
+            return nil // launched by the main table
+
+        case let (.attemptInFlight(current), .attemptTimedOut(reported)) where reported == current && mayBeLate:
+            (mayBeLate, isLate) = (false, true)
+            return .awaitLateReturn
+
+        // Whatever it built was built before the user answered or the audio
+        // server came back, so it counts as failed and a new attempt follows.
+        case let (.attemptInFlight(current), .attemptReturned(reported, _)) where reported == current && isLate:
+            isLate = false
+            phase = .backingOff
+            return .retry
+
+        case let (.attemptInFlight(current), .lateReturnWindowElapsed(reported)) where reported == current && isLate:
+            phase = .gaveUp
+            deviceReadsRefused = true
+            return .giveUp
+
         // Only an attempt that is still outstanding can time out. Once it has
         // returned, the generation still matches for a moment while the commit
         // hops queues; letting the match win there would kill a healthy
