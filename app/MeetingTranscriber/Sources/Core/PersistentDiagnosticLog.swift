@@ -265,8 +265,10 @@ package enum PersistentDiagnosticLog {
             defer { lock.unlock() }
             guard _isRunning else { return }
             _isRunning = false
-            store.stopWriting()
+            // Logged while the writer is still open, so a clean quit leaves
+            // this line in the daily file.
             logger.info("persistent_log_writer_stopped")
+            store.stopWriting()
         }
 
         deinit {
