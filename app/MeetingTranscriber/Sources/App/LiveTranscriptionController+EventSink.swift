@@ -58,7 +58,7 @@ extension LiveTranscriptionController {
     /// Shared partial/final sink for both pipeline strategies: applies the
     /// partial as ghost text and each final immediately, then resolves its speaker
     /// without delaying newer text. Caption text is gated +
-    /// `.private` so spoken content never lands in the diagnostic log by default.
+    /// `.private` so spoken content never lands in the diagnostic log or the unified log by default.
     ///
     /// Log prefix uses the raw channel id, not the user-visible speaker label:
     /// the label is resolved per final (so it may differ per utterance) and the
