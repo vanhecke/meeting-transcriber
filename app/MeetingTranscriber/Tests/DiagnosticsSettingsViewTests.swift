@@ -20,6 +20,13 @@ final class DiagnosticsSettingsViewTests: XCTestCase {
         XCTAssertTrue(help.contains("the last 30 minutes"), help)
         XCTAssertFalse(help.contains("\u{2014}"), help)
         XCTAssertTrue(help.contains("30 days"), help)
+        #if APPSTORE
+            XCTAssertFalse(help.contains("~/Library/Logs/MeetingTranscriber"), help)
+            XCTAssertTrue(help.contains("the app's log folder"), help)
+            XCTAssertTrue(help.contains("Open Diagnostic Logs Folder"), help)
+        #else
+            XCTAssertTrue(help.contains("~/Library/Logs/MeetingTranscriber/"), help)
+        #endif
         XCTAssertNoThrow(try pane.root.find(viewWithAccessibilityIdentifier: A11yID.diagnosticLogsFolderButton))
     }
 

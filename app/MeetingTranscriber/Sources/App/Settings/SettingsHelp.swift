@@ -220,9 +220,18 @@ enum SettingsHelp {
         notes generation.
 
         Export Diagnostics saves the last 30 minutes of the log as a redacted file, to attach to a bug report.
-
-        For something longer ago, the logs of the last 30 days are in ~/Library/Logs/MeetingTranscriber/.
         """
+        + "\n\n"
+        + loggingFolder
+
+    #if APPSTORE
+        private static let loggingFolder =
+            "For something longer ago, the logs of the last 30 days are in the app's log folder. "
+                + "Open Diagnostic Logs Folder shows that folder."
+    #else
+        private static let loggingFolder =
+            "For something longer ago, the logs of the last 30 days are in ~/Library/Logs/MeetingTranscriber/."
+    #endif
 
     static let customVocabulary =
         "Helps transcription recognize the names and terms listed in your vocabulary file."
