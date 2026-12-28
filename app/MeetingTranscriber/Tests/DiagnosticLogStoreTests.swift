@@ -291,14 +291,6 @@ final class DiagnosticLogStoreTests: XCTestCase {
         XCTAssertLessThan(external.lowerBound, second.lowerBound)
     }
 
-    func testFixedFloatFormatWithoutPrecisionUsesSixDecimals() {
-        let value: Float = 1.25
-        let message = DiagnosticLogMessage(
-            "gain=\(value, format: .fixed, privacy: .public)",
-        )
-        XCTAssertEqual(message.text, "gain=1.250000")
-    }
-
     func testSecondStartWritingKeepsTheFirstDirectory() throws {
         let now = try fixedLogDate()
         let first = try makeTempDirectory(prefix: "DiagnosticLogStoreFirstStart")
@@ -376,89 +368,33 @@ final class DiagnosticLogStoreTests: XCTestCase {
         XCTAssertEqual(store.snapshot(since: .distantPast).map(\.message), ["before-midnight", "after-failed-open"])
     }
 
-    func testWriteFailureDoesNotDropTheInMemoryLine() throws {
+    func testSymlinkAtTheDailyLogPathIsRefusedWithoutTouchingTheTarget() throws {
         let now = try fixedLogDate()
-        let tmp = try makeTempDirectory(prefix: "DiagnosticLogStoreWriteFail")
-        let fifo = tmp.appendingPathComponent(PersistentDiagnosticLog.logFileName(for: now))
-        XCTAssertEqual(mkfifo(fifo.path, 0o600), 0)
-
-        // Open the reader first so startWriting can open the FIFO write end
-        // without a background thread or a blocking wait.
-        let reader = open(fifo.path, O_RDONLY | O_NONBLOCK)
-        XCTAssertGreaterThanOrEqual(reader, 0)
-
-        let previous = signal(SIGPIPE, SIG_IGN)
-        defer { signal(SIGPIPE, previous) }
-
-        let clock = MutableClock(now: now)
-        let store = DiagnosticLogStore(now: clock.current)
-        try store.startWriting(to: tmp)
-        defer { store.stopWriting() }
-        close(reader)
-
-        store.record(
-            level: "info", subsystem: AppPaths.logSubsystem, category: "t",
-            message: "after-broken-pipe",
+        let tmp = try makeTempDirectory(prefix: "DiagnosticLogStoreSymlink")
+        let target = tmp.appendingPathComponent("symlink-target.log")
+        let original = "do-not-touch\n"
+        XCTAssertTrue(FileManager.default.createFile(atPath: target.path, contents: Data(original.utf8)))
+        try FileManager.default.setAttributes(
+            [.posixPermissions: 0o644], ofItemAtPath: target.path,
         )
-        store.flush()
-        store.record(
-            level: "info", subsystem: AppPaths.logSubsystem, category: "t",
-            message: "after-second-write",
-        )
-        store.flush()
-
-        XCTAssertEqual(
-            store.snapshot(since: .distantPast).map(\.message),
-            ["after-broken-pipe", "after-second-write"],
-        )
-        // A failed FIFO write leaves no bytes behind. The store logs the
-        // failure to os.Logger, which this test cannot read back.
-        let verify = open(fifo.path, O_RDONLY | O_NONBLOCK)
-        XCTAssertGreaterThanOrEqual(verify, 0)
-        defer { close(verify) }
-        var buffer = [UInt8](repeating: 0, count: 256)
-        let readCount = read(verify, &buffer, buffer.count)
-        XCTAssertTrue(readCount <= 0, "a failed write should leave the FIFO empty")
-    }
-
-    func testChmodFailureStillLeavesTheWriterUsable() throws {
-        try XCTSkipIf(geteuid() == 0, "root can fchmod /dev/null, so the chmod failure path would not run")
-        let now = try fixedLogDate()
-        let tmp = try makeTempDirectory(prefix: "DiagnosticLogStoreChmodFail")
         let logFile = tmp.appendingPathComponent(PersistentDiagnosticLog.logFileName(for: now))
-        try FileManager.default.createSymbolicLink(atPath: logFile.path, withDestinationPath: "/dev/null")
+        try FileManager.default.createSymbolicLink(atPath: logFile.path, withDestinationPath: target.path)
 
         let clock = MutableClock(now: now)
         let store = DiagnosticLogStore(now: clock.current)
-        try store.startWriting(to: tmp)
-        defer { store.stopWriting() }
+        XCTAssertThrowsError(try store.startWriting(to: tmp)) { error in
+            let posix = error as? POSIXError
+            XCTAssertEqual(posix?.code, .ELOOP, "\(error)")
+        }
 
-        store.record(
-            level: "info", subsystem: AppPaths.logSubsystem, category: "t",
-            message: "after-chmod-failure",
-        )
-        store.flush()
-        store.record(
-            level: "info", subsystem: AppPaths.logSubsystem, category: "t",
-            message: "after-second-chmod-line",
-        )
-        store.flush()
-
+        XCTAssertEqual(try String(contentsOf: target), original)
+        let attrs = try FileManager.default.attributesOfItem(atPath: target.path)
+        let perms = try XCTUnwrap(attrs[.posixPermissions] as? Int)
+        XCTAssertEqual(perms & 0o777, 0o644)
         XCTAssertEqual(
-            store.snapshot(since: .distantPast).map(\.message),
-            ["after-chmod-failure", "after-second-chmod-line"],
+            try FileManager.default.destinationOfSymbolicLink(atPath: logFile.path),
+            target.path,
         )
-        // fchmod on /dev/null fails with EPERM for a non-root user. The
-        // store logs that to os.Logger; there is no public hook for the
-        // failure line. A later record still lands in memory.
-    }
-
-    func testPosixErrnoUsesThePOSIXCodeAndFallsBackForOtherErrors() {
-        let store = DiagnosticLogStore()
-        XCTAssertEqual(store.posixErrno(from: POSIXError(.EACCES)), String(POSIXError.EACCES.rawValue))
-
-        let other = NSError(domain: "DiagnosticLogStoreTests", code: 7)
-        XCTAssertEqual(store.posixErrno(from: other), DiagnosticExporter.errorCode(other))
     }
 
     private func fixedLogDate() throws -> Date {

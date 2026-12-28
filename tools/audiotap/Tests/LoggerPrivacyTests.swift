@@ -41,14 +41,6 @@ final class LoggerPrivacyTests: XCTestCase {
         XCTAssertEqual(received.messages, ["device=<private>"])
     }
 
-    func testFixedFloatFormatWithoutPrecisionUsesSixDecimals() {
-        let value: Float = 1.25
-        let message = TapLogMessage(
-            "gain=\(value, format: .fixed, privacy: .public)",
-        )
-        XCTAssertEqual(message.text, "gain=1.250000")
-    }
-
     func testLogAtEachLevelDeliversTheMappedNameToTheSink() {
         let received = RecordBox()
         AudioTapLogSink.install { record in

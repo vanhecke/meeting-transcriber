@@ -333,6 +333,21 @@ final class PersistentDiagnosticLogTests: XCTestCase {
         XCTAssertNotNil(DiagnosticExporter.parseLineDate(text.split(separator: "\n").first ?? ""))
     }
 
+    /// `persistent_log_writer_stopped` has to be written while the file is
+    /// still open, or a clean quit leaves no stop line in the daily log.
+    func test_streamer_stopWritesTheStoppedLineToTheFile() throws {
+        let tmp = try makeTempDirectory(prefix: "StreamerStoppedLine")
+        DiagnosticLogStore.shared.stopWriting()
+        let streamer = PersistentDiagnosticLog.Streamer(logDirectory: tmp, store: .shared)
+        try streamer.start()
+        streamer.stop()
+
+        let file = tmp.appendingPathComponent(PersistentDiagnosticLog.logFileName(for: Date()))
+        let text = try String(contentsOf: file)
+        XCTAssertTrue(text.contains("persistent_log_writer_stopped"), text)
+        XCTAssertFalse(streamer.isRunning)
+    }
+
     /// Records through the same `record(date:)` path the app uses, then
     /// drains the writer so the daily file holds the line.
     private func record(_ store: DiagnosticLogStore, _ message: String, at date: Date) {
