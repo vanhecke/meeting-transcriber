@@ -13,6 +13,9 @@ enum MeetingNotesFailure: String, Codable, Equatable {
     case claudeSignedOut
     case claudeNotFound
     case claudeFailed
+    /// `--help` was read, did not list `--safe-mode`, and a managed MCP
+    /// config refused `--strict-mcp-config`. Updating the CLI fixes it.
+    case claudeCLINeedsUpdate
     case timedOut
     case empty
     case truncated
@@ -43,6 +46,8 @@ enum MeetingNotesFailure: String, Codable, Equatable {
             case .cliNotFound: self = .claudeNotFound
 
             case .timeout: self = .timedOut
+
+            case .cliNeedsSafeModeUpdate: self = .claudeCLINeedsUpdate
         #endif
 
         case .generationTimedOut: self = .timedOut
@@ -70,7 +75,16 @@ enum MeetingNotesFailure: String, Codable, Equatable {
     /// the job reads as that one.
     func encode(to encoder: any Encoder) throws {
         var container = encoder.singleValueContainer()
-        try container.encode((self == .transcriptCut ? .truncated : self).rawValue)
+        let stored: Self = switch self {
+        case .transcriptCut: .truncated
+
+        case .claudeCLINeedsUpdate: .claudeFailed
+
+        case .claudeSignedOut, .claudeNotFound, .claudeFailed, .timedOut, .empty, .truncated,
+             .providerRejected, .providerUnreachable, .noProvider, .transcriptUnreadable, .other:
+            self
+        }
+        try container.encode(stored.rawValue)
     }
 
     /// One sentence, without the final full stop.
@@ -79,6 +93,7 @@ enum MeetingNotesFailure: String, Codable, Equatable {
         case .claudeSignedOut: "The Claude CLI is not signed in"
         case .claudeNotFound: "The Claude CLI was not found"
         case .claudeFailed: "The Claude CLI stopped with an error"
+        case .claudeCLINeedsUpdate: "The Claude CLI is too old for this Mac's managed MCP configuration"
         case .timedOut: "The notes provider took too long"
         case .empty: "The notes provider returned no text"
         case .truncated: "The notes were cut off before they were finished"
@@ -95,6 +110,7 @@ enum MeetingNotesFailure: String, Codable, Equatable {
     var hint: String? {
         switch self {
         case .claudeSignedOut: "Run claude in Terminal and sign in with /login."
+        case .claudeCLINeedsUpdate: "Update the Claude CLI, then retry."
         case .transcriptCut: "Set a larger context window for the model (in Ollama OLLAMA_CONTEXT_LENGTH), then retry."
         default: nil
         }
