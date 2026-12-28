@@ -250,7 +250,7 @@ package final class DiagnosticLogStore: @unchecked Sendable {
         }
     }
 
-    func posixErrno(from error: any Error) -> String {
+    private func posixErrno(from error: any Error) -> String {
         if let posix = error as? POSIXError {
             return String(posix.code.rawValue)
         }

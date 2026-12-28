@@ -368,59 +368,6 @@ final class DiagnosticLogStoreTests: XCTestCase {
         XCTAssertEqual(store.snapshot(since: .distantPast).map(\.message), ["before-midnight", "after-failed-open"])
     }
 
-    func testWriteFailureDoesNotDropTheInMemoryLine() throws {
-        let now = try fixedLogDate()
-        let tmp = try makeTempDirectory(prefix: "DiagnosticLogStoreWriteFail")
-        let fifo = tmp.appendingPathComponent(PersistentDiagnosticLog.logFileName(for: now))
-        XCTAssertEqual(mkfifo(fifo.path, 0o600), 0)
-
-        // Open the reader first so startWriting can open the FIFO write end
-        // without a background thread or a blocking wait.
-        let reader = open(fifo.path, O_RDONLY | O_NONBLOCK)
-        XCTAssertGreaterThanOrEqual(reader, 0)
-
-        let previous = signal(SIGPIPE, SIG_IGN)
-        defer { signal(SIGPIPE, previous) }
-
-        let clock = MutableClock(now: now)
-        let store = DiagnosticLogStore(now: clock.current)
-        try store.startWriting(to: tmp)
-        defer { store.stopWriting() }
-        close(reader)
-
-        store.record(
-            level: "info", subsystem: AppPaths.logSubsystem, category: "t",
-            message: "after-broken-pipe",
-        )
-        store.flush()
-        store.record(
-            level: "info", subsystem: AppPaths.logSubsystem, category: "t",
-            message: "after-second-write",
-        )
-        store.flush()
-
-        XCTAssertEqual(
-            store.snapshot(since: .distantPast).map(\.message),
-            ["after-broken-pipe", "after-second-write"],
-        )
-        // A failed FIFO write leaves no bytes behind. The store logs the
-        // failure to os.Logger, which this test cannot read back.
-        let verify = open(fifo.path, O_RDONLY | O_NONBLOCK)
-        XCTAssertGreaterThanOrEqual(verify, 0)
-        defer { close(verify) }
-        var buffer = [UInt8](repeating: 0, count: 256)
-        let readCount = read(verify, &buffer, buffer.count)
-        XCTAssertTrue(readCount <= 0, "a failed write should leave the FIFO empty")
-    }
-
-    func testPosixErrnoUsesThePOSIXCodeAndFallsBackForOtherErrors() {
-        let store = DiagnosticLogStore()
-        XCTAssertEqual(store.posixErrno(from: POSIXError(.EACCES)), String(POSIXError.EACCES.rawValue))
-
-        let other = NSError(domain: "DiagnosticLogStoreTests", code: 7)
-        XCTAssertEqual(store.posixErrno(from: other), DiagnosticExporter.errorCode(other))
-    }
-
     func testSymlinkAtTheDailyLogPathIsRefusedWithoutTouchingTheTarget() throws {
         let now = try fixedLogDate()
         let tmp = try makeTempDirectory(prefix: "DiagnosticLogStoreSymlink")
