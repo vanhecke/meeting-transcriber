@@ -19,11 +19,8 @@ final class DiagnosticsSettingsViewTests: XCTestCase {
         XCTAssertEqual(help, SettingsHelp.logging)
         XCTAssertTrue(help.contains("the last 30 minutes"), help)
         XCTAssertFalse(help.contains("\u{2014}"), help)
-        #if APPSTORE
-            XCTAssertFalse(help.contains("30 days"), "there is no log folder in this build")
-        #else
-            XCTAssertTrue(help.contains("30 days"), help)
-        #endif
+        XCTAssertTrue(help.contains("30 days"), help)
+        XCTAssertNoThrow(try pane.root.find(viewWithAccessibilityIdentifier: A11yID.diagnosticLogsFolderButton))
     }
 
     func testDiagnosticsShowsFfmpegStatus() throws {
