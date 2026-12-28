@@ -421,6 +421,9 @@ package enum ProtocolError {
         case cliNotFound(String)
         case cliFailed(Int, String)
         case timeout
+        /// `--help` was read, did not list `--safe-mode`, and the CLI refused
+        /// `--strict-mcp-config` because an enterprise MCP config is present.
+        case cliNeedsSafeModeUpdate
     #endif
     case emptyProtocol
     case httpError(Int, String)
@@ -440,6 +443,9 @@ package enum ProtocolError {
             case let .cliFailed(code, stderr): "Claude CLI exited with code \(code)\(stderr.isEmpty ? "" : ": \(stderr)")"
 
             case .timeout: "Claude CLI took too long (>10 min)"
+
+            case .cliNeedsSafeModeUpdate:
+                "Claude CLI is too old for this Mac's managed MCP configuration. Update the Claude CLI and try again."
         #endif
 
         case .emptyProtocol: "Meeting notes are empty: the provider returned no text."
