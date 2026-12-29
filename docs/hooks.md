@@ -231,7 +231,7 @@ part, is in the copies.
 | Standard error | About the last 4 KB are shown when the run fails |
 | Working folder | A new folder of its own with the copies in `input` and nothing else, removed after the run. When the app quit before the hook's end, the next run of a hook or the next launch removes it |
 | Environment | `HOME`, `USER`, `LOGNAME`, `SHELL`, `TMPDIR`, `LANG=en_US.UTF-8`, `PATH=/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin`, and nothing from your shell's setup. Rely only on `HOME`, `TMPDIR` and the system folders in `PATH` |
-| Time | Ten minutes, not counting sleep. Then its process group gets SIGTERM, and SIGKILL one second later if the program itself still runs. A child that ignores SIGTERM, or has a process group of its own, is left alone |
+| Time | Ten minutes, not counting sleep. Copying the files before that has the same limit, and a hook whose files are not there by then does not start. After its ten minutes its process group gets SIGTERM, and SIGKILL one second later if the program itself still runs. A child that ignores SIGTERM, or has a process group of its own, is left alone |
 
 The app does not wait for a hook, and a hook that fails changes nothing about the
 recording or the notes.
@@ -276,8 +276,11 @@ record-only recording. For a job it knows, it can ask
 A hook that gives the app new work gets events for that work too. Sending
 `transcript.path` or a recording back through the automation API or a watched
 script starts a job, that job sends `notes.finished`, and the hook runs again,
-without end. Keep a list of what the hook has sent, or check `capture`: it is null
-for everything the app did not record itself.
+without end. `POST /v1/jobs/notes/generate` stops at a transcript that has a
+notes file next to it (notes that are only in Notion do not count), but not with
+`"again": true`, where every round leaves another file. Keep a list of what the
+hook has sent, or check `capture`: it is null for everything the app did not
+record itself.
 
 ## Versions
 

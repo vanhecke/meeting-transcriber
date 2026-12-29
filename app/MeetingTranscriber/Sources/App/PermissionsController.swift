@@ -18,9 +18,21 @@ import UserNotifications
 @Observable
 @MainActor
 final class PermissionsController {
-    /// Latest health result from `check()` / `handle(_:)`. Drives the menu-bar
-    /// permission-problem overlay and the `currentBadge` `.error` state.
+    /// Latest health result from `check()` / `handle(_:)`, as macOS answered.
+    /// Whether a recording may start is judged by it.
     private(set) var health: HealthCheckResult?
+
+    /// `health` without the permissions the settings make no use of. Drives the
+    /// menu-bar permission-problem overlay, the `currentBadge` `.error` state
+    /// and the notification. Worked out on reading, so the badge follows a
+    /// change in Settings without a new check.
+    var reportedHealth: HealthCheckResult? {
+        health?.limited(to: needs())
+    }
+
+    /// What the user has been told, or was told by a start. Apart from `health`,
+    /// so that a permission a changed setting makes use of again counts as news.
+    @ObservationIgnored private var knownHealth: HealthCheckResult?
 
     /// Timestamp of the last completed `check()` run. Used to debounce repeated
     /// calls triggered by `NSApplication.didBecomeActiveNotification`; once the
@@ -39,6 +51,10 @@ final class PermissionsController {
 
     private let notifier: any AppNotifying
     private let probe: (_ probeHealthyMicrophone: Bool) async -> HealthCheckResult
+    private let needs: () -> PermissionNeeds
+    private let appAudioHeard: AppAudioHeardStore?
+    private let probeScreenRecording: () -> PermissionStatus
+    private let hasInputDevice: () -> Bool
 
     /// A second `check()` joins the check that is out rather than opening
     /// the same microphone a second time. The debounce below cannot do
@@ -55,27 +71,63 @@ final class PermissionsController {
         probe: @escaping (_ probeHealthyMicrophone: Bool) async -> HealthCheckResult = { probeHealthyMicrophone in
             await PermissionHealthCheck.runLive(probeHealthyMicrophone: probeHealthyMicrophone)
         },
+        needs: @escaping () -> PermissionNeeds = { .all },
+        appAudioHeard: AppAudioHeardStore? = nil,
+        probeScreenRecording: @escaping () -> PermissionStatus = { PermissionHealthCheck.checkScreenRecordingLive() },
+        hasInputDevice: @escaping () -> Bool = { PermissionHealthCheck.inputDeviceExists() },
     ) {
         self.notifier = notifier
         self.probe = probe
+        self.needs = needs
+        self.appAudioHeard = appAudioHeard
+        self.probeScreenRecording = probeScreenRecording
+        self.hasInputDevice = hasInputDevice
+    }
+
+    /// Whether a recording has shown that apps are heard without Screen Recording.
+    var appAudioWasHeard: Bool {
+        appAudioHeard?.wasHeard == true
+    }
+
+    /// A recording carries audio of an app. Called with every tick that does,
+    /// so it can wait for the first check; stored once. Only while Screen
+    /// Recording is off: with it on, the tap may owe the audio to that grant.
+    /// macOS is asked again first, because `health` dates from the last time the
+    /// app came to the front and the user may have allowed it since. A yes goes
+    /// into `health`, so the next tick does not ask again.
+    func noteAppAudioHeard() {
+        guard let health, health.screenRecording != .healthy,
+              let appAudioHeard, !appAudioHeard.wasHeard else { return }
+        guard probeScreenRecording() != .healthy else {
+            self.health = health.withScreenRecording(.healthy)
+            knownHealth = knownHealth?.withScreenRecording(.healthy)
+            return
+        }
+        appAudioHeard.note()
+        PermissionHealthCheck.debugLog("[PermissionHealthCheck] app audio heard without Screen Recording")
     }
 
     /// Store the latest health result and notify on a newly-appeared problem
     /// set. A repeated identical problem set is deduped (no re-notify); a
     /// recovery to healthy clears the dedup memory so the next problem notifies.
+    /// Both sets leave out what the settings make no use of now, so taking a
+    /// use away does not announce the rest a second time.
     func handle(_ result: HealthCheckResult) {
-        let previousProblems = health?.problems ?? []
+        let needs = needs()
+        let previousProblems = knownHealth?.limited(to: needs).problems ?? []
         health = result
+        let reported = result.limited(to: needs)
+        knownHealth = reported
         let line = "[PermissionHealthCheck] screen=\(result.screenRecording) mic=\(result.microphone) " +
             "ax=\(result.accessibility) healthy=\(result.isHealthy) problems=\(result.problems)"
         PermissionHealthCheck.debugLog(line)
 
-        let problems = result.problems
+        let problems = reported.problems
         if !problems.isEmpty, problems != previousProblems {
-            PermissionHealthCheck.debugLog("[PermissionHealthCheck] Sending notification: \(result.notificationBody)")
+            PermissionHealthCheck.debugLog("[PermissionHealthCheck] Sending notification: \(reported.notificationBody)")
             notifier.notify(
-                title: "Permission Problem",
-                body: result.notificationBody,
+                title: reported.notificationTitle,
+                body: reported.notificationBody,
             )
         }
     }
@@ -113,8 +165,14 @@ final class PermissionsController {
     /// there is one that of the launch check, which is joined if it is still
     /// out. A second check would open the microphone once more and hold the
     /// recording up for as long again, which costs its first words.
+    ///
+    /// Except when that result found no microphone and there is one now: it may
+    /// have been connected without the app coming to the front since, as with a
+    /// start from the menu or over the API. Asking for the device opens nothing,
+    /// so a Mac still without one is not probed again, and neither is one whose
+    /// settings leave the microphone out.
     func healthForStart() async -> HealthCheckResult {
-        if let health { return health }
+        if let health, reportedHealth?.microphone != .noInputDevice || !hasInputDevice() { return health }
         return await runOrJoinCheck(probeHealthyMicrophone: true)
     }
 
@@ -132,6 +190,7 @@ final class PermissionsController {
         guard let health else { return !granted }
         guard granted == (health.microphone == .denied) else { return false }
         self.health = health.withMicrophone(granted ? .healthy : .denied)
+        knownHealth = knownHealth?.withMicrophone(granted ? .healthy : .denied)
         PermissionHealthCheck.debugLog("[PermissionHealthCheck] microphone \(granted ? "allowed" : "refused") at a start")
         return !granted
     }

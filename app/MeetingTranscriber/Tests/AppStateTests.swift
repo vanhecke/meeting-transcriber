@@ -258,12 +258,26 @@ final class AppStateTests: XCTestCase { // swiftlint:disable:this type_body_leng
         XCTAssertEqual(status.meeting?.pid, 42)
     }
 
+    // MARK: - Update check
+
+    /// The releases it would offer are the Homebrew variant.
+    func testOnlyTheHomebrewBuildChecksForUpdates() {
+        let (state, _) = makeState()
+        #if APPSTORE
+            XCTAssertNil(state.updateChecker)
+        #else
+            XCTAssertNotNil(state.updateChecker)
+        #endif
+    }
+
     // MARK: - currentBadge integration
 
     func testCurrentBadgeUpdateAvailableWithNoActivity() throws {
         let (state, _) = makeState()
         let url = try XCTUnwrap(URL(string: "https://example.com"))
-        state.updateChecker.availableUpdate = ReleaseInfo(
+        let checker = UpdateChecker(provider: MockUpdateProvider())
+        state.updateChecker = checker
+        checker.availableUpdate = ReleaseInfo(
             tagName: "v9.9.9",
             name: "Test Release",
             prerelease: false,
@@ -819,17 +833,22 @@ final class AppStateTests: XCTestCase { // swiftlint:disable:this type_body_leng
         let queue = try XCTUnwrap(state.pipeline.makeQueue())
         let factory = try XCTUnwrap(queue.protocolGeneratorFactory)
         settings.protocolProvider = .openAICompatible
-        XCTAssertTrue(factory() is OpenAIProtocolGenerator)
+        XCTAssertTrue(provider(of: factory()) is OpenAIProtocolGenerator)
         settings.protocolProvider = .none
         XCTAssertNil(factory(), "no provider must mean no protocol generation")
     }
 
     // MARK: - makeProtocolGenerator
 
+    /// The generator behind the one that reads its key from the Keychain.
+    private func provider(of generator: (any ProtocolGenerating)?) -> (any ProtocolGenerating)? {
+        (generator as? StoredKeyProtocolGenerator)?.generator(nil)
+    }
+
     func testMakeProtocolGeneratorOpenAI() {
         settings.protocolProvider = .openAICompatible
         let state = makeAppState()
-        XCTAssertTrue(state.pipeline.makeProtocolGenerator() is OpenAIProtocolGenerator)
+        XCTAssertTrue(provider(of: state.pipeline.makeProtocolGenerator()) is OpenAIProtocolGenerator)
     }
 
     func testMakeProtocolGeneratorOpenAIPassesAPIKeyPlacementFromSettings() throws {
@@ -838,7 +857,7 @@ final class AppStateTests: XCTestCase { // swiftlint:disable:this type_body_leng
         settings.openAIAPIKeyHeaderName = "x-api-key"
         let state = makeAppState()
 
-        let generator = try XCTUnwrap(state.pipeline.makeProtocolGenerator() as? OpenAIProtocolGenerator)
+        let generator = try XCTUnwrap(provider(of: state.pipeline.makeProtocolGenerator()) as? OpenAIProtocolGenerator)
         XCTAssertEqual(generator.apiKeyPlacement, .customHeader)
         XCTAssertEqual(generator.apiKeyHeaderName, "x-api-key")
     }
@@ -848,7 +867,7 @@ final class AppStateTests: XCTestCase { // swiftlint:disable:this type_body_leng
         settings.openAITemperature = 0.3
         let state = makeAppState()
 
-        let generator = try XCTUnwrap(state.pipeline.makeProtocolGenerator() as? OpenAIProtocolGenerator)
+        let generator = try XCTUnwrap(provider(of: state.pipeline.makeProtocolGenerator()) as? OpenAIProtocolGenerator)
         XCTAssertEqual(generator.temperature, 0.3)
         XCTAssertNil(generator.topP, "an unset override must reach the generator as nil")
     }
@@ -857,7 +876,7 @@ final class AppStateTests: XCTestCase { // swiftlint:disable:this type_body_leng
         func testMakeProtocolGeneratorClaudeCLI() {
             settings.protocolProvider = .claudeCLI
             let state = makeAppState()
-            XCTAssertTrue(state.pipeline.makeProtocolGenerator() is ClaudeCLIProtocolGenerator)
+            XCTAssertTrue(provider(of: state.pipeline.makeProtocolGenerator()) is ClaudeCLIProtocolGenerator)
         }
     #endif
 
@@ -1058,8 +1077,13 @@ final class AppStateTests: XCTestCase { // swiftlint:disable:this type_body_leng
         state.pipeline.queue.onJobStateChange?(errorJob, .transcribing, .error)
 
         XCTAssertEqual(notifier.calls.count, 1)
-        XCTAssertEqual(notifier.calls[0].title, "Error")
-        XCTAssertEqual(notifier.calls[0].body, "Transcription failed")
+        XCTAssertEqual(notifier.calls[0].title, "Processing Failed")
+        XCTAssertEqual(notifier.calls[0].body, "\"Sprint Review\": Transcription failed")
+    }
+
+    func testAFailedJobWithoutATitleIsReportedWithTheReasonAlone() {
+        let job = jobWithError(makeJob(title: " "), message: "Transcription failed")
+        XCTAssertEqual(PipelineQueue.failureMessage(for: job), "Transcription failed")
     }
 
     func testConfigureCallbacksTranscribingNoNotification() throws {
@@ -1130,7 +1154,7 @@ final class AppStateTests: XCTestCase { // swiftlint:disable:this type_body_leng
         let (state, _) = makeState()
         state.settings.diarize = true
         let queue = try XCTUnwrap(state.pipeline.makeQueue())
-        XCTAssertTrue(queue.diarizeEnabled)
+        XCTAssertEqual(queue.processingSettings?.diarizeEnabled, true)
     }
 
     /// Off, the value other than the default: with the default this would pass
@@ -1162,7 +1186,7 @@ final class AppStateTests: XCTestCase { // swiftlint:disable:this type_body_leng
         let (state, _) = makeState()
         state.settings.speakerRange = SpeakerCountRange(min: 12, max: 16)
         let queue = try XCTUnwrap(state.pipeline.makeQueue())
-        XCTAssertEqual(queue.speakerRange, SpeakerCountRange(min: 12, max: 16))
+        XCTAssertEqual(queue.processingSettings?.speakerRange, SpeakerCountRange(min: 12, max: 16))
     }
 
     /// Values other than the one-day default: with the default this would pass

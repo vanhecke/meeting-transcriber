@@ -16,19 +16,47 @@ extension WatchLoop {
     /// moving the tracks into an output folder on another volume is a copy
     /// that takes as long as the mix did, and a quit's budget is a timer on
     /// the main actor. Returns the files once the sidecar is committed. A
-    /// failure is reported, not thrown, and returns nil.
+    /// failure is reported, not thrown, and returns nil, and so does a
+    /// recording that a recovery is delivering or has delivered.
     func writeRecordOnlyOffMain(
-        title: String,
+        title: MeetingTitle,
         appName: String,
         recording: RecordingResult,
         trigger: RecordingSidecar.Trigger,
         participants: [String],
     ) async -> RecordOnlyOutput? {
-        let write = makeRecordOnlyWrite(
+        let runs = pipelineQueue?.inFlightRuns ?? .shared
+        // A queue built between the mix and this line can be done with it. Its
+        // files are gone from staging then, which is no failure.
+        guard !runs.wasDelivered(mixPath: recording.mixPath) else {
+            logger.info("Record-only: a recovery has already delivered the recording")
+            return nil
+        }
+        // The mode is asked at the stop, and may have been off when the recorder
+        // was told what it records. Before the claim, so a delivery that has the
+        // recording and fails leaves it marked for the next one.
+        RecordingSidecar.writeRecordingSidecar(
+            for: recording, title: title, appName: appName, trigger: trigger, participants: participants, recordOnly: true,
+        )
+        // An import can build the first queue meanwhile, whose staging recovery
+        // would take the mix for a recording somebody lost. Before the output
+        // folder is looked for, which can take as long as a share needs to mount.
+        let claim = UUID()
+        // The other way round, such a queue can still be at it: that recovery
+        // writes it or reports why it could not.
+        guard runs.begin(jobID: claim, mixPath: recording.mixPath) == .claimed else {
+            logger.info("Record-only: the recording is already being taken care of")
+            return nil
+        }
+        defer { runs.end(jobID: claim) }
+        let write = await makeRecordOnlyWrite(
             title: title, appName: appName, recording: recording, trigger: trigger, participants: participants,
         )
         do {
             let result = try await Task.detached(priority: .userInitiated) { try write.perform() }.value
+            if result.stagingFilesKept.contains(recording.mixPath) {
+                pipelineQueue?.processedLedger.markProcessed(mixPath: recording.mixPath)
+            }
             reportStagingFilesKept(result.stagingFilesKept)
             return result.output
         } catch {
@@ -37,15 +65,19 @@ extension WatchLoop {
         }
     }
 
-    /// A committed write whose staging files could not be removed: the next
-    /// launch's orphan scan picks the mix up and processes the recording again,
-    /// next to its record-only output. Said once, not per file.
+    /// A committed write whose staging files could not be removed. The ledger
+    /// keeps the orphan scan from writing the recording a second time. Said
+    /// once, not per file, and with the names: the folder also holds recordings
+    /// that are still to be processed.
     func reportStagingFilesKept(_ kept: [URL]) {
-        guard !kept.isEmpty else { return }
+        guard let first = kept.first else { return }
+        let folder = OutputSettingsLogic.displayPath(for: first.deletingLastPathComponent(), home: AppPaths.accountHome)
+        let names = kept.map(\.lastPathComponent).joined(separator: ", ")
         notifier.notify(
-            title: "Record-only: files left in staging",
-            body: "The recording was written, but \(kept.count) of its staging files could not be removed. "
-                + "The next launch will process it again.",
+            title: "Temporary Files Not Removed",
+            body: "The recording was saved, but the temporary \(kept.count == 1 ? "file" : "files") \(names) "
+                + "could not be removed from \(folder). "
+                + "\(kept.count == 1 ? "It is" : "They are") no longer needed and can be deleted.",
             urgency: .standard,
         )
     }
@@ -70,13 +102,13 @@ extension WatchLoop {
     /// Everything the write needs, taken here on the main actor, where the
     /// destination is resolved from settings.
     private func makeRecordOnlyWrite(
-        title: String,
+        title: MeetingTitle,
         appName: String,
         recording: RecordingResult,
         trigger: RecordingSidecar.Trigger,
         participants: [String],
-    ) -> RecordOnlyWrite {
-        RecordOnlyWrite(
+    ) async -> RecordOnlyWrite {
+        await RecordOnlyWrite(
             title: title,
             appName: appName,
             recording: recording,
@@ -115,7 +147,7 @@ package struct RecordOnlyOutput: Equatable, Sendable {
 ///   1. a complete copy of each file under a temporary name in the destination,
 ///   2. each renamed to its final name,
 ///   3. the sidecar, which says the recording is complete,
-///   4. the sources removed, the mix first.
+///   4. the sources removed, the mix first, their staging sidecar last.
 /// Cut off before 3, the destination holds no truncated file under a final
 /// name, and the staging mix is still there for the next launch's orphan scan.
 package struct RecordOnlyWrite: Sendable {
@@ -129,10 +161,11 @@ package struct RecordOnlyWrite: Sendable {
         try FileManager.default.copyItem(at: source, to: target)
     }
 
-    let title: String
+    let title: MeetingTitle
     let appName: String
     let recording: RecordingResult
-    let trigger: RecordingSidecar.Trigger
+    /// Nil for a recovered recording nothing says the start of.
+    let trigger: RecordingSidecar.Trigger?
     let participants: [String]
     let destination: RecordOnlyDestination
     let transfer: Transfer
@@ -198,7 +231,7 @@ package struct RecordOnlyWrite: Sendable {
             try Self.placeCopies(of: Array(zip(sources, finalNames)), in: destDir, using: transfer, placed: &placed)
 
             let sidecar = RecordingSidecar(
-                title: title,
+                title: title.text,
                 appName: appName,
                 startedAt: recording.recordingStartDate,
                 stoppedAt: recording.recordingStopDate,
@@ -209,6 +242,7 @@ package struct RecordOnlyWrite: Sendable {
                 appFilename: output.app?.lastPathComponent,
                 micFilename: output.mic?.lastPathComponent,
                 micMuteIntervals: recording.micMuteIntervals,
+                titleOrigin: title.origin,
             )
             try commitSidecar(sidecar, at: sidecarURL)
         } catch {
@@ -218,7 +252,13 @@ package struct RecordOnlyWrite: Sendable {
             throw error
         }
         let notRemoved = Self.removeSources(sources)
-        logger.info("Record-only: wrote sidecar + WAVs to \(destDir.path) for \(title, privacy: .private)")
+        // The one the recorder wrote beside the staging mix. It outlives a mix
+        // that stays, for the next launch to know what the recording is.
+        if let staged = RecordingSidecar.recordingSidecarURL(besideMix: recording.mixPath),
+           !fm.fileExists(atPath: recording.mixPath.path) {
+            try? fm.removeItem(at: staged)
+        }
+        logger.info("Record-only: wrote sidecar + WAVs to \(destDir.path) for \(title.text, privacy: .private)")
         return Result(output: output, stagingFilesKept: notRemoved)
     }
 
@@ -279,7 +319,7 @@ package struct RecordOnlyWrite: Sendable {
     /// step of the write that fails after the content is written (the
     /// owner-only permission change, on a file system that refuses it) is
     /// logged and does not stop the commit, since keeping the sources would
-    /// have the next launch process the recording again.
+    /// have the next launch write the recording again.
     private func commitSidecar(_ sidecar: RecordingSidecar, at sidecarURL: URL) throws {
         let fm = FileManager.default
         let temp = sidecarURL.deletingLastPathComponent()
@@ -318,9 +358,9 @@ package struct RecordOnlyWrite: Sendable {
     }
 
     /// Remove the staging sources of a committed write, the mix first: a mix
-    /// left behind would be picked up by the orphan scan and processed a
-    /// second time; a track left behind is only litter. Returns, and logs,
-    /// each one that stays.
+    /// left behind when the process ends here would be written a second time
+    /// by the next launch; a track left behind is only litter. Returns, and
+    /// logs, each one that stays.
     private static func removeSources(_ sources: [URL]) -> [URL] {
         let fm = FileManager.default
         var notRemoved: [URL] = []
@@ -331,7 +371,7 @@ package struct RecordOnlyWrite: Sendable {
                 guard fm.fileExists(atPath: source.path) else { continue }
                 notRemoved.append(source)
                 logger.error(
-                    "Record-only: \(source.lastPathComponent) stays in staging after the write; the next launch processes it again",
+                    "Record-only: \(source.lastPathComponent) stays in staging after the write",
                 )
             }
         }

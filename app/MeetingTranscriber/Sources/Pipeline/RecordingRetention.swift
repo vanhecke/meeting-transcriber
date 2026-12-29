@@ -4,59 +4,6 @@ import os.log
 
 private let logger = Logger(subsystem: AppPaths.logSubsystem, category: "RecordingRetention")
 
-/// Deletes files off the main actor.
-///
-/// A remove can stall for seconds on a folder Spotlight is indexing, the same
-/// stall `SnapshotWriterActor` keeps away from the UI for the queue snapshot.
-/// Awaiting this actor is a real suspension, so the deletes never run on the
-/// caller's thread.
-package actor RecordingFileDeleter {
-    private let remove: @Sendable (URL) throws -> Void
-
-    /// Removes one file with `unlink(2)`, which fails on a folder and removes
-    /// a link rather than what it points to. Unlike `removeItem`, it cannot
-    /// take a folder's contents with it, so a folder that replaced the file
-    /// after the last check is safe even in that window.
-    static func unlinkFile(_ url: URL) throws {
-        let result = url.withUnsafeFileSystemRepresentation { path in path.map(unlink) ?? -1 }
-        guard result != 0 else { return }
-        let code = errno
-        if code == ENOENT { throw CocoaError(.fileNoSuchFile) }
-        throw POSIXError(POSIXErrorCode(rawValue: code) ?? .EIO)
-    }
-
-    init(remove: @escaping @Sendable (URL) throws -> Void = RecordingFileDeleter.unlinkFile) {
-        self.remove = remove
-    }
-
-    /// Delete each of `urls` and return the ones that are gone afterwards,
-    /// including those already missing. A failure is logged and the file left
-    /// out of the result, so it stays listed for the next pass.
-    ///
-    /// Only regular files are removed. A path that is now a folder or a link
-    /// is skipped and stays listed: removing a folder would take everything
-    /// in it, and a link is not the recording.
-    func delete(_ urls: [URL]) -> [URL] {
-        urls.filter { url in
-            guard RecordingRetentionPolicy.isRegularFileOrGone(url) else {
-                logger.warning("Retention skipped a listed path that is not a regular file")
-                return false
-            }
-            do {
-                try remove(url)
-                return true
-            } catch CocoaError.fileNoSuchFile {
-                return true
-            } catch {
-                // Private: a file-system error names the file, and the file name
-                // is the meeting title.
-                logger.warning("Could not delete a retained recording: \(error.localizedDescription, privacy: .private)")
-                return false
-            }
-        }
-    }
-}
-
 /// Deletes relocated recordings once the retention setting says they are due.
 ///
 /// Decisions and every registry change happen on the main actor; only the
@@ -75,8 +22,8 @@ package actor RecordingFileDeleter {
 ///   paths that name the same file through letter case or a system alias are
 ///   not treated as one.
 /// - Entries under an earlier output folder stay unreachable while another
-///   folder's access is held, so they and their files stay until that folder
-///   is chosen again.
+///   folder is the output folder, so they and their files stay until that folder
+///   is chosen again, which asks before it deletes any (`OutputFolderChange`).
 /// - If an unreadable registry file cannot be moved aside, the entries it
 ///   held are no longer tracked.
 /// - A process kill between the AI-title rename and the registry update
@@ -92,11 +39,22 @@ package final class RecordingRetention {
         /// queue has none. Access is opened on this exact object, since a URL
         /// rebuilt from a path carries no sandbox grant.
         let scopeRoot: URL?
+        /// The output folder, also when no scope is held on it, as on the
+        /// default one in the sandbox. Entries under another root are out of
+        /// reach whatever the process can open: picking a folder in the open
+        /// panel gives it access at once, before the user has said yes to
+        /// what that deletes.
+        let outputRoot: URL?
         let securityScope: SecurityScopeAccess
 
-        package init(excludedPaths: @escaping () -> Set<String>, scopeRoot: URL?, securityScope: SecurityScopeAccess) {
+        /// Without an `outputRoot` it is `scopeRoot`, and with neither every
+        /// entry is in reach.
+        package init(
+            excludedPaths: @escaping () -> Set<String>, scopeRoot: URL?, securityScope: SecurityScopeAccess, outputRoot: URL? = nil,
+        ) {
             self.excludedPaths = excludedPaths
             self.scopeRoot = scopeRoot
+            self.outputRoot = outputRoot ?? scopeRoot
             self.securityScope = securityScope
         }
     }
@@ -108,6 +66,10 @@ package final class RecordingRetention {
     /// started from an earlier queue would otherwise not see jobs that arrive
     /// in the one that replaced it.
     package var heldPaths: () -> Set<String> = { [] }
+
+    /// Whether an output folder only stands in for the chosen one, set by the
+    /// controller from `OutputDirectoryResolver.isStandIn`. No pass touches it.
+    package var isStandIn: (URL) -> Bool = { _ in false }
 
     /// Whether a compaction run is expected to remove the WAV of a track an
     /// entry lists beside its FLAC, set by the controller from
@@ -265,16 +227,34 @@ package final class RecordingRetention {
     /// recording that is due but held by a job, or whose folder cannot be read,
     /// goes with a later pass, nobody asked again.
     package func recordingsDeleted(by proposed: RecordingRetentionSettings, in context: SweepContext) -> Int? {
+        guard standsIn(context.outputRoot) else { return count(by: proposed, in: context) { _ in true } }
+        // No pass runs here. What is due elsewhere may be in the chosen folder,
+        // and goes once that can be reached again.
+        let instant = now()
+        let isDueElsewhere = registry.entries.contains { entry in
+            RecordingRetentionPolicy.isUnderAnotherRoot(entry, than: context.outputRoot)
+                && RecordingRetentionPolicy.isDue(entry, now: instant, settings: proposed)
+        }
+        return isDueElsewhere ? nil : 0
+    }
+
+    private func standsIn(_ root: URL?) -> Bool {
+        root.map(isStandIn) ?? false
+    }
+
+    private func count(
+        by proposed: RecordingRetentionSettings, in context: SweepContext, where isAskedAbout: (RetainedRecording) -> Bool,
+    ) -> Int? {
         let instant = now()
         var count = 0
-        for (entry, decision) in decisions(by: proposed, at: instant, in: environment(context)) {
+        for (entry, decision) in decisions(by: proposed, at: instant, in: environment(context)) where isAskedAbout(entry) {
             switch decision {
             case let .delete(urls):
                 if !urls.allSatisfy(RecordingRetentionPolicy.isRecordingSidecar) { count += 1 }
 
             case .keep(.inUse), .keep(.rootUnreachable):
                 // Out of reach for good while another output folder is chosen.
-                guard !RecordingRetentionPolicy.isUnderAnotherRoot(entry, than: context.scopeRoot) else { continue }
+                guard !RecordingRetentionPolicy.isUnderAnotherRoot(entry, than: context.outputRoot) else { continue }
                 if RecordingRetentionPolicy.isDue(entry, now: instant, settings: proposed) { return nil }
 
             case .keep, .drop: continue
@@ -283,8 +263,19 @@ package final class RecordingRetention {
         return count
     }
 
+    /// How many recordings a pass would delete with `folder` as the output
+    /// folder that a pass now, with `current`, keeps because they were recorded
+    /// under another one, or because `current` only stands in for the chosen
+    /// folder. Counted and nil like the above.
+    package func recordingsDeleted(byLeaving current: URL?, for folder: SweepContext) -> Int? {
+        let settings = currentSettings
+        guard settings.enabled else { return 0 }
+        let reachesNothing = standsIn(current)
+        return count(by: settings, in: folder) { reachesNothing || RecordingRetentionPolicy.isUnderAnotherRoot($0, than: current) }
+    }
+
     private func environment(_ context: SweepContext) -> RecordingRetentionPolicy.Environment {
-        .live(excludedPaths: inUse(context), scopedRoot: context.scopeRoot)
+        .live(excludedPaths: inUse(context), scopedRoot: context.outputRoot)
     }
 
     private func decisions(
@@ -296,6 +287,16 @@ package final class RecordingRetention {
     }
 
     private func sweepOnce(_ context: SweepContext) async {
+        guard !standsIn(context.outputRoot) else {
+            logger.info("Retention pass skipped: the chosen output folder cannot be used right now")
+            // Its files could not be saved elsewhere meanwhile, and Settings
+            // shows no warning, so the chosen folder's return warns again.
+            if let warning = alarm.load(), warning.root != context.outputRoot.map(RecordingRetentionPolicy.pathKey) {
+                alarm.save(nil)
+            }
+            onStatus(nil)
+            return
+        }
         await sweepByAge(context)
         await sweepBySize(context)
     }
@@ -393,7 +394,7 @@ package final class RecordingRetention {
             return
         }
         let instant = now()
-        let rootKey = context.scopeRoot.map(RecordingRetentionPolicy.pathKey)
+        let rootKey = context.outputRoot.map(RecordingRetentionPolicy.pathKey)
         let (total, candidates, gone) = measure(context, now: instant)
         // The age pass drops these too, but it does not run while it is off.
         registry.remove(gone)
@@ -459,15 +460,14 @@ package final class RecordingRetention {
         _ context: SweepContext, now instant: Date,
     ) -> (total: Int64, candidates: [RecordingStorageLimitPolicy.Candidate], gone: [RetainedRecording]) {
         let environment = RecordingRetentionPolicy.Environment.live(
-            excludedPaths: inUse(context), scopedRoot: context.scopeRoot,
+            excludedPaths: inUse(context), scopedRoot: context.outputRoot,
         )
         let resolves = pairResolves()
         var total: Int64 = 0
         var candidates: [RecordingStorageLimitPolicy.Candidate] = []
         var gone: [RetainedRecording] = []
         for entry in registry.entries {
-            if let scoped = context.scopeRoot,
-               RecordingRetentionPolicy.pathKey(scoped) != RecordingRetentionPolicy.pathKey(entry.root) { continue }
+            if RecordingRetentionPolicy.isUnderAnotherRoot(entry, than: context.outputRoot) { continue }
             guard environment.fileExists(entry.root) else { continue }
             let bytes = countedBytes(of: entry, in: environment, pairResolves: resolves)
             total += bytes
@@ -551,7 +551,7 @@ package final class RecordingRetention {
             }
             registry.forget(gone, of: candidate.jobID)
             let environment = RecordingRetentionPolicy.Environment.live(
-                excludedPaths: inUse(context), scopedRoot: context.scopeRoot,
+                excludedPaths: inUse(context), scopedRoot: context.outputRoot,
             )
             let after = registry.entry(of: candidate.jobID, under: candidate.root).map { entry in
                 countedBytes(of: entry, in: environment, pairResolves: pairResolves())

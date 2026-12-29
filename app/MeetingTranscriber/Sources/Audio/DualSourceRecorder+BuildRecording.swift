@@ -122,7 +122,9 @@ extension DualSourceRecorder {
     /// Convert a finished `AudioCaptureResult` (raw app `.tmp` + optional mic
     /// WAV) into a mixed 16 kHz `RecordingResult`: cross-check the rate, downmix
     /// + resample the app track, load the mic track, then mix or fall back to a
-    /// single track. Pure file processing, with no capture session and no
+    /// single track. `beforeMixIsPlaced` gets the result once the mix is written
+    /// and before it takes its name: a stem with a mix counts as finished, so
+    /// what has to survive with it goes there. Pure file processing, with no capture session and no
     /// `@available` gate, so it is unit-testable with fixture files.
     nonisolated static func buildRecording( // swiftlint:disable:this function_body_length function_parameter_count
         from captureResult: AudioCaptureResult,
@@ -131,6 +133,7 @@ extension DualSourceRecorder {
         recordingStartDate: Date,
         recordingStopDate: Date,
         format: CaptureFormat,
+        beforeMixIsPlaced: (RecordingResult) -> Void = { _ in },
     ) throws -> RecordingResult {
         let measuredDelay = captureResult.micDelay
         let actualChannels = captureResult.actualChannels
@@ -180,14 +183,11 @@ extension DualSourceRecorder {
            FileManager.default.fileExists(atPath: expectedMicPath.path),
            (try? FileManager.default.attributesOfItem(atPath: expectedMicPath.path)[.size] as? Int) ?? 0 > 44 {
             // `try?`, not `try`, and that is load-bearing now that this block
-            // runs before the app WAV is written. A throw here used to leave a
-            // finished `_app.wav` behind; it no longer would, and the next
-            // launch runs recovery (which retries the same corrupt file and
-            // throws again) and then `cleanupTempFiles`, which deletes the raw
-            // temp once it is older than thirty seconds. A microphone whose
-            // header cannot be read would take the app audio with it. Falling
-            // through to the app-only path is also how this block already
-            // treats a missing or too-small file.
+            // runs before the app WAV is written. A throw here would end every
+            // recovery of this recording at the same corrupt file, and a
+            // microphone whose header cannot be read would keep the app audio
+            // from ever being mixed. Falling through to the app-only path is
+            // also how this block already treats a missing or too-small file.
             if let micAudioFile = try? AVAudioFile(forReading: expectedMicPath),
                let loaded = try? AudioMixer.loadAudioFileAsFloat32(url: expectedMicPath) {
                 // Kept only for a microphone-only mix. With an app track the
@@ -281,6 +281,14 @@ extension DualSourceRecorder {
         if appPath != nil, micPath != nil {
             appSamples16k = []
         }
+        let recording = RecordingResult(
+            mixPath: mixPath,
+            appPath: appPath,
+            micPath: micPath,
+            micDelay: normalisation.reportedDelay,
+            recordingStartDate: recordingStartDate,
+            recordingStopDate: recordingStopDate,
+        )
         try writeMixAtomically(to: mixPath) { staging in
             if let app = appPath, let mic = micPath {
                 // Delegate mute masking, echo suppression, delay alignment, and mixing
@@ -296,6 +304,7 @@ extension DualSourceRecorder {
             } else {
                 try AudioMixer.saveWAV(samples: micSamples, sampleRate: mixRate, url: staging)
             }
+            beforeMixIsPlaced(recording)
         }
 
         logger.info("Mix saved: \(mixPath.lastPathComponent)")
@@ -307,14 +316,7 @@ extension DualSourceRecorder {
             try? FileManager.default.removeItem(at: tempURL)
         }
 
-        return RecordingResult(
-            mixPath: mixPath,
-            appPath: appPath,
-            micPath: micPath,
-            micDelay: normalisation.reportedDelay,
-            recordingStartDate: recordingStartDate,
-            recordingStopDate: recordingStopDate,
-        )
+        return recording
     }
 
     /// Delete mix staging files a write cut off by the process exit left
@@ -330,6 +332,30 @@ extension DualSourceRecorder {
         }
     }
 
+    /// Delete recording sidecars whose recording has no audio left here. One is
+    /// written before the mix takes its name, so it can be there without a mix;
+    /// the tracks are there then, and the next recovery needs it. Once they are
+    /// gone too, a title and a list of participants would stay for good.
+    ///
+    /// `entries` is the folder as it was before anything else was removed. A
+    /// job that moves a recording out moves the sidecar last, so one whose
+    /// tracks were still listed keeps it. A listing taken in the moment between
+    /// the last track and the sidecar deletes it.
+    nonisolated static func removeSidecarsWithoutAudio(in entries: [URL], olderThan cutoff: Date) {
+        let fm = FileManager.default
+        let withAudio = Set(entries.map(\.lastPathComponent).compactMap { name in
+            RecordingFileSuffix.keptTrack(of: name)?.stem ?? RecordingFileSuffix.stripAppRaw(from: name)
+        })
+        for file in entries where file.lastPathComponent.hasSuffix(RecordingSidecar.recordingFilenameSuffix) {
+            let stem = String(file.lastPathComponent.dropLast(RecordingSidecar.recordingFilenameSuffix.count))
+            guard !withAudio.contains(stem),
+                  let written = (try? fm.attributesOfItem(atPath: file.path)[.modificationDate]) as? Date,
+                  written < cutoff else { continue }
+            try? fm.removeItem(at: file)
+            logger.info("Removed the sidecar of a recording that has no audio left")
+        }
+    }
+
     /// What `finish` needs from a recording whose capture has stopped.
     struct StoppedCapture {
         let captureResult: AudioCaptureResult
@@ -337,20 +363,31 @@ extension DualSourceRecorder {
         let timestamp: String
         let recordingStartDate: Date
         let recordingStopDate: Date
+        /// What the recording is about, nil when the recorder was not told.
+        let context: RecordingContext?
         let format: CaptureFormat
     }
 
     /// The file half of a stop: build the tracks and the mix, then drop the
     /// in-progress marker. Touches no recorder state, so it runs anywhere.
+    /// What the marker says the recording is about goes into a recording
+    /// sidecar before the mix takes its name, as in crash recovery: whoever
+    /// stopped the recorder names it only after this returns, and a process
+    /// that ends before that leaves the mix to the orphan scan.
     nonisolated static func finish(_ stopped: StoppedCapture) throws -> RecordingResult {
-        var recording = try buildRecording(
+        func withMutes(_ built: RecordingResult) -> RecordingResult {
+            var recording = built
+            recording.micMuteIntervals = built.micPath != nil ? stopped.captureResult.micMuteIntervals : []
+            return recording
+        }
+        let recording = try withMutes(buildRecording(
             from: stopped.captureResult,
             recordingsDir: stopped.recordingsDir,
             timestamp: stopped.timestamp,
             recordingStartDate: stopped.recordingStartDate,
             recordingStopDate: stopped.recordingStopDate,
             format: stopped.format,
-        )
+        ) { stopped.context?.writeSidecar(for: withMutes($0)) })
 
         // Dropped only once the mix exists, exactly where `buildRecording`
         // drops the raw app temp. A stop whose mix write fails has not
@@ -362,7 +399,6 @@ extension DualSourceRecorder {
         try? FileManager.default.removeItem(
             at: inProgressMarker(stem: stopped.timestamp, in: stopped.recordingsDir),
         )
-        recording.micMuteIntervals = recording.micPath != nil ? stopped.captureResult.micMuteIntervals : []
         MicMuteLog.remove(stem: stopped.timestamp, in: stopped.recordingsDir)
         return recording
     }

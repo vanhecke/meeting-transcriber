@@ -26,6 +26,7 @@ public class AppAudioCapture: @unchecked Sendable {
     /// The processes outside the app that carry its call audio (issue #1148).
     let callAudio: CallAudioProcessWatch
     var callAudioRebuilds = 0
+    var missedOutputRebuilds = 0
     let missedCall: MissedCallWatch
     /// `sampleRate` and `liveSink` are `internal` (not `private`) so the
     /// cross-file `+LiveSink` extension can populate the live buffer struct.
@@ -46,13 +47,15 @@ public class AppAudioCapture: @unchecked Sendable {
     /// the file instead of an under-run that drifts against the mic track (issue
     /// #379 follow-up — see `writeCapturedBuffer` in `+Resampling`). `internal`
     /// for that cross-file extension; touched only on `writeQueue`.
-    var timelineAnchor = TimelineAnchor(rate: Int(speechSampleRate))
+    var timelineAnchor = TimelineAnchor(rate: Int(speechSampleRate), fillsConfirmedLongGaps: true)
     /// Writes the file and keeps it aligned across failed writes. `writeQueue`, too.
     let trackWriter: AppTrackWriter
     /// Measures the rate the tap is actually delivering, so a device that
     /// renegotiates in place is followed (issue #673). Touched only on
     /// `writeQueue`, like the anchor above.
     var deliveredRateTracker = DeliveredRateTracker()
+    /// What the IO callbacks took and what is missing. `writeQueue`, too.
+    var ioTiming = TapIOTiming()
     /// What the currently installed attempt built, or nil while nothing is
     /// installed. Main-queue confined: only `start()`, the restart adoption and
     /// `stopCapture` touch it, and all three run there. An attempt in flight
@@ -105,8 +108,8 @@ public class AppAudioCapture: @unchecked Sendable {
     /// that device at the start: the listening rule, or a test that says so.
     let followsDefaultOutput: Bool
 
-    /// mach_absolute_time() of first audio callback.
-    public private(set) var appFirstFrameTime: UInt64 = 0
+    /// See `appFirstFrameTime`. Set on the IOProc, read while it runs.
+    let firstFrameTicks = OSAllocatedUnfairLock<UInt64>(initialState: 0)
     /// Actual sample rate of the aggregate device (may differ from requested).
     /// Touched by the IOProc (`writeQueue`) and the main thread (start/restart
     /// logs, restart event), so it is `OSAllocatedUnfairLock`-backed for atomic
@@ -119,8 +122,7 @@ public class AppAudioCapture: @unchecked Sendable {
 
     /// Actual channel count detected from first IOProc callback.
     public private(set) var actualChannels: Int = 0
-    // `outputSampleRate` / `outputChannels` (the format actually written to the
-    // fd, 16 kHz mono after the in-IOProc resample) live in `+Resampling`.
+    // `outputSampleRate` / `outputChannels`, the format written, live in `+Resampling`.
 
     private var didLogFormat = false
     /// Pure state machine that decides when/what to dispatch on device-change events.
@@ -296,7 +298,7 @@ public class AppAudioCapture: @unchecked Sendable {
     /// micDelay and produced a mix.wav at 2x duration (see #99).
     func noteBuffer(from tap: AppTapSession) {
         if tap.noteDelivered() { logFirstCallAudioBuffer(from: tap) }
-        if appFirstFrameTime == 0 { appFirstFrameTime = mach_absolute_time() }
+        firstFrameTicks.withLock { if $0 == 0 { $0 = mach_absolute_time() } }
     }
 
     /// Follow a device that renegotiated its sample rate without the default
@@ -377,18 +379,18 @@ public class AppAudioCapture: @unchecked Sendable {
                 userInfo: [NSLocalizedDescriptionKey: "Cannot get default output device UID"],
             )
         }
-        // Transport type is logged unconditionally (not personal data, unlike
-        // the device name/UID): a "Virtual"/"Aggregate" transport is the first
-        // sign that a third-party audio tool has interposed on the output and
-        // the process tap may capture silence (issue #524).
+        // The transport type is not personal data: a "Virtual"/"Aggregate" one is
+        // the first sign that a third-party audio tool has interposed on the output
+        // and the process tap may capture silence (issue #524).
         let transport = getDefaultOutputDeviceTransportType() ?? "?"
-        logger.info("System output device: \(systemOutputUID) transport=\(transport, privacy: .public)")
+        let device = eventLog.logToken(forUID: systemOutputUID)
+        logger.info("System output device: \(device, privacy: .public) transport=\(transport, privacy: .public)")
 
         if debugLogging {
             let deviceName = getDefaultOutputDeviceName() ?? "?"
             let deviceRate = getDefaultOutputDeviceSampleRate() ?? 0
             logger.info(
-                "[debug] Default output device: name=\(deviceName, privacy: .private) uid=\(systemOutputUID, privacy: .public) transport=\(transport, privacy: .public) rate=\(deviceRate, privacy: .public)",
+                "[debug] Default output device: name=\(deviceName, privacy: .private) device=\(device, privacy: .public) transport=\(transport, privacy: .public) rate=\(deviceRate, privacy: .public)",
             )
         }
 
@@ -410,7 +412,7 @@ public class AppAudioCapture: @unchecked Sendable {
         // write-after-close bug the barrier exists to prevent, and a strong self
         // would make the session keep its owner alive.
         let session = AppTapSession(
-            tapID: tap.id, tappedProcesses: processes, refusedProcesses: refused, hal: buildHAL.release,
+            tapID: tap.id, tappedProcesses: processes, refusedProcesses: refused, outputUID: outputUID, hal: buildHAL.release,
         ) { [writeQueue] in
             writeQueue.sync {}
         }
@@ -444,16 +446,18 @@ public class AppAudioCapture: @unchecked Sendable {
 
         // Set up IOProc to read audio data and write to file descriptor
         let fd = outputFileDescriptor
-        // The device this block belongs to, captured by value. Reading the field
-        // from inside the callback would query whatever device the newest attempt
-        // installed rather than the one actually delivering these buffers, so a
-        // block that outlives its own attempt would correct its rate against a
-        // stranger.
+        // The block captures its own session: the field may already hold a newer
+        // attempt's, and a block that outlives its attempt would then correct its
+        // rate against a stranger's device.
         var newProcID: AudioDeviceIOProcID?
         let ioProcStatus = buildHAL.createIOProc(
             &newProcID, newAggregateID, writeQueue,
         ) { [weak self, session] _, inInputData, inInputTime, _, _ in
             guard let self, self.isRunning else { return }
+            let (began, isFirst) = (mach_absolute_time(), !self.didLogFormat)
+            let hostTicks = Self.hostTicks(from: inInputTime)
+            self.ioTiming.noteStart(stamped: hostTicks, began: began)
+            defer { self.ioTiming.noteEnd(began: began, ended: mach_absolute_time(), isFirstOfTap: isFirst) }
             // Not `inInputData.pointee.mBuffers`: on an output device with
             // inputs that is the device's microphone, not the tap (#803).
             guard let tapBuffer = Self.tapBuffer(in: inInputData) else { return }
@@ -487,17 +491,11 @@ public class AppAudioCapture: @unchecked Sendable {
                 )
             }
 
-            // CATapDescription delivers interleaved float32. Resample + downmix
-            // to 16 kHz mono AT CAPTURE (writeCapturedBuffer, +Resampling),
-            // rebuilding the converter on a mid-recording rate change so a
-            // device swap can't time-warp the file the way a single post-hoc
-            // resample did (issue #379 follow-up). The live sink is fed the SAME
-            // resampled 16 kHz mono buffer from inside writeCapturedBuffer, so
-            // the app doesn't resample a second time. RMS/level still read the
-            // raw buffer below.
+            // Interleaved float32. Resampled at capture, for the file and the
+            // live sink alike; why is in `+Resampling`. RMS and level read the
+            // raw buffer.
             guard let data = tapBuffer.mData else { return }
             let byteCount = Int(tapBuffer.mDataByteSize)
-            let hostTicks = Self.hostTicks(from: inInputTime)
             self.writeCapturedBuffer(fd: fd, data: data, byteCount: byteCount, hostTicks: hostTicks)
 
             self.accumulateDebugRMS(data: data, byteCount: byteCount)
@@ -591,6 +589,7 @@ public class AppAudioCapture: @unchecked Sendable {
         default:
             break
         }
+        logIOTimingSummary()
         trackWriter.finish(outputFileDescriptor)
         removeOutputDeviceChangeListener?()
         removeOutputDeviceChangeListener = nil

@@ -33,6 +33,7 @@
             case .healthy: "healthy"
             case .denied: "denied"
             case .broken: "broken"
+            case .noInputDevice: "noInputDevice"
             case .notDetermined: "notDetermined"
             case .notApplicable: "notApplicable"
             }
@@ -82,7 +83,9 @@
         /// the `pendingNamingJobs` array it already builds — one filter pass, not two.
         func rpcQueueStatus(pendingNamingCount: Int) -> RPCStateSnapshot.Pipeline {
             RPCStateSnapshot.Pipeline(
-                isProcessing: isProcessing,
+                // A job held before its start is work too: a queue between two
+                // jobs must not read as finished.
+                isProcessing: isProcessing || isHoldingJobs,
                 activeJobCount: activeJobs.count,
                 waitingJobCount: pendingJobs.count,
                 pendingNamingJobCount: pendingNamingCount,
@@ -161,7 +164,7 @@
             // nil means the probe has not run, which is not a permission
             // problem. `BadgeKind.compute` treats it the same way, and the
             // badge and this field must not disagree.
-            let healthy = permissions.health?.isHealthy != false
+            let healthy = permissions.reportedHealth?.isHealthy != false
             return WatchStatusDTO(
                 watching: watching.isWatching,
                 state: loop?.state.rawValue,
@@ -290,7 +293,9 @@
             MeetingNotesActions(
                 retry: { [weak self] id in self?.pipeline.queue.retryMeetingNotes(id: id) ?? false },
                 retryAll: { [weak self] in self?.pipeline.queue.retryAllMeetingNotes() ?? [] },
-                generate: { [weak self] urls in self?.pipeline.generateNotes(fromTranscripts: urls, pickedByUser: false) },
+                generate: { [weak self] urls, again in
+                    self?.pipeline.generateNotes(fromTranscripts: urls, pickedByUser: false, again: again)
+                },
             )
         }
 
@@ -304,15 +309,19 @@
         /// The sweep keeps the file of every job that may still read it, not
         /// only of jobs that own an upload: ownership decides who deletes a
         /// file, while the sweep must not take one from any reader, such as a
-        /// job imported by path through the import panel.
+        /// job imported by path through the import panel. A saved job that cannot
+        /// be read may be one.
         func uploadRPCActions() -> UploadActions {
             let environment = pipeline.queueEnvironment
             var actions = UploadActions(store: UploadStore(directory: environment.uploadsDir))
             actions.filesInUse = { [weak self] in
+                // The list may have been replaced by a readable one meanwhile.
+                if self?.pipeline.queue.savedJobsAreUnknown == true { throw CocoaError(.fileReadCorruptFile) }
                 let saved = try PipelineSnapshotStore.latestJobs(in: environment.logDir) ?? []
-                return ((self?.pipeline.queue.jobs ?? []) + saved)
+                return try ((self?.pipeline.queue.jobs ?? []) + saved)
                     .filter { PipelineQueue.stillReadsSourceAudio($0.state) }
                     .compactMap(\.mixPath)
+                    + PipelineSnapshot.filesOfUnreadableJobs(in: environment.logDir)
             }
             actions.enqueue = { [weak self] upload, autoSkipNaming in
                 self?.pipeline.enqueueUpload(upload.url, uploadID: upload.id, title: upload.title, autoSkipNaming: autoSkipNaming)
@@ -344,13 +353,13 @@
         /// type-check budget. Only the release identity + check status — no
         /// download URLs.
         private func updateStatusSnapshot() -> RPCStateSnapshot.UpdateStatus {
-            let update = updateChecker.availableUpdate
+            let update = updateChecker?.availableUpdate
             return RPCStateSnapshot.UpdateStatus(
                 available: update != nil,
                 availableVersion: update?.tagName,
                 isPrerelease: update?.prerelease ?? false,
-                isChecking: updateChecker.isChecking,
-                lastError: updateChecker.lastError,
+                isChecking: updateChecker?.isChecking ?? false,
+                lastError: updateChecker?.lastError,
             )
         }
 
@@ -384,6 +393,7 @@
                 warmupFailure: liveTranscription.warmup.failureReason,
                 detectingLanguage: liveCaptions.isDetectingLanguage,
                 paused: liveTranscription.captionsPaused,
+                waiting: liveTranscription.captionsWaiting,
                 standalone: standaloneCaptions.status,
             )
         }
@@ -428,7 +438,7 @@
                 screenRecording: health?.screenRecording.rpcValue ?? "unknown",
                 microphone: health?.microphone.rpcValue ?? "unknown",
                 accessibility: health?.accessibility.rpcValue ?? "unknown",
-                isHealthy: health?.isHealthy ?? false,
+                isHealthy: permissions.reportedHealth?.isHealthy ?? false,
                 notifications: visibility?.authorization.rpcValue ?? "unknown",
                 notificationsAlertStyle: visibility?.alertStyle.rpcValue ?? "unknown",
                 notificationsTimeSensitive: visibility?.timeSensitive.rpcValue ?? "unknown",

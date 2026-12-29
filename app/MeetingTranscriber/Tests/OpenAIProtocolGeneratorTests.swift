@@ -14,6 +14,15 @@ final class OpenAIProtocolGeneratorTests: XCTestCase { // swiftlint:disable:this
         XCTAssertEqual(OpenAIProtocolGenerator.parseSSELine(line)?.content, "Hello")
     }
 
+    /// The space after the colon is optional in server-sent events.
+    func testSSELinesWithoutTheSpaceAreRead() {
+        var answer = OpenAIProtocolGenerator.Answer()
+        answer.add(line: #"data:{"choices":[{"delta":{"content":"Hello"}}]}"#)
+        answer.add(line: "data:[DONE]")
+        XCTAssertEqual(answer.text, "Hello")
+        XCTAssertTrue(answer.sawEndMarker)
+    }
+
     func testParseSSELineExtractsFinishReason() {
         let stop = #"data: {"choices":[{"delta":{},"finish_reason":"stop"}]}"#
         XCTAssertEqual(OpenAIProtocolGenerator.parseSSELine(stop)?.finishReason, "stop")
@@ -755,7 +764,7 @@ final class OpenAIProtocolGeneratorTests: XCTestCase { // swiftlint:disable:this
         XCTAssertNil(initial.fallback(status: 400, after: #"{"error":{"message":"Incorrect API key provided"}}"#))
         // Nothing left to change: a fallback already applied, or no overrides sent.
         XCTAssertNil(
-            Shape(tokenLimit: .maxCompletionTokens, includesSampling: true)
+            Shape(tokenLimit: .maxCompletionTokens, includesSampling: true, capsOutput: false)
                 .fallback(status: 400, after: Self.unsupportedMaxTokensBody),
         )
         XCTAssertNil(
@@ -773,9 +782,10 @@ final class OpenAIProtocolGeneratorTests: XCTestCase { // swiftlint:disable:this
             initial.fallback(status: 422, after: validationError),
             Shape(tokenLimit: .maxTokens, includesSampling: false),
         )
-        XCTAssertNil(
+        XCTAssertEqual(
             initial.fallback(status: 422, after: Self.unsupportedMaxTokensBody),
-            "the max_tokens rename is only answered with a 400",
+            Shape(tokenLimit: .maxTokens, includesSampling: true, capsOutput: false),
+            "the max_tokens rename is only answered with a 400, so here the cap goes",
         )
         XCTAssertNil(initial.fallback(status: 500, after: validationError))
     }

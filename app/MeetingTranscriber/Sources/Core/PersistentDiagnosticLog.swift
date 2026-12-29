@@ -7,10 +7,11 @@ private let logger = Logger(
 
 /// Manages a rolling on-disk mirror of the app's log output for the
 /// `com.meetingtranscriber*` subsystems. Files are written by
-/// `DiagnosticLogStore` (see `Streamer`) and rotated daily.
+/// `DiagnosticLogStore` (see `Streamer`), one per day; a day that outgrows the
+/// size limit is split into two.
 /// `DiagnosticExporter` reads from these files when present, so users can
-/// reproduce a bug, wait, and still export hours-old logs — beyond the
-/// macOS unified-log retention window for `.info`-level entries.
+/// reproduce a bug, quit or restart the app, and still export it; the files of
+/// the last 30 days stay in the folder.
 ///
 /// The writer used to be a `log stream` subprocess. macOS 26 refuses that
 /// command, and `OSLogStore`, to a standard (non-admin) user, so the store
@@ -19,10 +20,7 @@ package enum PersistentDiagnosticLog {
     /// `~/Library/Logs/MeetingTranscriber/` — Apple convention, picked up
     /// by Console.app's "Log Reports" tab and not auto-cleaned by macOS.
     package static var logDirectory: URL {
-        let logs = FileManager.default
-            .urls(for: .libraryDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("Logs", isDirectory: true)
-            .appendingPathComponent("MeetingTranscriber", isDirectory: true)
+        let logs = AppPaths.logsDir
         try? FileManager.default.createDirectory(at: logs, withIntermediateDirectories: true)
         return logs
     }
@@ -41,7 +39,29 @@ package enum PersistentDiagnosticLog {
 
     /// File name for a given date, rotating daily.
     static func logFileName(for date: Date) -> String {
-        "diagnostics-\(fileNameFormatter.string(from: date)).log"
+        logFileName(forDay: dateString(for: date))
+    }
+
+    /// File name for a day given as `dateString(for:)` spells it.
+    static func logFileName(forDay day: String) -> String {
+        "diagnostics-\(day).log"
+    }
+
+    /// Where the first part of a day goes when its file reaches the size limit.
+    static func earlierPart(of file: URL) -> URL {
+        let name = file.deletingPathExtension().lastPathComponent
+        return file.deletingLastPathComponent().appendingPathComponent("\(name)-earlier.log")
+    }
+
+    /// Names of the files that can hold a line from between `start` and `end`,
+    /// oldest first. A day has a second file only once it was split.
+    static func logFileNames(from start: Date, through end: Date) -> [String] {
+        // A UTC day always has 86400 seconds, so a step cannot skip one.
+        let days = stride(from: start, to: end, by: 86400) + [end]
+        return days.map(logFileName(for:)).reduce(into: []) { names, name in
+            guard names.last != name else { return }
+            names += [earlierPart(of: URL(fileURLWithPath: name)).lastPathComponent, name]
+        }
     }
 
     /// UTC date stamp used to detect day boundaries — same formatter as filenames.
@@ -58,7 +78,7 @@ package enum PersistentDiagnosticLog {
     /// Filter for files we own — only delete things matching our naming pattern,
     /// never random files a user dropped in the directory.
     static func isOurLogFile(_ name: String) -> Bool {
-        let pattern = #"^diagnostics-\d{4}-\d{2}-\d{2}\.log$"#
+        let pattern = #"^diagnostics-\d{4}-\d{2}-\d{2}(-earlier)?\.log$"#
         return name.range(of: pattern, options: .regularExpression) != nil
     }
 
@@ -201,7 +221,7 @@ package enum PersistentDiagnosticLog {
     #endif
 
     /// Delete diagnostic-log files older than `retentionDays`. Non-matching files
-    /// (anything not `diagnostics-YYYY-MM-DD.log`) are left alone. Safe to call
+    /// (anything `isOurLogFile` refuses) are left alone. Safe to call
     /// multiple times; idempotent. Silently no-ops if the directory is missing.
     package static func cleanup(
         in directory: URL = logDirectory,

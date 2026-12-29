@@ -898,12 +898,11 @@ TRANSCRIPT_MIN_COVERAGE_S=15
 RECORD_ONLY_DEADLINE_S=60
 
 # wav-verdict calibration, shared by every lane that asserts a track carries
-# signal. The threshold is the analyzer's own silence floor; the active-seconds
+# signal; the threshold is WAV_VERDICT_THRESHOLD_DBFS in e2e-helpers.sh. This
 # floor is what separates a real capture from a "one second then silence"
 # wedge, so it is set against the fixture's measured content (two_speakers_de.wav
 # is 49.8 s long and carries 37.5 s above the threshold) rather than at a token
 # value that any partial capture would clear.
-WAV_VERDICT_THRESHOLD_DBFS=-50
 WAV_VERDICT_FIXTURE_MIN_ACTIVE_S=25
 
 # Sidecar write completes before the recorder's async tail bytes do — give
@@ -962,6 +961,8 @@ source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/localvqe-resources.sh"
 # compares with.
 # shellcheck source=lib/upgrade-seed.sh
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/upgrade-seed.sh"
+# shellcheck source=lib/recovered-job.sh
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/recovered-job.sh"
 
 # --protocol-repair: nothing else of this script runs. The dev app goes first,
 # since a running one holds the lane's settings and is what would keep a job in
@@ -1030,123 +1031,16 @@ _naming_skip() { rpc_post_status "/v1/jobs/$1/naming/skip" '' 10 >/dev/null; }
 _dev_app_running() { pgrep -f "$_DEV_APP_PATTERN" >/dev/null 2>&1; }
 
 
-# --- Mic-only lane: audio routing ------------------------------------------
-#
-# The lane needs one invariant that no default configuration guarantees: the
-# default INPUT must be a loopback of the default OUTPUT, so that playing a
-# fixture is the same as speaking into the microphone. It arranges the second
-# half itself, pointing the default output at the loopback device for its own
-# duration, and asserts the first half in its preflight rather than assuming it.
-#
-# Why it is needed at all, measured 2026-08-18: with the output on the speakers,
-# four mic tracks sampled from earlier runs on this host each read -120 dBFS
-# (a sample, not a census), while the analyzer reports -22 dBFS for the shipped
-# fixture. With the output routed into the loopback this lane records -22 dBFS.
-# The app track is unaffected either way because it comes from the CATap, which
-# reads process output and touches no device at all.
-#
-# Restoring the routing matters more than setting it. A machine left on the
-# loopback goes silent AND records, on every later dual-source lane, a mic track
-# that is a bit-perfect copy of the app track. That is textbook echo bleed: it
-# would skew the echo detector on runs that have nothing to do with this lane,
-# and no lane asserts against it, so CI would stay green while the meaning of
-# every recording quietly changed. Hence:
-#
-#   - the marker is written BEFORE the switch, so a kill can never strand the
-#     machine with no record of where to go back to;
-#   - it is deleted only AFTER the restore has been verified by re-reading the
-#     device, so a restore that fails keeps its own repair instructions;
-#   - it carries the owning PID, so a concurrent run heals a dead run's marker
-#     and never steals a live one;
-#   - the self-heal runs before every early exit, not just before the lane.
-_MIC_ONLY_DEVICE="BlackHole 2ch"
-_MIC_ONLY_OUTPUT_MARKER="$HOME/Library/Application Support/MeetingTranscriber/.e2e-mic-only-previous-output"
+# --- Audio routing for the mic-only lane ------------------------------------
 
-# Read the current default output, or empty on failure.
-_mic_only_current_output() {
-    SwitchAudioSource -c -t output 2>/dev/null || true
-}
-
-_mic_only_switch_output() {
-    local previous
-    previous="$(_mic_only_current_output)"
-    [ -n "$previous" ] || fail "[mic-only] could not read the current default output device"
-    # No benign "already on the loopback" path: on this host that is never a
-    # resting state, it is the signature of a previous run that failed to
-    # restore, and skipping would hide exactly the damage this file guards.
-    [ "$previous" != "$_MIC_ONLY_DEVICE" ] \
-        || fail "[mic-only] default output is already $_MIC_ONLY_DEVICE, which means an earlier run never restored it; fix the machine's audio output before re-running"
-    mkdir -p "$(dirname "$_MIC_ONLY_OUTPUT_MARKER")"
-    # PID first so a reader can tell a live owner from a dead one; the device
-    # name may contain spaces, so it takes the whole rest of the line.
-    printf '%s %s' "$$" "$previous" >"$_MIC_ONLY_OUTPUT_MARKER"
-    SwitchAudioSource -t output -s "$_MIC_ONLY_DEVICE" >/dev/null \
-        || fail "[mic-only] could not set default output to $_MIC_ONLY_DEVICE"
-    local now
-    now="$(_mic_only_current_output)"
-    [ "$now" = "$_MIC_ONLY_DEVICE" ] \
-        || fail "[mic-only] default output is '$now' after switching; expected $_MIC_ONLY_DEVICE"
-    log "[mic-only] default output $previous -> $_MIC_ONLY_DEVICE (restores on exit)"
-}
-
-# Restore and only then forget. $1 = "trap" when called from the exit trap,
-# where a failure must warn rather than mask the run's real status; any other
-# caller gets a hard failure, because a self-heal that cannot repair the machine
-# must stop the run rather than hand the next lane a poisoned device.
-_mic_only_restore_output() {
-    local mode="${1:-trap}"
-    [ -f "$_MIC_ONLY_OUTPUT_MARKER" ] || return 0
-    local raw owner previous now
-    raw="$(cat "$_MIC_ONLY_OUTPUT_MARKER" 2>/dev/null || true)"
-    owner="${raw%% *}"
-    previous="${raw#* }"
-    if [ -z "$raw" ] || [ -z "$previous" ] || [ "$owner" = "$raw" ]; then
-        _mic_only_report "$mode" "[mic-only] output marker is unreadable ('$raw'); set the default output by hand"
-        return 0
-    fi
-    if ! SwitchAudioSource -t output -s "$previous" >/dev/null 2>&1; then
-        _mic_only_report "$mode" "[mic-only] could not restore default output to '$previous' (device gone?); marker kept at $_MIC_ONLY_OUTPUT_MARKER"
-        return 0
-    fi
-    now="$(_mic_only_current_output)"
-    if [ "$now" != "$previous" ]; then
-        _mic_only_report "$mode" "[mic-only] default output is '$now' after restoring; expected '$previous'; marker kept"
-        return 0
-    fi
-    # Verified: only now is the marker safe to drop.
-    rm -f "$_MIC_ONLY_OUTPUT_MARKER"
-    log "[mic-only] default output restored to $previous"
-}
-
-_mic_only_report() {
-    local mode="$1" message="$2"
-    if [ "$mode" = "trap" ]; then
-        log "WARNING: $message"
-    else
-        fail "$message"
-    fi
-}
-
-# Startup self-heal, run by every invocation of this script before any lane can
-# record. Only acts on a marker whose owner is gone: a live owner means another
-# run holds the routing, and restoring it under that run would both break it and
-# strand the machine once it switches again.
-_mic_only_self_heal_output() {
-    [ -f "$_MIC_ONLY_OUTPUT_MARKER" ] || return 0
-    local owner
-    owner="$(cut -d' ' -f1 <"$_MIC_ONLY_OUTPUT_MARKER" 2>/dev/null || true)"
-    if [ -n "$owner" ] && kill -0 "$owner" 2>/dev/null; then
-        fail "[mic-only] another run (pid $owner) currently holds the audio routing; wait for it to finish"
-    fi
-    log "[mic-only] leftover output-routing marker from a dead run detected; self-healing"
-    _mic_only_restore_output heal
-}
+# shellcheck source=scripts/lib/loopback-output.sh
+source "$ROOT/scripts/lib/loopback-output.sh"
 
 # Heal a dead run's routing before anything else happens on this machine.
 # Deliberately here and not after the traps: `--redeploy-only` and every
 # preflight `fail` exit long before those, and the marker they would leave
 # unhealed poisons the mic track of every later lane on this host.
-_mic_only_self_heal_output
+loopback_output_self_heal
 
 # --- Upgrade lane: seed and launch ------------------------------------------
 #
@@ -1191,6 +1085,7 @@ _UG_DOCS_HF="$APP_HOME/Documents/huggingface"
 _UG_APP_HF="$_UG_DATA_DIR/huggingface"
 _UG_STAGING_DIR="$_UG_DATA_DIR/recordings"
 _UG_IPC_DIR="$_UG_DATA_DIR/ipc"
+_APP_EVENT_LOG="$_UG_IPC_DIR/pipeline_log.jsonl"
 _UG_PENDING_TITLE="Upgrade Seed Interrupted"
 _UG_FINISHED_TITLE="Upgrade Seed Finished"
 # A v0.8.1 speaker entry cut off mid-embedding: valid JSON up to that point,
@@ -1506,9 +1401,10 @@ fi
 #                              launch): REFUSE unless --quit-foreign-app. In CI
 #                              warn and quit it: the sibling e2e-*.sh drivers in
 #                              the workflow open the same app without writing
-#                              the marker, one of them is continue-on-error, and
-#                              a refusal here would cascade its leftover into
-#                              every later e2e-app.sh step going red.
+#                              the marker, a failed lane does not stop the
+#                              job, and a refusal here would cascade its
+#                              leftover into every later e2e-app.sh step going
+#                              red.
 #
 # What this cannot tell apart: a foreign app from a sibling driver's leftover
 # on a hand-run host, and a stale marker pid reused by an unrelated process
@@ -1698,15 +1594,7 @@ fi
 # Record-only lanes assert the captured app track is non-silent via
 # `mt-cli wav-verdict` (the same analyzer the browser lane uses). Only that
 # mode needs it, so build lazily to keep the processing lane unchanged.
-# Rebuilt when any of its sources is newer than the binary, not only when it is
-# missing: a hand-run host keeps .build across checkouts, and an mt-cli older
-# than the lane could lack a subcommand or flag it calls and fail with an
-# error that blames the app.
-_mtcli_stale() {
-    [ ! -x "$MTCLI" ] \
-        || [ -n "$(find "$MTCLI_PKG/Sources" "$MTCLI_PKG/Package.swift" "$MTCLI_PKG/Package.resolved" -newer "$MTCLI" -print -quit 2>/dev/null)" ]
-}
-if { [ "$RECORD_ONLY" = true ] || [ "$MIC_ONLY" = true ] || [ "$QUIT_FLUSH" = true ] || [ -n "$MIC_STALL" ]; } && _mtcli_stale; then
+if { [ "$RECORD_ONLY" = true ] || [ "$MIC_ONLY" = true ] || [ "$QUIT_FLUSH" = true ] || [ -n "$MIC_STALL" ]; } && mtcli_stale; then
     # record-only asserts the app track carries signal; mic-only needs the same
     # analyzer for its mic track AND drives `record start/stop` through it.
     log "Building mt-cli (track silence guard + record control)"
@@ -1714,24 +1602,15 @@ if { [ "$RECORD_ONLY" = true ] || [ "$MIC_ONLY" = true ] || [ "$QUIT_FLUSH" = tr
 fi
 
 if [ "$MIC_ONLY" = true ]; then
-    command -v SwitchAudioSource >/dev/null 2>&1 \
-        || fail "--mic-only needs SwitchAudioSource to route the default output into the loopback input: brew install switchaudio-osx"
-    SwitchAudioSource -a -t output 2>/dev/null | grep -qx "$_MIC_ONLY_DEVICE" \
-        || fail "--mic-only needs $_MIC_ONLY_DEVICE as an output device: brew install blackhole-2ch (then reboot or restart coreaudiod)"
-    # The lane's actual premise, asserted rather than assumed: it feeds the
-    # default OUTPUT, and only a default input that loops that back turns the
-    # fixture into captured microphone audio. Without this check a host with a
-    # real default microphone silences its speakers, records the room, and
-    # fails 60 s later with a message blaming microphone capture.
-    _MIC_ONLY_INPUT="$(SwitchAudioSource -c -t input 2>/dev/null || true)"
-    [ "$_MIC_ONLY_INPUT" = "$_MIC_ONLY_DEVICE" ] \
-        || fail "--mic-only needs the default INPUT to be $_MIC_ONLY_DEVICE (the loopback it routes the output into), but it is '$_MIC_ONLY_INPUT'. Set it in System Settings > Sound, or unplug the device that took over."
+    loopback_output_preflight --mic-only
 fi
 
 # `autoWatch` triggers the same `.autoWatchStart` notification an
 # explicit "Start Watching" menu click would — necessary because that
 # menu isn't reachable over SSH. `debugRPCEnabled` brings the RPC up at
-# launch instead of after a Settings toggle.
+# launch instead of after a Settings toggle. Every launch below also sets
+# MEETINGTRANSCRIBER_DEBUG_RPC, without which a release build does not count the
+# meeting simulator.
 write_dev_default "$DEV_BUNDLE_ID" debugRPCEnabled true bool
 write_dev_default "$DEV_BUNDLE_ID" autoWatch true bool
 # The echo dedup ships off, so the lane has to ask for it. Set unconditionally
@@ -2169,16 +2048,22 @@ fi
 # recording in the host's output folder, which on a developer's Mac is theirs.
 # `<integer>`: the app reads the days as `object(forKey:) as? Int`, and a bare
 # `0` arrives as a string.
-_RETENTION_LAUNCH_ARGS=()
+_LAUNCH_ARGS=()
+# The default fixture is German and its transcript is checked for German words.
+# A new account has the language of its Mac instead, so say it for this launch.
+if [ "$IS_DEFAULT_FIXTURE" = true ]; then
+    _LAUNCH_ARGS=(--args -whisperLanguage de)
+fi
 if [ "${GITHUB_ACTIONS:-}" = "true" ] \
     && ! retention_reads_as_on "$(read_dev_default_effective "$DEV_BUNDLE_ID" "$_CONTAINER_PLIST" recordingRetentionEnabled)"; then
-    _RETENTION_LAUNCH_ARGS=(--args -recordingRetentionDays "<integer>0</integer>")
+    [ ${#_LAUNCH_ARGS[@]} -gt 0 ] || _LAUNCH_ARGS=(--args)
+    _LAUNCH_ARGS+=(-recordingRetentionDays "<integer>0</integer>")
     log "CI: recording retention period 0 days for this run (switch left as the host has it)"
 fi
 # --flac turns the conversion on the same way, for this launch only.
 if [ "$FLAC" = true ]; then
-    [ ${#_RETENTION_LAUNCH_ARGS[@]} -gt 0 ] || _RETENTION_LAUNCH_ARGS=(--args)
-    _RETENTION_LAUNCH_ARGS+=(-compressKeptRecordings YES)
+    [ ${#_LAUNCH_ARGS[@]} -gt 0 ] || _LAUNCH_ARGS=(--args)
+    _LAUNCH_ARGS+=(-compressKeptRecordings YES)
     log "[flac] Store recordings as FLAC on for this launch"
 fi
 
@@ -2187,18 +2072,19 @@ if [ -n "$MIC_STALL" ]; then
     # `open --env`, not a leading `env`: only the former reaches a process
     # LaunchServices starts (see the e2e-architecture skill).
     log "[mic-stall] app home $APP_HOME, microphone fault '$MIC_STALL'"
-    open --env CFFIXED_USER_HOME="$APP_HOME" --env MEETINGTRANSCRIBER_E2E_MIC_FAULT="$MIC_STALL" "$DEV_BUNDLE_DEPLOY"
+    open --env MEETINGTRANSCRIBER_DEBUG_RPC=1 --env CFFIXED_USER_HOME="$APP_HOME" --env MEETINGTRANSCRIBER_E2E_MIC_FAULT="$MIC_STALL" "$DEV_BUNDLE_DEPLOY" \
+        ${_LAUNCH_ARGS[@]+"${_LAUNCH_ARGS[@]}"}
 elif [ "$UPGRADE" = true ]; then
     log "[upgrade] app home $APP_HOME, network closed but for localhost"
     _ug_launch
 elif [ "$MIC_DEVICE_CHANGE" = true ]; then
     # The fault build injects nothing unless asked, so a leftover fault bundle
     # cannot inject into a later, unrelated launch.
-    open --env MEETINGTRANSCRIBER_E2E_MIC_FAULT=device-change "$DEV_BUNDLE_DEPLOY" \
-        ${_RETENTION_LAUNCH_ARGS[@]+"${_RETENTION_LAUNCH_ARGS[@]}"}
+    open --env MEETINGTRANSCRIBER_DEBUG_RPC=1 --env MEETINGTRANSCRIBER_E2E_MIC_FAULT=device-change "$DEV_BUNDLE_DEPLOY" \
+        ${_LAUNCH_ARGS[@]+"${_LAUNCH_ARGS[@]}"}
 else
     # `${a[@]+...}`: bash 3.2 under `set -u` calls an empty array unbound.
-    open "$DEV_BUNDLE_DEPLOY" ${_RETENTION_LAUNCH_ARGS[@]+"${_RETENTION_LAUNCH_ARGS[@]}"}
+    open --env MEETINGTRANSCRIBER_DEBUG_RPC=1 "$DEV_BUNDLE_DEPLOY" ${_LAUNCH_ARGS[@]+"${_LAUNCH_ARGS[@]}"}
 fi
 
 # A failed lane's diagnostics, written before on_exit changes anything (the
@@ -2348,7 +2234,7 @@ on_exit() {
     # Mic-only: hand the machine's audio output back before anything else runs
     # on this host. Unconditional, not gated on $MIC_ONLY, so a marker left by a
     # previous run is cleared even when this run never touched the routing.
-    _mic_only_restore_output
+    loopback_output_restore
     # Mic-stall: the host's protocol provider back, then the lane's own home
     # (see `_ms_cleanup`). Our own mktemp dir: the model link inside it is
     # removed as a link.
@@ -2503,7 +2389,7 @@ POLL_LJ_ID=""
 POLL_LJ_STATE=""
 _poll_for_new_lastjob_terminal() {
     local label="$1"
-    # When $2 is non-empty, launch-recovery jobs ("Recovered Recording (...)")
+    # When $2 is non-empty, launch-recovery jobs (is_recovered_job)
     # never satisfy the wait: a stale orphan from a previous run is recovered
     # at app launch and races the simulator-triggered job — three CI reds in
     # one day came from lanes mistaking that recovery job for their own. The
@@ -2529,9 +2415,12 @@ _poll_for_new_lastjob_terminal() {
 _lastjob_tick() {
     badge_note
     lj_id=""; lj_state=""; lj_recovered=""; pipe_active=""; pipe_processing=""; pending_naming=""
-    IFS='|' read -r lj_id lj_state lj_recovered pipe_active pipe_processing pending_naming < <(
-        jq -r '[.lastJob.jobID // "", .lastJob.state // "", ((.lastJob.meetingTitle // "") | startswith("Recovered Recording")), .pipeline.activeJobCount, .pipeline.isProcessing, .pipeline.pendingNamingJobCount] | join("|")' <<<"$STATE_BODY"
+    IFS='|' read -r lj_id lj_state pipe_active pipe_processing pending_naming < <(
+        jq -r '[.lastJob.jobID // "", .lastJob.state // "", .pipeline.activeJobCount, .pipeline.isProcessing, .pipeline.pendingNamingJobCount] | join("|")' <<<"$STATE_BODY"
     ) || true
+    local recovery=0
+    is_recovered_job "$_APP_EVENT_LOG" "$lj_id" || recovery=$?
+    if [ "$recovery" -eq 0 ]; then lj_recovered=true; fi
 
     # Drain speaker-naming dialogs so headless runs don't deadlock on a
     # UI click. Fire-and-forget; the endpoint is a no-op when nothing
@@ -2549,8 +2438,7 @@ _lastjob_tick() {
             log "$label:   First observed pendingNamingJobs[0].speakerCount=$OBSERVED_NAMING_SPEAKERS"
         fi
         log "$label:   Auto-skipping ${pending_naming} pending naming job(s) via /action/skipNaming"
-        curl --silent --show-error --max-time 5 -X POST \
-            --header "Authorization: Bearer $RPC_TOKEN" \
+        rpc_curl --silent --show-error --max-time 5 -X POST \
             "$RPC_BASE/action/skipNaming" >/dev/null 2>&1 || true
     fi
 
@@ -2564,6 +2452,12 @@ _lastjob_tick() {
         && [ "$lj_id" != "$PRE_LAST_JOB_ID" ] && [ "$lj_id" != "${noted_recovered:-}" ]; then
         log "$label:   ignoring launch-recovery job $lj_id (state=$lj_state) — waiting for the simulator-triggered job"
         noted_recovered="$lj_id"
+    fi
+    # The app logs a job's events before it reports the job finished, so a
+    # missing log leaves no way to tell a recovery job from the lane's own.
+    if [ -n "$ignore_recovered" ] && [ "$recovery" -eq 2 ] && [ "$lj_id" != "$PRE_LAST_JOB_ID" ] \
+        && { [ "$lj_state" = "done" ] || [ "$lj_state" = "error" ]; }; then
+        fail "$label: no event log at $_APP_EVENT_LOG, so whether job $lj_id was recovered is unknown"
     fi
     [ -n "$lj_id" ] && [ "$lj_id" != "$PRE_LAST_JOB_ID" ] \
         && { [ -z "$ignore_recovered" ] || [ "$lj_recovered" != "true" ]; } \
@@ -2703,6 +2597,9 @@ run_one_meeting() {
 
     [ "$lj_state" = "done" ] || fail "$label: lastJob.state == \"$lj_state\", expected \"done\". Error: $(jq -r '.lastJob.error // "<none>"' <<<"$final_snapshot")"
     _assert_recording_badge_seen "$label"
+    # No lane that comes here plays anything into the microphone, and a silent
+    # track is no reason for a warning.
+    assert_no_unexpected_warnings "$label" "$LAST_MEETING_JOB" "$E2E_WARNING_NO_PROTOCOL"
 
     local transcript_path
     transcript_path="$(jq -r '.lastJob.transcriptPath // empty' <<<"$final_snapshot")"
@@ -2789,12 +2686,13 @@ await_new_sidecar() {
 # The version is pinned on purpose, and so has to move with
 # `RecordingSidecar.currentVersion`: a consumer on another machine reads these
 # files, so a bump should be seen here. Version 3 added `micMuteIntervals`,
-# which the writer always emits (empty when the mic was never muted).
+# which the writer always emits (empty when the mic was never muted), version 4
+# `titleOrigin`.
 # scripts/tests/test_sidecar_schema_version.sh fails when the two differ.
 assert_sidecar_common() {
     local label="$1" sidecar="$2" check
     check="$(jq -r '
-        if .version != 3 then "version != 3 (got: \(.version))"
+        if .version != 4 then "version != 4 (got: \(.version))"
         elif (.micMuteIntervals | type) != "array" then "micMuteIntervals not array"
         elif (.startedAt | type) != "string" then "startedAt not string"
         elif (.stoppedAt | type) != "string" then "stoppedAt not string"
@@ -2805,25 +2703,6 @@ assert_sidecar_common() {
         end
     ' "$sidecar")"
     [ "$check" = "ok" ] || fail "$label: sidecar schema invalid: $check"
-}
-
-# Assert one track named in the sidecar exists and carries audio.
-# $4 is the active-seconds floor: pass the fixture-calibrated one where the
-# lane controls what is played, so a capture that dies partway is caught.
-assert_sidecar_track_has_signal() {
-    local label="$1" sidecar="$2" key="$3" min_active="$4" hint="$5"
-    local name path verdict
-    name="$(jq -r ".files.$key // empty" "$sidecar")"
-    [ -n "$name" ] || fail "$label: sidecar has no $key track (.files.$key is null). $hint"
-    path="$(dirname "$sidecar")/$name"
-    [ -f "$path" ] || fail "$label: $key track WAV not found: $path"
-    # `=` form for the negative threshold: ArgumentParser reads a bare `-50` as
-    # another flag and errors out.
-    if verdict="$("$MTCLI" wav-verdict "$path" --threshold-dbfs=$WAV_VERDICT_THRESHOLD_DBFS --min-active-seconds="$min_active")"; then
-        log "$label: $key track $name capture OK: $verdict"
-    else
-        fail "$label: $key track $name is silent/too quiet (reason above). $hint"
-    fi
 }
 
 # Record-only short-circuits before the pipeline, so `lastJob` must not move.
@@ -2891,7 +2770,7 @@ _mic_only_assert_watch_refused() {
 run_mic_only() {
     local label="[mic-only]"
 
-    _mic_only_switch_output
+    loopback_output_switch
 
     log "$label: starting microphone recording over POST /v1/record"
     "$MTCLI" record start >/dev/null || fail "$label: mt-cli record start failed"
@@ -3034,6 +2913,8 @@ run_flac_meeting() {
         _naming_skip "$job" || fail "$label: could not skip naming for the re-import ($job)"
     fi
     _await_job_done "$label" "the re-import of the FLAC pair" "$job" 3 fail
+    # The pair of the meeting above, silent microphone and all.
+    assert_no_unexpected_warnings "$label" "$RPC_BODY" "$E2E_WARNING_NO_PROTOCOL"
     log "$label: the FLAC pair imported again as one job and finished"
 }
 
@@ -3053,8 +2934,7 @@ run_upload() {
     size="$(wc -c <"$copy" | tr -d ' ')"
 
     local answer id bytes stored mode
-    answer="$(curl --silent --show-error --max-time 120 -X POST \
-        --header "Authorization: Bearer $RPC_TOKEN" \
+    answer="$(rpc_curl --silent --show-error --max-time 120 -X POST \
         --header "Content-Type: application/octet-stream" \
         --data-binary "@$copy" "$RPC_BASE/v1/upload?filename=standup.wav" 2>/dev/null || echo '{}')"
     id="$(jq -r '.uploadID // empty' <<<"$answer" 2>/dev/null)"
@@ -3068,8 +2948,7 @@ run_upload() {
     log "$label: stored $size bytes as $(basename "$stored"), mode $mode"
 
     local response code body
-    response="$(curl --silent --show-error --max-time $((PIPELINE_TIMEOUT_S + 30)) -X POST \
-        --header "Authorization: Bearer $RPC_TOKEN" \
+    response="$(rpc_curl --silent --show-error --max-time $((PIPELINE_TIMEOUT_S + 30)) -X POST \
         --header "Content-Type: application/json" \
         --data "$(jq -nc --arg id "$id" --argjson wait "$PIPELINE_TIMEOUT_S" '{uploadID: $id, maxWaitSeconds: $wait}')" \
         -w '\n%{http_code}' "$RPC_BASE/v1/transcribe?include=transcript" 2>/dev/null || printf '{}\n000')"
@@ -3082,6 +2961,7 @@ run_upload() {
         || fail "$label: no inline transcript of more than 100 characters (body: $(head -c 500 <<<"$body"))"
     jq -r '.transcript' <<<"$body" >"$_UP_DIR/transcript.txt"
     assert_transcript_is_german "$label" "$_UP_DIR/transcript.txt"
+    assert_no_unexpected_warnings "$label" "$body" "$E2E_WARNING_NO_PROTOCOL"
 
     [ ! -e "$stored" ] || fail "$label: the upload is still stored after its job is done: $stored"
     local left
@@ -3253,6 +3133,8 @@ run_one_reimport() {
     echo "$final_snapshot" | jq '.lastJob'
 
     [ "$lj_state" = "done" ] || fail "$label: lastJob.state == \"$lj_state\", expected \"done\". Error: $(jq -r '.lastJob.error // "<none>"' <<<"$final_snapshot")"
+    # One file, so there is no microphone track to fail.
+    assert_no_unexpected_warnings "$label" "$(jq -c '.lastJob' <<<"$final_snapshot")" "$E2E_WARNING_NO_PROTOCOL"
 
     local transcript_path
     transcript_path="$(jq -r '.lastJob.transcriptPath // empty' <<<"$final_snapshot")"
@@ -3315,8 +3197,10 @@ run_crash_recovery() {
     log "$label: pre-crash baseline lastJob.jobID=${PRE_LAST_JOB_ID:-<none>}"
 
     # 1. Start a meeting so the app begins recording.
+    #    Looped, so that the meeting cannot end by itself before the kill: the
+    #    waits below take up to 80 s together, longer than the fixture.
     log "$label: starting meeting-simulator -> $SIMULATOR_FIXTURE"
-    _start_simulator "$label" "$SIMULATOR_FIXTURE"
+    _start_simulator "$label" "$SIMULATOR_FIXTURE" --loop --duration 180
 
     # 2. Wait until the recorder is writing the raw app temp (recording active).
     local orphan_tmp=""
@@ -3326,11 +3210,17 @@ run_crash_recovery() {
     }
     log "$label: waiting for an active recording (*_app16k_raw.tmp)"
     poll_until 40 1 _crash_tmp_appeared || fail "$label: no *_app16k_raw.tmp appeared — recording never started"
-    sleep 3   # let a little audio accumulate before the kill
 
     CRASH_STEM="$(basename "$orphan_tmp")"; CRASH_STEM="${CRASH_STEM%_app16k_raw.tmp}"
     local stem="$CRASH_STEM"
     log "$label: recording active, orphan stem=$stem"
+    # Enough audio on both tracks before the kill: WhisperKit drops a track of
+    # up to 1 s, with a warning, and the tracks do not start together. The app
+    # track gets 3 s, so that there is speech in it to transcribe.
+    poll_until 20 1 track_holds_seconds "$orphan_tmp" 3 \
+        || fail "$label: the app track did not reach 3 s within 20s of its file appearing"
+    poll_until 20 1 track_holds_seconds "$CRASH_RECORDINGS/${stem}_mic.wav" 2 \
+        || fail "$label: the microphone track did not reach 2 s within 20s; the microphone started late or delivers nothing"
 
     # 3. Simulate a crash: SIGKILL the app (no stop() → temp survives, no mix).
     #    Kill the simulator too so the relaunch sees no active meeting — the
@@ -3361,7 +3251,7 @@ run_crash_recovery() {
 
     # 6. Relaunch — recovery runs at the launch queue-build.
     log "$label: relaunching $DEV_BUNDLE_DEPLOY"
-    open "$DEV_BUNDLE_DEPLOY"
+    open --env MEETINGTRANSCRIBER_DEBUG_RPC=1 "$DEV_BUNDLE_DEPLOY"
     poll_until "$RPC_READY_TIMEOUT_S" 1 rpc_ready || fail "$label: RPC did not come back after relaunch"
     log "$label: RPC back up after relaunch"
 
@@ -3384,18 +3274,22 @@ run_crash_recovery() {
     _poll_for_new_lastjob_terminal "$label"
     [ "$POLL_LJ_STATE" = "done" ] || fail "$label: recovered job state=$POLL_LJ_STATE, expected done"
 
-
     # 9. Tie that job to THIS run's recording. Steps 7 and 8 accept any job, and
     #    "any job" is reachable without this lane having recovered anything: an
     #    orphan left behind by an interrupted earlier run is recovered at the
     #    same launch, satisfies the queue count at once, and satisfies the
     #    terminal check when it finishes. The lane would then report success on
-    #    a recording it never crashed. Recovery titles the job after the stem it
-    #    rebuilt, which is the only thing in the snapshot that names ours.
-    local want_title="Recovered Recording (${stem})" got_title
-    got_title="$(jq -r '.lastJob.meetingTitle // ""' <<<"$STATE_BODY")"
-    [ "$got_title" = "$want_title" ] \
-        || fail "$label: the job that finished is titled '$got_title', not '$want_title'. Something reached a terminal state, but not the recording this lane crashed — most likely an orphan left by an earlier interrupted run, recovered at the same launch."
+    #    a recording it never crashed. The event log is what names the recording
+    #    a recovered job came from.
+    local want_id
+    want_id="$(recovered_job_id "$_APP_EVENT_LOG" "$stem")" \
+        || fail "$label: the event log names no recovered job for $stem, although job $POLL_LJ_ID finished."
+    [ "$POLL_LJ_ID" = "$want_id" ] \
+        || fail "$label: the job that finished is $POLL_LJ_ID, not $want_id, the one recovered from $stem. Something reached a terminal state, but not the recording this lane crashed, most likely an orphan left by an earlier interrupted run, recovered at the same launch."
+    # Both tracks held at least 2 s before the kill, more than either engine needs. A
+    # warning that one held nothing usable therefore stays an error: the
+    # recovery would have lost it.
+    assert_no_unexpected_warnings "$label" "$(jq -c '.lastJob' <<<"$STATE_BODY")" "$E2E_WARNING_NO_PROTOCOL"
     log "$label: recovered recording transcribed and it is ours (lastJob done) ✅"
 }
 
@@ -3530,8 +3424,7 @@ run_naming_escape() {
     cp "$DEFAULT_FIXTURE" "$fixture_copy" || fail "$label: could not copy fixture to $fixture_copy"
 
     local enq job_id
-    enq="$(curl --silent --show-error --max-time 10 -X POST \
-        --header "Authorization: Bearer $RPC_TOKEN" \
+    enq="$(rpc_curl --silent --show-error --max-time 10 -X POST \
         --header "Content-Type: application/json" \
         --data "$(jq -nc --arg p "$fixture_copy" '{paths: [$p]}')" \
         "$RPC_BASE/v1/jobs" 2>/dev/null || echo '{}')"
@@ -3624,8 +3517,7 @@ run_naming_confirm() {
     # is false on this path, so the job parks at speaker-naming.
     log "$label: POST /v1/jobs paths=[$fixture_copy]"
     local enq job_id
-    enq="$(curl --silent --show-error --max-time 10 -X POST \
-        --header "Authorization: Bearer $RPC_TOKEN" \
+    enq="$(rpc_curl --silent --show-error --max-time 10 -X POST \
         --header "Content-Type: application/json" \
         --data "$(jq -nc --arg p "$fixture_copy" '{paths: [$p]}')" \
         "$RPC_BASE/v1/jobs" 2>/dev/null || echo '{}')"
@@ -3741,6 +3633,7 @@ run_naming_confirm() {
     _await_job_done "$label" "job" "$job_id" 5 fail
     local final="$RPC_BODY" transcript_path
     echo "$final" | jq '.' | sed 's/^/    /'
+    assert_no_unexpected_warnings "$label" "$final" "$E2E_WARNING_NO_PROTOCOL"
     transcript_path="$(jq -r '.transcriptPath // empty' <<<"$final")"
     [ -n "$transcript_path" ] || fail "$label: job has no transcriptPath"
     [ -f "$transcript_path" ] || fail "$label: transcript file missing: $transcript_path"
@@ -4199,6 +4092,8 @@ run_naming_switch() {
     "$driver" press --identifier "confirm-button" 2>&1 | sed 's/^/    /' \
         || fail "$label: could not press the Confirm button"
     _await_job_done "$label" "second job after Confirm" "$second" 5 fail
+    # This pair has speech on the microphone track, so that one is not allowed.
+    assert_no_unexpected_warnings "$label" "$RPC_BODY" "$E2E_WARNING_NO_PROTOCOL"
 
     # Assert the confirmed name reached the speaker DB, read over RPC
     # (`/state.speakerDB`). This is the confirm going through end to end: the
@@ -4692,8 +4587,16 @@ _ug_assert_records() {
     local records="$_UG_IPC_DIR/terminal_jobs.json"
     jq -e --argjson n "$expected" 'length == $n' "$records" >/dev/null 2>&1 \
         || _ug_fail "$label: expected $expected finished-job records, found: $(jq -c '[.[] | {jobID, meetingTitle, state}]' "$records" 2>/dev/null)"
-    jq -e 'all(.[]; .meetingTitle | startswith("Recovered Recording") | not)' "$records" >/dev/null \
-        || _ug_fail "$label: the seeded recording was picked up a second time as an orphan: $(jq -c '[.[] | .meetingTitle]' "$records")"
+    local id recovery
+    for id in $(jq -r '.[].jobID' "$records"); do
+        recovery=0
+        is_recovered_job "$_APP_EVENT_LOG" "$id" || recovery=$?
+        case "$recovery" in
+            0) _ug_fail "$label: the seeded recording was picked up a second time as an orphan: $(jq -c '[.[] | .meetingTitle]' "$records")" ;;
+            1) ;;
+            *) _ug_fail "$label: no event log at $_APP_EVENT_LOG, so whether job $id was recovered is unknown" ;;
+        esac
+    done
 }
 
 _ug_assert_restored_job() {
@@ -4704,6 +4607,8 @@ _ug_assert_restored_job() {
     # --not-yet 404: the job is restored from the v0.8.1 snapshot when the
     # import builds the queue, so the app may not know it on the first read.
     _ug_await_done "$label" "the interrupted v0.8.1 job" "$_UG_PENDING_ID" --not-yet 404
+    # Its seed switches the separate transcript off; the imports keep theirs.
+    assert_no_unexpected_warnings "$label" "$_UG_STATUS" "$E2E_WARNING_TRANSCRIPT_KEPT"
     transcript="$(jq -r '.transcriptPath // empty' <<<"$_UG_STATUS")"
     upgrade_path_inside "$transcript" "$OUTPUT_DIR" && [ -s "$transcript" ] \
         || _ug_fail "$label: the restored job's transcript '$transcript' is not a file under $OUTPUT_DIR"
@@ -4718,6 +4623,8 @@ _ug_assert_restored_job() {
         "$_UG_IPC_DIR/processed_recordings.json" >/dev/null \
         || _ug_fail "$label: the processed-recordings ledger does not name the moved recording $base: $(cat "$_UG_IPC_DIR/processed_recordings.json")"
     _ug_await_done "$label" "the import" "$trigger"
+    # Diarization and protocol are off in this lane, so nothing is left to warn.
+    assert_no_unexpected_warnings "$label" "$_UG_STATUS"
     _ug_assert_records "$label" 3
     _UG_RELOCATED_MIX="$relocated"
     log "$label: restored, done, transcript in the output folder, recording moved to $RECORDINGS_DIR and into the ledger, no duplicate"
@@ -4746,6 +4653,7 @@ _ug_relaunch_and_assert() {
     _ug_enqueue "$_UG_TRIGGER_FIXTURE"
     trigger="$_UG_JOB_ID"
     _ug_await_done "$label" "the second import" "$trigger"
+    assert_no_unexpected_warnings "$label" "$_UG_STATUS"
     _ug_assert_records "$label" 4
     rpc_read "/v1/jobs/$_UG_PENDING_ID" \
         || _ug_fail "$(rpc_why $? "/v1/jobs/$_UG_PENDING_ID" "$label: whether the restored job still reads as done")"
@@ -5586,12 +5494,13 @@ _qf_relaunch() {
     # proven gone above, so -n cannot start a second copy.
     local opened=""
     for i in 1 2 3; do
-        if open "$DEV_BUNDLE_DEPLOY"; then opened=yes; break; fi
+        if open --env MEETINGTRANSCRIBER_DEBUG_RPC=1 "$DEV_BUNDLE_DEPLOY" ${_LAUNCH_ARGS[@]+"${_LAUNCH_ARGS[@]}"}; then opened=yes; break; fi
         log "$label: open failed (attempt $i), retrying"
         sleep 1
     done
     if [ -z "$opened" ]; then
-        open -n "$DEV_BUNDLE_DEPLOY" || fail "$label: could not relaunch $DEV_BUNDLE_DEPLOY"
+        open -n --env MEETINGTRANSCRIBER_DEBUG_RPC=1 "$DEV_BUNDLE_DEPLOY" ${_LAUNCH_ARGS[@]+"${_LAUNCH_ARGS[@]}"} \
+            || fail "$label: could not relaunch $DEV_BUNDLE_DEPLOY"
     fi
     poll_until "$RPC_READY_TIMEOUT_S" 1 rpc_ready || fail "$label: RPC did not come back after the relaunch"
     _launched_app="$(_qf_app_pid)"

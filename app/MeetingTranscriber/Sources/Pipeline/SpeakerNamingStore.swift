@@ -2,6 +2,7 @@ import Core
 import Foundation
 import os.log
 import ProtocolGen
+import SpeechProcessing
 
 private let logger = Logger(subsystem: AppPaths.logSubsystem, category: "SpeakerNamingStore")
 
@@ -14,7 +15,7 @@ private let logger = Logger(subsystem: AppPaths.logSubsystem, category: "Speaker
 /// Sidecar layout under `<outputDir>/recordings/`:
 /// - `<slug>_naming.json`  — the `SpeakerNamingData` payload (owner-only)
 /// - `<slug>_16k.wav`, `<slug>_app_16k.wav`, `<slug>_mic_16k.wav` — audio for re-diarization
-/// - `<slug>_segments.json` — cached transcript segments for late re-assignment
+/// - `<slug>_segments.json` — cached transcript segments for late re-assignment (owner-only)
 struct SpeakerNamingStore {
     /// Protocol output directory; the `recordings/` subfolder holds the
     /// sidecars. `nil` disables all I/O (skeleton queues / tests without an
@@ -53,7 +54,7 @@ struct SpeakerNamingStore {
     static let micTrackSuffix = "_mic_16k.wav"
     static let sidecarSuffixes = [mixSuffix, appTrackSuffix, micTrackSuffix, segmentsSuffix]
 
-    private var recordingsDir: URL? {
+    var recordingsDir: URL? {
         outputDir?.appendingPathComponent("recordings")
     }
 
@@ -85,16 +86,41 @@ struct SpeakerNamingStore {
         try? FileManager.default.createDirectory(at: recordingsDir, withIntermediateDirectories: true)
         let path = recordingsDir.appendingPathComponent("\(slug)\(Self.namingJSONSuffix)")
         let json = try Self.makeEncoder().encode(data)
-        try json.write(to: path, options: .atomic)
-        // Carries per-speaker voice embeddings — restrict to owner-only.
-        try FileManager.default.restrictToOwner(path)
+        // Carries per-speaker voice embeddings.
+        try FileManager.default.writeForOwnerOnly(json, to: path)
     }
 
-    func load(slug: String) -> PipelineQueue.SpeakerNamingData? {
-        guard let recordingsDir else { return nil }
+    /// The naming data stored for `slug`, nil when there is none: the output
+    /// folder is there, and the file is not or holds nothing this version can
+    /// decode, which waiting does not change. Throws when the folder is not
+    /// there or the file cannot be read, since a drive that is not connected
+    /// and data that is gone need opposite answers from the restore.
+    func load(slug: String) throws -> PipelineQueue.SpeakerNamingData? {
+        guard let outputDir, let recordingsDir else { return nil }
         let path = recordingsDir.appendingPathComponent("\(slug)\(Self.namingJSONSuffix)")
+        guard FileManager.default.fileExists(atPath: path.path) else {
+            guard FileManager.default.fileExists(atPath: outputDir.path) else { throw CocoaError(.fileReadNoSuchFile) }
+            return nil
+        }
+        let json = try Data(contentsOf: path)
+        do {
+            return try Self.makeDecoder().decode(PipelineQueue.SpeakerNamingData.self, from: json)
+        } catch {
+            // The kind only: a decoding error can quote names from the file.
+            logger.error("naming_data_undecodable bytes=\(json.count, privacy: .public)")
+            return nil
+        }
+    }
+
+    /// The cached transcript segments, or nil when the file is absent or
+    /// undecodable.
+    func loadTranscriptSegments(slug: String) -> [TimestampedSegment]? { // swiftlint:disable:this discouraged_optional_collection
+        guard let recordingsDir else { return nil }
+        let path = recordingsDir.appendingPathComponent("\(slug)\(Self.segmentsSuffix)")
+        // Earlier versions wrote this file readable by others.
+        try? FileManager.default.restrictToOwner(path)
         guard let json = try? Data(contentsOf: path) else { return nil }
-        return try? Self.makeDecoder().decode(PipelineQueue.SpeakerNamingData.self, from: json)
+        return try? JSONDecoder().decode([TimestampedSegment].self, from: json)
     }
 
     /// Whether a slug still has naming data on disk.

@@ -110,10 +110,18 @@ final class PipelineController {
         /// orphans into the queue it is handed; nil skips it.
         var recoverStagedRecordings: (@MainActor (PipelineQueue) -> Void)?
 
-        var resolveOutputDir: @MainActor (OutputDirectoryResolver) -> URL = { $0.resolve() }
+        // A key path is not `Sendable`, which this has to be.
+        // swiftlint:disable:next prefer_key_path
+        var resolveOutputDir: @MainActor (OutputDirectoryResolver) -> URL = { $0.current }
         /// Finds out at launch whether FLAC can be written here; runs off the
         /// main actor. A test passes a fixed answer.
         var probeKeptRecordingCodec: @Sendable () -> KeptRecordingCodecStatus = { KeptRecordingCodecProbe.run() }
+        /// Reads the free space for `RecordingSpaceMonitor`. Here, so that a test
+        /// on isolated folders does not judge the disk of its host.
+        var readDiskSpace: RecordingSpaceMonitor.Read = { RecordingSpaceMonitor.readDisk($0, outputFolder: $1) }
+        /// Mounts the volume of an output folder that is away; blocks, and runs
+        /// off the main actor. A test passes one that mounts nothing.
+        var mountOutputVolume: @Sendable (Data) -> Void = { AppSettings.mountVolume(ofOutputFolder: $0) }
         /// The file steps of the compactor this controller owns.
         var compactionWorker = RecordingCompactionWorker()
         /// The queue the controller starts with; nil builds a bare one on this
@@ -162,6 +170,12 @@ final class PipelineController {
     /// engines and its own logs) is left alone, as `ensureQueue()` leaves it.
     @ObservationIgnored private weak var builtQueue: PipelineQueue?
 
+    /// Whether the staging recovery still has to run in this process. A queue
+    /// built by the launch restore comes without it, and a meeting waiting for
+    /// names then keeps that queue in place, so the next watch start, import or
+    /// manual recording runs the recovery on the queue there is.
+    @ObservationIgnored private var stagedRecoveryIsDue = true
+
     /// Source of the currently-active engine. Set by `activate`; nil before
     /// then, which makes `makeQueue()` return nil and `rebuild()` a no-op. Only
     /// reachable at process teardown, since `rebuild`/`ensureQueue` are driven
@@ -178,7 +192,9 @@ final class PipelineController {
         self.notifier = notifier
         self.queueEnvironment = queueEnvironment
         self.combinedRecordingExport = CombinedRecordingExport(securityScope: queueEnvironment.securityScope)
-        self.outputDirectory = OutputDirectoryResolver(settings: settings, notifier: notifier)
+        self.outputDirectory = OutputDirectoryResolver(
+            settings: settings, notifier: notifier, mount: queueEnvironment.mountOutputVolume,
+        )
         self.terminalJobStore = terminalJobStore
             ?? TerminalJobStore(
                 path: queueEnvironment.logDir.appendingPathComponent("terminal_jobs.json"),
@@ -234,18 +250,18 @@ final class PipelineController {
     /// `isProcessing` is false and nothing is parked for naming. A fresh queue
     /// would pick that job up from the snapshot and run it a second time.
     ///
-    /// So the queue is replaced only when every job it holds is finished. Note
-    /// this defers queue-captured settings (engine choice, diarization, VAD,
-    /// speaker range) to the next idle watch-start rather than refreshing them
-    /// automatically; live engine language/vocabulary still sync separately onto
-    /// the shared engine instances meanwhile. The output folder is the
-    /// exception, see `rebuildIfOutputFolderChanged()`.
+    /// So the queue is replaced only when every job it holds is finished. The
+    /// engine, diarization, VAD and speaker range do not wait for that: each job
+    /// reads them when its run starts (`JobProcessingSettings`). The output
+    /// folder does, see `rebuildIfOutputFolderChanged()`, and the microphone
+    /// speaker's name waits for the next rebuild.
     ///
     /// `recoversStagedRecordings: false` skips the staging-folder recovery; the
     /// reason is at its one caller, `rebuildIfOutputFolderChanged()`.
     func rebuild(recoversStagedRecordings: Bool = true) {
         guard canReplaceQueue else {
             logger.info("Skipping queue rebuild: a job is unfinished or awaiting speaker naming")
+            if recoversStagedRecordings { recoverStagedRecordingsIfDue() }
             return
         }
         // Adopted from, rather than re-read from the file, whenever the queue
@@ -261,13 +277,14 @@ final class PipelineController {
         guard let built = makeQueue() else { return }
         // Before the restore, which at once announces a job waiting for names and reports one it finishes.
         configureCallbacks(on: built)
+        followOutputFolder(with: built)
         if let replaced {
             built.adoptJobs(of: replaced)
-            replaced.retire()
+            replaced.retire(handingOverTo: built)
         } else {
             built.loadSnapshot()
         }
-        if recoversStagedRecordings { queueEnvironment.recoverStagedRecordings?(built) }
+        if recoversStagedRecordings { recoverStagedRecordings(into: built) }
         built.refreshKnownSpeakerNames()
         queue = built
         // Recorded only after an install, so a queue built for inspection and
@@ -276,24 +293,13 @@ final class PipelineController {
         queueBuiltFromBookmark = settings.customOutputDirBookmark
         builtQueue = built
         onQueueReplaced?(queue)
-        Task { [weak self] in await self?.sweepRetainedRecordings() }
-    }
-
-    /// Whether the installed queue is one this controller built, as opposed to
-    /// one it was given.
-    private var queueWasBuiltHere: Bool {
-        queue === builtQueue
-    }
-
-    /// Whether the queue holds no unfinished work: nothing processing, and
-    /// every job done or failed (a job parked for naming is neither).
-    private var canReplaceQueue: Bool {
-        !queue.isProcessing && queue.jobs.allSatisfy(\.state.isTerminal)
-            && queue.canHandOverNotionExports(builtHere: queueWasBuiltHere)
+        reachOutputFolderIfAway(from: built)
+        tidyRecordings()
     }
 
     /// Rebuild the queue when the output folder has changed since it was built,
-    /// as soon as it holds no unfinished work.
+    /// as soon as it holds no unfinished work: another one was chosen, or the
+    /// chosen one was away then and `found` is where it is now.
     ///
     /// A queue writes into the folder it was built with and holds that folder's
     /// security scope for its lifetime, so without this every import and
@@ -302,10 +308,9 @@ final class PipelineController {
     /// waits for it (`observeOutputFolder` re-checks on every job change).
     /// Compared by bookmark data, not by resolving it: the check runs on every
     /// job change, and a resolution can touch a slow volume.
-    func rebuildIfOutputFolderChanged() {
-        guard queueWasBuiltHere,
-              settings.customOutputDirBookmark != queueBuiltFromBookmark,
-              canReplaceQueue
+    func rebuildIfOutputFolderChanged(found: OutputDirectoryResolution? = nil) {
+        guard queueWasBuiltHere, canReplaceQueue,
+              settings.customOutputDirBookmark != queueBuiltFromBookmark || isElsewhere(found, than: queue.outputDir)
         else { return }
         logger.info("Output folder changed, rebuilding the pipeline queue")
         // Without the staging recovery: unlike a launch or a watch start, a
@@ -356,8 +361,11 @@ final class PipelineController {
     /// manual-recording + file-enqueue paths call this so an already-configured
     /// queue (e.g. one a test injected) isn't replaced.
     func ensureQueue() {
-        guard queue.engine == nil else { return }
-        rebuild()
+        if queue.engine == nil {
+            rebuild()
+        } else {
+            recoverStagedRecordingsIfDue()
+        }
     }
 
     /// A `PipelineQueue` wired to the active engine, the diarization and
@@ -375,18 +383,15 @@ final class PipelineController {
             diarizationFactory: { [self] in makeFluidDiarizer(mode: settings.diarizerMode) },
             diarizationFactoryWithMode: { [self] mode in makeFluidDiarizer(mode: mode) },
             protocolGeneratorFactory: { [self] in makeProtocolGenerator() },
-            // Captured by value: this is the moment the destination of every job this queue will run is
-            // decided, so a fallback is reported here and not from `effectiveOutputDir`, which `body` reads on every render.
+            // Captured by value, for every job this queue will run. A fallback is not reported here:
+            // `rebuild()` then tries to reach the folder (`reachOutputFolder`), and replaces this queue if that works.
             outputDir: queueEnvironment.resolveOutputDir(outputDirectory),
             logDir: queueEnvironment.logDir,
             stagingDir: queueEnvironment.stagingDir,
-            diarizeEnabled: settings.diarize,
             staleNamingMaxAge: { [settings] in settings.staleNamingTimeout.maxAge },
             echoDedupEnabled: { [settings] in settings.echoDedupEnabled },
             echoCancellationEnabled: { [settings] in settings.echoCancellationEnabled },
             autoOpenSpeakerNaming: { [settings] in settings.autoOpenSpeakerNaming },
-            speakerRange: settings.speakerRange,
-            micLabel: settings.micName,
             includeFullTranscriptInProtocol: settings.includeFullTranscriptInProtocol,
             saveRawTranscriptSeparately: settings.saveRawTranscriptSeparately,
             useAITitleForFilenames: settings.useAITitleForFilenames,
@@ -404,13 +409,21 @@ final class PipelineController {
             defaultProtocolTemplateProvider: { [settings] in settings.defaultProtocolTemplate },
             protocolTemplateStore: queueEnvironment.protocolTemplateStore,
             speakerMatcherFactory: SpeakerMatcher.factory(dbPath: speakersDB, notifier: notifier),
-            vadConfig: settings.vadEnabled ? VADConfig(threshold: settings.vadThreshold) : nil,
+            processingSettings: { [weak self, settings] in
+                JobProcessingSettings(
+                    engine: self?.engineProvider?() ?? engine,
+                    diarizeEnabled: settings.diarize,
+                    speakerRange: settings.speakerRange,
+                    vadConfig: settings.vadEnabled ? VADConfig(threshold: settings.vadThreshold) : nil,
+                    micLabel: settings.micName,
+                )
+            },
             recognitionStatsLog: RecognitionStatsLog(path: queueEnvironment.recognitionStatsLog),
             terminologyNormalizer: { [weak settings] in
                 settings?.terminologyNormalizerForJob() ?? TerminologyNormalizer()
             },
             stageTimingLog: StageTimingLog(path: queueEnvironment.stageTimingLog),
-            notionExportConfigurationProvider: { [settings] in NotionExportConfiguration.resolve(settings: settings) },
+            notionExportConfigurationProvider: { [settings] in await NotionExportConfiguration.resolve(settings: settings) },
             terminalJobStore: terminalJobStore,
             securityScope: queueEnvironment.securityScope,
             recordingRetention: recordingRetention,
@@ -441,30 +454,30 @@ final class PipelineController {
     // routing) that is unit-tested directly, same altitude as the other wiring
     // methods above.
     func makeProtocolGenerator() -> (any ProtocolGenerating)? {
+        let language = settings.protocolLanguage
         switch settings.protocolProvider {
         #if !APPSTORE
             case .claudeCLI:
-                ClaudeCLIProtocolGenerator(
-                    claudeBin: settings.claudeBin,
-                    language: settings.protocolLanguage,
-                    anthropicAPIKey: settings.claudeAPIKey.isEmpty ? nil : settings.claudeAPIKey,
-                )
+                let claudeBin = settings.claudeBin
+                return StoredKeyProtocolGenerator(key: settings.storedClaudeKey) { key in
+                    ClaudeCLIProtocolGenerator(claudeBin: claudeBin, language: language, anthropicAPIKey: key)
+                }
         #endif
 
         case .openAICompatible:
-            OpenAIProtocolGenerator(
-                endpoint: settings.usedOpenAIEndpoint,
-                model: settings.openAIModel,
-                language: settings.protocolLanguage,
-                apiKey: settings.openAIAPIKey.isEmpty ? nil : settings.openAIAPIKey,
-                apiKeyPlacement: settings.openAIAPIKeyPlacement,
-                apiKeyHeaderName: settings.openAIAPIKeyHeaderName,
-                temperature: settings.openAITemperature,
-                topP: settings.openAITopP,
-            )
+            let (endpoint, model) = (settings.usedOpenAIEndpoint, settings.openAIModel)
+            let (placement, headerName) = (settings.openAIAPIKeyPlacement, settings.openAIAPIKeyHeaderName)
+            let (temperature, topP) = (settings.openAITemperature, settings.openAITopP)
+            return StoredKeyProtocolGenerator(key: settings.storedOpenAIKey) { key in
+                OpenAIProtocolGenerator(
+                    endpoint: endpoint, model: model, language: language,
+                    apiKey: key, apiKeyPlacement: placement, apiKeyHeaderName: headerName,
+                    temperature: temperature, topP: topP,
+                )
+            }
 
         case .none:
-            nil
+            return nil
         }
     }
 
@@ -482,8 +495,8 @@ final class PipelineController {
                 notifier.notify(title: note.title, body: note.body)
 
             case .error:
-                if let err = job.error {
-                    notifier.notify(title: "Error", body: err)
+                if let body = PipelineQueue.failureMessage(for: job) {
+                    notifier.notify(title: "Processing Failed", body: body)
                 }
 
             default:
@@ -491,9 +504,8 @@ final class PipelineController {
             }
         }
         queue.onSpeakerNamesWaiting = { [notifier] in notifier.notify(title: "Name Speakers", body: PipelineQueue.speakerNamesWaitingMessage($0)) }
-        queue.onUnusableVoices = { [notifier] job, names in
-            notifier.notify(title: "Voice not saved", body: PipelineQueue.unusableVoicesMessage(names, in: job))
-        }
+        queue.onUnusableVoices = { [notifier] in notifier.notify(title: "Voice not saved", body: PipelineQueue.unusableVoicesMessage($1, in: $0)) }
+        configureRecovery(of: queue)
     }
 
     // MARK: - File enqueue
@@ -551,8 +563,8 @@ final class PipelineController {
                 meetingTitle: title, appName: appName,
                 mixPath: group.mix, appPath: group.app, micPath: group.mic,
                 micDelay: micDelay,
-                // The sidecar does not record whether its title was the
-                // meeting's own, so a re-import sends no title to the prompt.
+                // An older sidecar does not say whether its title was the
+                // meeting's own, and a re-import never sends one to the prompt.
                 titleOrigin: .placeholder,
                 micMuteIntervals: sidecar?.micMuteIntervals(app: group.app, mic: group.mic) ?? [], participants: participants,
                 // Record-only fleet flow: a separate host reprocesses recordings
@@ -731,5 +743,48 @@ final class PipelineController {
         let final = jobStatus(forID: jobID)
         if let final, final.state.isTerminal { return .completed(final) }
         return .timedOut(final)
+    }
+}
+
+// Outside the class body, which is at its length limit.
+private extension PipelineController {
+    /// Whether the queue holds no unfinished work: nothing processing, and
+    /// every job done or failed. A job held before its start has nothing on
+    /// this queue yet and moves along, and so does one parked for naming whose
+    /// naming data is out of reach: the next queue reads the data again. Any
+    /// other job parked for naming keeps the queue.
+    var canReplaceQueue: Bool {
+        !queue.isProcessing
+            && queue.jobs.allSatisfy { job in
+                job.state.isTerminal || (queue.isHoldingJobs && job.state == .waiting)
+                    || queue.namingDataOutOfReach.contains(job.id)
+            }
+            && queue.canHandOverNotionExports(builtHere: queueWasBuiltHere)
+    }
+
+    /// Whether the installed queue is one this controller built, as opposed to
+    /// one it was given.
+    var queueWasBuiltHere: Bool {
+        queue === builtQueue
+    }
+
+    /// What each newly installed queue catches up on.
+    func tidyRecordings() {
+        moveRecordingsLeftInStaging()
+        Task { [weak self] in await self?.sweepRetainedRecordings() }
+    }
+
+    func recoverStagedRecordings(into queue: PipelineQueue) {
+        stagedRecoveryIsDue = false
+        queueEnvironment.recoverStagedRecordings?(queue)
+    }
+
+    /// Must not run while something records, for the reason given in
+    /// `rebuildIfOutputFolderChanged()`. Every recording passes a watch start's
+    /// `rebuild()` or `ensureQueue()` before it begins, so the first one finds
+    /// it due and later calls, an import during a recording say, do not.
+    func recoverStagedRecordingsIfDue() {
+        guard stagedRecoveryIsDue, queueWasBuiltHere else { return }
+        recoverStagedRecordings(into: queue)
     }
 }

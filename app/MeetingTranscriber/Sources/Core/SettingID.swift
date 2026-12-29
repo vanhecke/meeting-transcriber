@@ -15,6 +15,7 @@ package enum SettingID: CaseIterable {
     // General
     case launchAtLogin
     case autoWatch
+    case showWelcomeWindow
     case recordOnly
     case outputFolder
     case screenRecordingPermission
@@ -34,6 +35,7 @@ package enum SettingID: CaseIterable {
     case watchSlack
     case watchDiscord
     case watchCustomApps
+    case askBeforeRecordingApps
     case watchBrowserMeetings
     case consentDeniedApps
     case pollInterval
@@ -151,9 +153,11 @@ package enum SettingID: CaseIterable {
     case processingStats
 
     // About
-    case checkForUpdates
-    case includePreReleases
-    case checkNow
+    #if !APPSTORE
+        case checkForUpdates
+        case includePreReleases
+        case checkNow
+    #endif
 }
 
 /// One setting's entry in the catalog.

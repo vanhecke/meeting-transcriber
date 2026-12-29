@@ -19,7 +19,8 @@ struct MeetingNotesSettingsView: View {
     /// folder this view was handed.
     @StateObject private var templates: ProtocolTemplatesModelHolder
     static let fieldWidth: CGFloat = 260
-    /// The API key fields type into these, not into the Keychain.
+    /// The API key, endpoint, header name and model fields type into these, not into
+    /// the Keychain or the settings.
     @StateObject private var apiKeyDrafts: ProtocolAPIKeyDrafts
 
     /// `templateStore` is the templates folder; tests hand in a temp folder.
@@ -42,7 +43,7 @@ struct MeetingNotesSettingsView: View {
             providerSection
 
             if settings.protocolProvider == .openAICompatible {
-                OpenAIConnectionSection(settings: settings, openAIKey: apiKeyDrafts.openAI)
+                OpenAIConnectionSection(settings: settings, openAIKey: apiKeyDrafts.openAI, drafts: apiKeyDrafts.connection)
             }
 
             meetingNotesSections
@@ -66,11 +67,7 @@ struct MeetingNotesSettingsView: View {
 
     private var meetingNotesSection: some View {
         Section(.meetingNotes) {
-            SettingPicker(.notesLanguage, selection: $settings.protocolLanguage) {
-                ForEach(languagePickerOptions, id: \.self) { lang in
-                    Text(lang).tag(lang)
-                }
-            }
+            NotesLanguagePicker(settings: settings)
 
             SettingToggle(.includeFullTranscript, isOn: $settings.includeFullTranscriptInProtocol)
             SettingToggle(.saveRawTranscript, isOn: $settings.saveRawTranscriptSeparately)
@@ -90,12 +87,7 @@ struct MeetingNotesSettingsView: View {
 
     private var providerSection: some View {
         Section(.aiProvider, help: providerHelp) {
-            SettingPicker(.notesProvider, selection: $settings.protocolProvider) {
-                ForEach(ProtocolProvider.allCases, id: \.self) { provider in
-                    Text(provider.label).tag(provider)
-                }
-            }
-            TranscriptDestinationNote(settings: settings)
+            NotesProviderPicker(settings: settings)
 
             providerConfigView
         }
@@ -161,6 +153,7 @@ struct MeetingNotesSettingsView: View {
 
             let fetchTitle = availableModels.isEmpty ? "Fetch Models" : "Refresh Models"
             Button {
+                apiKeyDrafts.connection.commit()
                 apiKeyDrafts.openAI.commit()
                 apiKeyDrafts.openAI.retryRefusedRead()
                 testConnection()
@@ -181,14 +174,6 @@ struct MeetingNotesSettingsView: View {
                 testConnection()
             }
         }
-    }
-
-    private var modelField: some View {
-        TextField("", text: $settings.openAIModel)
-            .frame(width: Self.fieldWidth)
-            .multilineTextAlignment(.trailing)
-            .accessibilityLabel(.openAIModel)
-            .accessibilityIdentifier(A11yID.openAIModelField)
     }
 
     private var modelLabel: some View {
@@ -216,7 +201,7 @@ struct MeetingNotesSettingsView: View {
 
     // MARK: - Helpers
 
-    /// A typed key is handed to the connection being left before the change,
+    /// What was typed is handed to the connection being left before the change,
     /// and the key field then shows the selected connection's key.
     private func switchConnection(_ change: () -> Void) {
         apiKeyDrafts.commitPending()
@@ -261,16 +246,17 @@ struct MeetingNotesSettingsView: View {
         case let .success(models):
             availableModels = models
             if let first = models.first {
+                // The picker takes the field's place. An edit left behind
+                // would replace the model at the next commit.
+                apiKeyDrafts.connection.commit(\.openAIModel)
                 // Opening the pane is enough to get here, and a list can leave
                 // out a model that works, so one that was chosen stays.
                 let saved = settings.openAIModel.trimmingCharacters(in: .whitespaces)
                 if !Self.lists(models, saved), saved.isEmpty || saved == AppSettings.defaultOpenAIModel {
                     settings.openAIModel = first
                 }
-                connectionTestResult = .success("Connected (\(models.count) models)")
-            } else {
-                connectionTestResult = .success("Connected")
             }
+            connectionTestResult = .connected(modelCount: models.count)
 
         case let .failure(error):
             availableModels = []
@@ -290,13 +276,18 @@ private extension MeetingNotesSettingsView {
         }
     }
 
+    var modelField: some View {
+        @Bindable var drafts = apiKeyDrafts.connection
+        return DraftTextField("", value: settings.openAIModel, draft: $drafts[\.openAIModel]) { _ in drafts.commit(\.openAIModel) }
+            .frame(width: Self.fieldWidth)
+            .multilineTextAlignment(.trailing)
+            .accessibilityLabel(.openAIModel)
+            .accessibilityIdentifier(A11yID.openAIModelField)
+    }
+
     /// Ollama lists a model with its tag and takes a name without one for ":latest".
     static func lists(_ models: [String], _ name: String) -> Bool {
         models.contains(name) || models.contains(name + ":latest")
-    }
-
-    var languagePickerOptions: [String] {
-        OutputSettingsLogic.mergePickerOptions(available: AppSettings.protocolLanguages, selected: settings.protocolLanguage)
     }
 
     var modelPickerOptions: [String] {

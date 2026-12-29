@@ -12,7 +12,9 @@ final class PowerAssertionDetectorPatternsTests: XCTestCase {
     func testPatternsWatchingAllKeepsEveryPattern() {
         // Every user-facing app watched (natives + browser) → every default pattern.
         let names = PowerAssertionDetector
-            .patterns(watching: ["Microsoft Teams", "Zoom", "Webex", AppMeetingPattern.browserMeetings.appName])
+            .patterns(
+                watching: ["Microsoft Teams", "Zoom", "Webex", AppMeetingPattern.browserMeetings.appName], includingSimulator: true,
+            )
             .map(\.appName)
         XCTAssertEqual(Set(names), Set(PowerAssertionDetector.defaultPatterns.map(\.appName)))
     }
@@ -194,13 +196,14 @@ final class PowerAssertionDetectorPatternsTests: XCTestCase {
         XCTAssertFalse(names.contains("Webex"))
     }
 
-    func testPatternsWatchingAlwaysKeepsSimulator() {
-        // The e2e/test meeting-simulator hook is never user-toggleable, so it
-        // survives even when no meeting app is selected.
+    func testTheSimulatorIsWatchedOnlyWhereAskedForWhateverAppsAreChosen() {
         let simulator = AppMeetingPattern.simulator.appName
-        XCTAssertEqual(PowerAssertionDetector.patterns(watching: []).map(\.appName), [simulator])
-        XCTAssertTrue(
-            PowerAssertionDetector.patterns(watching: ["Microsoft Teams"]).map(\.appName).contains(simulator),
+        XCTAssertEqual(
+            PowerAssertionDetector.patterns(watching: [], includingSimulator: true).map(\.appName), [simulator],
+        )
+        XCTAssertEqual(PowerAssertionDetector.patterns(watching: []).map(\.appName), [])
+        XCTAssertEqual(
+            PowerAssertionDetector.patterns(watching: ["Microsoft Teams", simulator]).map(\.appName), ["Microsoft Teams"],
         )
     }
 
@@ -212,6 +215,7 @@ final class PowerAssertionDetectorPatternsTests: XCTestCase {
             confirmationCount: 1,
         )
         detector.windowListProvider = { [] }
+        detector.knownProcesses.reader = PowerAssertionFixture.signed(by: PowerAssertionFixture.zoom)
 
         detector.assertionProvider = {
             PowerAssertionFixture.assertionDict(processName: "MSTeams", assertName: "Microsoft Teams Call in progress")
@@ -241,6 +245,7 @@ final class PowerAssertionDetectorPatternsTests: XCTestCase {
                 .compactMap { $0 as? PowerAssertionDetector }.first,
         )
         detector.windowListProvider = { [] }
+        detector.knownProcesses.reader = PowerAssertionFixture.signed(by: PowerAssertionFixture.zoom)
 
         // The default confirmationCount is 2, so a matched app fires on the
         // second poll; poll twice each so the assertions actually distinguish
@@ -309,6 +314,7 @@ final class PowerAssertionDetectorPatternsTests: XCTestCase {
             confirmationCount: 1,
         )
         detector.windowListProvider = { [] }
+        detector.knownProcesses.reader = PowerAssertionFixture.signed(by: "DE8Y96K9QP")
         detector.assertionProvider = {
             PowerAssertionFixture.assertionDict(processName: "Webex", assertName: "On a call")
         }
@@ -344,6 +350,7 @@ final class PowerAssertionDetectorPatternsTests: XCTestCase {
             confirmationCount: 1,
         )
         detector.windowListProvider = { [] }
+        detector.knownProcesses.reader = PowerAssertionFixture.signed(by: "DE8Y96K9QP")
         detector.assertionProvider = { measured }
         XCTAssertEqual(
             detector.checkOnce()?.pattern.appName, "Webex",

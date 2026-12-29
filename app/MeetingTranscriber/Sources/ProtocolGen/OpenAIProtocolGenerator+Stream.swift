@@ -55,10 +55,23 @@ extension OpenAIProtocolGenerator {
         }
     }
 
-    /// What follows `data: ` in an SSE line, nil for any other line.
+    /// The trimmed answer without the `<think>` blocks that some reasoning models
+    /// write in front of it. Only blocks at the very start, since the same tags
+    /// further down may be what the meeting was about. One without an end stays:
+    /// the model ended its answer normally, so the notes may be in there.
+    static func withoutLeadingThinking(_ text: String) -> String {
+        var rest = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        while rest.hasPrefix("<think>"), let end = rest.range(of: "</think>") {
+            rest = rest[end.upperBound...].trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        return rest
+    }
+
+    /// What follows `data:` in an SSE line, nil for any other line. The space
+    /// after the colon is optional in the standard.
     private static func ssePayload(_ line: String) -> String? {
         let trimmed = line.trimmingCharacters(in: .whitespaces)
-        return trimmed.hasPrefix("data: ") ? String(trimmed.dropFirst(6)) : nil
+        return trimmed.hasPrefix("data:") ? trimmed.dropFirst(5).trimmingCharacters(in: .whitespaces) : nil
     }
 
     /// Parse a single SSE line into its content delta, finish reason and token

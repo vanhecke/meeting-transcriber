@@ -115,6 +115,9 @@ import Core
         private let limits: RPCConnectionLimits
         /// Connections from accept until their state handler reports the end.
         private var openConnectionCount = 0
+        /// Told when the server starts to listen and when it stopped by itself.
+        /// `stop()` tells nobody.
+        package var onEvent: ((RPCServerEvent) -> Void)?
         private var listener: NWListener?
         /// OS-assigned port once the listener is `.ready`. Useful for tests
         /// that bind to port 0 and need to know where to connect back.
@@ -194,34 +197,24 @@ import Core
             return bytes.map { String(format: "%02x", $0) }.joined()
         }
 
-        /// Replace the token file at `url` with `token`, mode 0600. Written to a
-        /// temporary file and renamed over the old one, so a client reading at
-        /// that moment sees the old token or the new one, never a missing or
-        /// half-written file. The temporary file gets mode 0600 in the `open`
-        /// call itself, before any byte is written; `FileManager.createFile
-        /// (attributes:)` documents no such order (not measured either way).
-        /// Returns whether the file now holds `token`.
+        /// Replace the token file at `url` with `token`, readable by its owner
+        /// only and by rename, so a client reading at that moment sees the old
+        /// token or the new one, never a missing or half-written file. Returns
+        /// whether the file now holds `token`.
         nonisolated static func writeToken(_ token: String, to url: URL) -> Bool {
-            let dir = url.deletingLastPathComponent()
-            try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-            let temp = dir.appendingPathComponent(".\(url.lastPathComponent).\(UUID().uuidString)")
-            let data = Array(token.utf8)
-            let fd = open(temp.path, O_WRONLY | O_CREAT | O_EXCL, mode_t(FileManager.ownerOnlyPermissions))
-            let written = fd >= 0 && write(fd, data, data.count) == data.count
-            var failure = errno // before close() can overwrite it
-            if fd >= 0 { close(fd) }
-            let renamed = written && rename(temp.path, url.path) == 0
-            if written, !renamed { failure = errno }
-            guard renamed else {
-                try? FileManager.default.removeItem(at: temp)
-                logger.error("DebugRPCServer: could not write the token file (errno \(failure, privacy: .public))")
+            try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            do {
+                try FileManager.default.writeForOwnerOnly(Data(token.utf8), to: url)
+                return true
+            } catch {
+                logger.error("DebugRPCServer: could not write the token file (\(error.logText, privacy: .public))")
                 return false
             }
-            return true
         }
 
-        /// Start listening. Failures (port in use, etc.) are logged and the
-        /// server stays down — the app still functions normally.
+        /// Start listening. A failure (port in use, etc.) is logged, takes this
+        /// server down for good and goes to `onEvent`, whose owner may start
+        /// another one. The app still functions normally.
         package func start() {
             guard listener == nil else { return }
             do {
@@ -261,33 +254,41 @@ import Core
                 listener.newConnectionHandler = { [weak self] connection in
                     Task { @MainActor in self?.handle(connection) }
                 }
-                listener.stateUpdateHandler = { [weak self] state in
-                    switch state {
-                    case .ready:
-                        Task { @MainActor in self?.listenerBecameReady() }
-
-                    case let .failed(error):
-                        // Without this, a post-start bind failure (e.g. the
-                        // port held by a half-dead previous instance — observed
-                        // in the field as a SIGKILL-immune process squatting
-                        // 9876 for days) is COMPLETELY silent: `start()` only
-                        // catches the constructor throw, and SO_REUSEPORT can
-                        // even let a doomed listener log nothing while the
-                        // kernel routes connections to the dead twin.
-                        logger.error("DebugRPCServer listener failed: \(error.logText, privacy: .public)")
-                        // Tear THIS instance's listener down so a doomed bind never
-                        // lingers holding the socket. Scoped to `self?.stop()` — it
-                        // can never touch another server's listener.
-                        Task { @MainActor in self?.stop() }
-
-                    default:
-                        break
-                    }
-                }
+                listener.stateUpdateHandler = { [weak self] in self?.listenerChanged(to: $0) }
                 listener.start(queue: .main)
                 logger.info("DebugRPCServer listening on 127.0.0.1:\(self.port.rawValue, privacy: .public)")
             } catch {
                 logger.error("DebugRPCServer failed to start: \(error.logText, privacy: .public)")
+                stop()
+                onEvent?(.failed(RPCServerFailure(error)))
+            }
+        }
+
+        /// Called by the listener, on its queue.
+        nonisolated func listenerChanged(to state: NWListener.State) {
+            switch state {
+            case .ready:
+                Task { @MainActor [weak self] in self?.listenerBecameReady() }
+
+            // Waiting counts as a failure too. The listener would go on by itself
+            // at a time nobody knows, which may never come, and until then the
+            // owner would see a server about to start. The owner tries again.
+            case let .failed(error), let .waiting(error):
+                // Without this, a post-start bind failure (e.g. the port held by
+                // a half-dead previous instance, observed in the field as a
+                // SIGKILL-immune process squatting 9876 for days) is COMPLETELY
+                // silent: `start()` only catches the constructor throw, and
+                // SO_REUSEPORT can even let a doomed listener log nothing while
+                // the kernel routes connections to the dead twin.
+                logger.error("DebugRPCServer listener failed: \(error.logText, privacy: .public)")
+                // Tear THIS instance's listener down so a doomed bind never
+                // lingers holding the socket. Scoped to `self`: it can never
+                // touch another server's listener.
+                let failure = RPCServerFailure(error)
+                Task { @MainActor [weak self] in self?.fail(failure) }
+
+            default:
+                break
             }
         }
 
@@ -299,11 +300,19 @@ import Core
             guard let listener else { return }
             if let tokenFile, !Self.writeToken(token, to: tokenFile) {
                 logger.error("DebugRPCServer: stopping, clients could not authenticate without the token file")
-                stop()
+                fail(.other)
                 return
             }
             boundPort = listener.port?.rawValue
             sweepUploads()
+            onEvent?(.listening)
+        }
+
+        /// The listener is dead. Nothing to do when a `stop()` came first.
+        private func fail(_ failure: RPCServerFailure) {
+            guard listener != nil else { return }
+            stop()
+            onEvent?(.failed(failure))
         }
 
         /// Cancel the listener and free the port. Idempotent.
@@ -511,25 +520,25 @@ import Core
                 guard let p = try? JSONDecoder().decode(RenamePayload.self, from: body),
                       !p.from.isEmpty, !p.to.isEmpty
                 else { return HTTPResponse.badRequest() }
-                return Self.respond(to: speakerActions.rename(p.from, p.to))
+                return speakerActions.rename(p.from, p.to).response
 
             case "/action/deleteSpeaker":
                 guard let p = try? JSONDecoder().decode(DeletePayload.self, from: body),
                       !p.name.isEmpty
                 else { return HTTPResponse.badRequest() }
-                return Self.respond(to: speakerActions.delete(p.name))
+                return speakerActions.delete(p.name).response
 
             case "/action/mergeSpeakers":
                 guard let p = try? JSONDecoder().decode(MergePayload.self, from: body),
                       !p.from.isEmpty, !p.into.isEmpty
                 else { return HTTPResponse.badRequest() }
-                return Self.respond(to: speakerActions.merge(p.from, p.into))
+                return speakerActions.merge(p.from, p.into).response
 
             case "/action/seedSpeaker":
                 guard let p = try? JSONDecoder().decode(SeedPayload.self, from: body),
                       !p.name.isEmpty
                 else { return HTTPResponse.badRequest() }
-                return Self.respond(to: speakerActions.seed(p.name))
+                return speakerActions.seed(p.name).response
 
             default:
                 return HTTPResponse.notFound()
@@ -560,38 +569,6 @@ import Core
 
         private struct ConsentPayload: Decodable {
             let granted: Bool
-        }
-
-        /// Map the action outcome to an HTTP response. `notFound` → 404,
-        /// `invalid` → 400, `notSaved` → 503, `dbReset` → 409, everything else → 200 with the
-        /// outcome string in the body.
-        private static func respond(to outcome: SpeakerActionOutcome) -> HTTPResponse {
-            switch outcome {
-            case .notFound:
-                return HTTPResponse.notFound()
-
-            case .invalid:
-                return HTTPResponse.badRequest()
-
-            case .notSaved:
-                return HTTPResponse.serviceUnavailable(
-                    "speaker database could not be read or written; nothing was changed\n",
-                )
-
-            case .dbReset:
-                return HTTPResponse(
-                    status: 409, reason: "Conflict",
-                    body: Data(
-                        ("speaker database was damaged and set aside; only the profiles that could "
-                            + "still be read were kept, and the action found nothing to act on among them\n").utf8,
-                    ),
-                    contentType: "text/plain",
-                )
-
-            case .ok, .noop, .merged:
-                let body = Data(#"{"outcome":"\#(outcome.rawValue)"}"#.utf8)
-                return HTTPResponse.ok(body: body, contentType: "application/json")
-            }
         }
     }
 

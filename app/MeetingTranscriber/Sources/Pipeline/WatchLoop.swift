@@ -52,16 +52,16 @@ package class WatchLoop {
     var mutedCallToContinue: MutedCall?
 
     private var manualRecordingTask: Task<Void, Never>?
-
-    package var isManualRecording: Bool {
-        manualRecordingInfo != nil
-    }
+    /// The limit of the manual recording that runs, nil without one.
+    package internal(set) var manualRecordingLimit: ManualRecordingLimit?
 
     // Dependencies
     let detector: any MeetingDetecting
     let recorderFactory: @MainActor () async -> any RecordingProvider
     package var pipelineQueue: PipelineQueue?
     package var permissionChecker: () async -> HealthCheckResult = { await PermissionHealthCheck.runLive() }
+    package var appAudioWasHeard: () -> Bool = { false } // see `AppAudioHeardStore`
+    var readParticipants = { (pid: pid_t) in ParticipantReader.readParticipants(pid: pid) }
 
     // Settings
     let pollInterval: TimeInterval
@@ -85,7 +85,7 @@ package class WatchLoop {
     /// parent* (the URL the user actually picked) while writing into a
     /// `recordings/` subfolder. Calling start-access on a child URL silently
     /// fails inside the App Store sandbox — see `RecordOnlyDestination`.
-    let recordOnlyDestination: () -> RecordOnlyDestination
+    let recordOnlyDestination: @MainActor () async -> RecordOnlyDestination
     /// Puts a copy of a record-only file in the destination (see
     /// `RecordOnlyWrite`). A seam so a test can see which thread it runs on
     /// (see `writeRecordOnlyOffMain`).
@@ -101,38 +101,41 @@ package class WatchLoop {
     /// Sleep primitive. Defaults to `Task.sleep`; tests inject the
     /// matching `TestClock.sleep` so virtual time advances synchronously.
     let sleepProvider: (TimeInterval) async throws -> Void
-    /// Process-alive probe. Defaults to `kill(pid, 0) == 0`; tests inject
+    /// Process-alive probe. Defaults to `isRunning`; tests inject
     /// a closure with a deterministic answer so the
     /// `monitorManualRecording` switch arms can be exercised without
     /// spawning a real subprocess.
     let pidAliveCheck: (pid_t) -> Bool
 
-    /// Suppresses re-prompting after a browser-meeting decline (issue #503).
-    /// Set internally so the consent gate can live in `WatchLoop+Consent.swift`;
-    /// read by a loop's owner to hand the answers on to its successor.
-    package internal(set) var consentPolicy: BrowserConsentPolicy
+    /// The call is out of sight for longer than the grace period, and its
+    /// recording goes on; see `waitForMeetingEnd`.
+    @ObservationIgnored package internal(set) var isCallMissing = false
+    package var callsLeftAlone: [CallLeftAlone] = [] // see WatchLoop+CallsLeftAlone.swift
     let denyListStore: any ConsentDenyListStoring
 
-    /// The app whose consent prompt is currently parked, nil when no question
+    /// The question whose consent prompt is currently parked, nil when none
     /// is open. The answer is awaited in `consentTask` rather than inline, so
     /// this is what keeps a second prompt from going out on every poll while
     /// the first one waits. Internal (not `private(set)`) because
     /// `WatchLoop+Consent.swift` owns the transitions.
-    package internal(set) var pendingConsentApp: String?
-
-    /// A meeting the user approved, waiting for the loop to pick it up.
-    /// Recordings start in the loop and nowhere else, so an answer arriving
-    /// out of band parks here instead of starting one from the consent task.
-    var approvedConsentMeeting: DetectedMeeting?
+    package internal(set) var pendingQuestion: ConsentQuestion?
 
     /// The task awaiting the parked answer. Held so `stop()` can let go of it.
     var consentTask: Task<Void, Never>?
 
+    /// Calls asked about and not recording yet; see
+    /// `WatchLoop+CallConsent.swift`. Recordings start in the loop and nowhere
+    /// else, so a yes arriving out of band waits here for it.
+    var consentCalls: [String: ConsentCall] = [:]
+
+    /// Follows them while the loop does not poll, see
+    /// `followConsentCallsWhileBusy`.
+    var consentFollower: Task<Void, Never>?
+
     /// Forget the open question. Not a decline: `WatchLoop+Consent` decides
     /// what an answer (or the lack of one) means.
     func clearConsentState() {
-        pendingConsentApp = nil
-        approvedConsentMeeting = nil
+        pendingQuestion = nil
         consentTask = nil
     }
 
@@ -160,7 +163,7 @@ package class WatchLoop {
         micDeviceUID: @escaping () -> String? = { nil },
         verboseDiagnostics: @escaping () -> Bool = { false },
         recordOnly: @escaping () -> Bool = { false },
-        recordOnlyDestination: @escaping () -> RecordOnlyDestination = {
+        recordOnlyDestination: @escaping @MainActor () async -> RecordOnlyDestination = {
             .unscoped(AppPaths.recordingsDir)
         },
         recordOnlyFileTransfer: @escaping RecordOnlyWrite.Transfer = RecordOnlyWrite.linkOrCopy,
@@ -169,8 +172,7 @@ package class WatchLoop {
         sleepProvider: @escaping (TimeInterval) async throws -> Void = { interval in
             try await Task.sleep(for: .seconds(interval))
         },
-        pidAliveCheck: @escaping (pid_t) -> Bool = { kill($0, 0) == 0 },
-        consentPolicy: BrowserConsentPolicy = BrowserConsentPolicy(),
+        pidAliveCheck: @escaping (pid_t) -> Bool = WatchLoop.isRunning,
         denyListStore: any ConsentDenyListStoring = InMemoryConsentDenyListStore(),
         unfinishedWork: UnfinishedWork = UnfinishedWork(),
     ) {
@@ -191,7 +193,6 @@ package class WatchLoop {
         self.nowProvider = nowProvider
         self.sleepProvider = sleepProvider
         self.pidAliveCheck = pidAliveCheck
-        self.consentPolicy = consentPolicy
         self.denyListStore = denyListStore
     }
 
@@ -205,10 +206,15 @@ package class WatchLoop {
 
     // MARK: - Start / Stop
 
-    package func start() {
+    /// `answered` is what the user said about calls to the loop this one
+    /// replaces, see `answeredCalls`.
+    package func start(knowing answered: AnsweredCalls = AnsweredCalls()) {
         guard watchTask == nil else { return }
 
         mutedCallToContinue = nil
+        // Nor does an answer carry over from an earlier session, unless this
+        // loop brings watching back after a recording started by hand.
+        consentCalls = answered.calls
         returnToWatching()
         logger.info("Watch mode started (poll: \(self.pollInterval)s, grace: \(self.endGracePeriod)s)")
 
@@ -223,7 +229,7 @@ package class WatchLoop {
         // Answer a parked prompt before the state goes idle: a question that
         // outlives the watching it was asked on behalf of would sit in
         // Notification Center offering to record with watching switched off.
-        declineParkedConsent()
+        stopAsking()
         cleanupManualRecording()
         update { next in
             next.phase = .idle
@@ -233,33 +239,10 @@ package class WatchLoop {
         logger.info("Watch mode stopped")
     }
 
-    /// Whether a quit has to wait for this loop: it is watching (and so may be
-    /// recording, or about to), a manual recording is running, or a recording
-    /// that stopped is still being mixed and enqueued, also after `stop()`
-    /// (and also one of another loop that shares `unfinishedWork`).
-    package var hasWorkBeforeQuit: Bool {
-        activeRecorder != nil || !unfinishedWork.isEmpty
-    }
-
     /// Set by `finishForQuit`: a manual start still waiting for its recorder
     /// gives up instead of recording into the exit, and a stop that recorded
     /// nothing is not reported as a failure.
     package var finishingForQuit = false
-
-    /// Stop for a quit, returning once whatever was recording has been
-    /// enqueued (or written record-only). `stop()` is not enough: it drops a
-    /// manual recording unstopped, and the watch task finalizes an auto one
-    /// after `stop()` has returned. Every stop does its file work off the main
-    /// actor, so the quit's budget (a main-actor timer) can fire while the mix
-    /// runs (see `TerminationFlush.recordingBudget` for what it does not
-    /// bound). A mix the exit cuts off is re-mixed by the next launch's crash
-    /// recovery, without the title, app and participants.
-    package func finishForQuit() async {
-        finishingForQuit = true
-        await stopManualRecording()
-        stop()
-        await unfinishedWork.waitForAll()
-    }
 
     // MARK: - Manual Recording
 
@@ -304,8 +287,8 @@ package class WatchLoop {
 
         // Gate on what this path needs, not on overall health (see `blocksRecording`).
         let health = await permissionChecker()
-        if let refusal = health.recordingRefusalReason(for: source) {
-            throw RecorderError.permissionDenied(refusal)
+        if let refusal = health.recordingRefusal(for: source, appAudioWasHeard: appAudioWasHeard()) {
+            throw refusal
         }
 
         // Stop auto-watch if active
@@ -313,11 +296,12 @@ package class WatchLoop {
         watchTask = nil
         // Same reason as in `stop()`: with the poll loop gone there is nothing
         // left to act on an answer, so the question must not stay open.
-        declineParkedConsent()
+        stopAsking()
 
         let recorder = await recorderFactory()
         // The quit may have begun while the recorder was being built.
         guard !finishingForQuit else { throw CancellationError() }
+        recorder.noteContext(RecordingContext(title: title, appName: appName, trigger: .manual, recordOnly: recordOnly()))
         try recorder.start(
             source: source, micDeviceUID: micDeviceUID,
             debugLogging: verboseDiagnostics(),
@@ -402,21 +386,23 @@ package class WatchLoop {
     private func watchLoop() async {
         while !Task.isCancelled {
             dropMutedCallIfItEnded()
+            followCallsLeftAlone()
+            followConsentCalls()
             // A prompt answered since the last poll comes first: the answer
             // arrives out of band, but recordings only ever start here.
-            // Re-checked because the answer may have landed while another
-            // meeting was recording, which blocks this loop for its duration —
-            // by now the approved call can be long over.
-            if let approved = takeApprovedConsentMeeting(), detector.isMeetingActive(approved) {
+            // Only while its call goes on: the answer may have landed while
+            // another meeting was recording, which blocks this loop for its
+            // duration, and by now that call can be long over.
+            if let approved = approvedCall() {
                 if await runMeeting(approved, approved: true) { return }
-            } else if let meeting = detector.checkOnce() {
-                // Browser meetings (issue #503) ask before recording; native
-                // meetings skip this (flag false). See WatchLoop+Consent.swift.
+            } else if let meeting = findMeeting() {
+                // Browser meetings (issue #503) and native apps set to ask first
+                // wait for a yes. See WatchLoop+Consent.swift.
                 // Asking does NOT block this loop — that is the whole point:
                 // an unanswered prompt used to stop `checkOnce()` from running
                 // for a full minute, so a Teams or Zoom call starting in that
                 // window went unrecorded.
-                if requestConsentIfNeeded(for: meeting) {
+                if leavesAlone(meeting) || requestConsentIfNeeded(for: meeting) {
                     try? await sleepProvider(pollInterval)
                     continue
                 }
@@ -432,16 +418,19 @@ package class WatchLoop {
     /// user said yes to this meeting; without it one that asks is not recorded,
     /// whichever way it got here.
     private func runMeeting(_ meeting: DetectedMeeting, approved: Bool = false) async -> Bool {
-        guard approved || !meeting.pattern.requiresRecordingConsent else {
+        guard approved || recordsWithoutAsking(meeting) else {
             logger.error("Not recording \(meeting.pattern.appName, privacy: .public): it asks first and nobody has said yes")
             return false
         }
+        let consentFollower = followConsentCallsWhileBusy()
+        defer { consentFollower?.cancel() }
         var endReason = MeetingEndReason.ended
         do {
             endReason = try await handleMeeting(meeting)
         } catch {
             if error is CancellationError || isNothingRecordedAtQuit(error) { return true }
             logger.error("Recording error: \(error.logText, privacy: .public)")
+            countFailedStart(of: meeting)
             update { next in
                 next.phase = .error
                 next.lastError = error.localizedDescription
@@ -450,22 +439,29 @@ package class WatchLoop {
             try? await sleepProvider(10)
         }
 
+        if endReason == .neverStarted {
+            // Its counts stand: a call that took its place is asked about at once.
+            if !Task.isCancelled { returnToWatching() }
+            return false
+        }
+
         // After a split the next call is already live. Neither the cooldown
         // nor a reset applies: the app's confirmation count still stands
         // from the detection that started this recording, so this poll
         // confirms the new call at once instead of `confirmationCount` polls
         // later, which would cut its first seconds.
         if endReason == .replacedByNewCall {
-            let next = Task.isCancelled ? nil : detector.checkOnce()
+            let next = Task.isCancelled ? nil : findMeeting()
             // Only the same app's next call goes on here. With its app turned
             // off meanwhile, the poll can report another app's.
-            if let next, next.pattern == meeting.pattern, !next.pattern.requiresRecordingConsent {
+            if let next, next.pattern == meeting.pattern, recordsWithoutAsking(next) {
                 // Leave `.recording` first, as every other recording start
                 // does, so `onStateChange` fires for the next call. Both
                 // transitions run in one main-actor stretch, so no UI
                 // renders the gap. Marked as a split so the handler skips
                 // what only a real stop does (see `PhaseChangeCause`).
                 returnToWatching(cause: .callSplit)
+                consentFollower?.cancel()
                 return await runMeeting(next)
             }
             // Any other call goes through the next poll, which asks where it has
@@ -507,6 +503,12 @@ package class WatchLoop {
         // A quit or a stop that came while the recorder was being built: a
         // recording started now would end at once, empty, as an error.
         try Task.checkCancellation()
+        // Nor may it start on an answer about a call that is over by now.
+        guard mayStillRecord(meeting) else { return .neverStarted }
+        let appName = meeting.pattern.appName
+        let meetingTitle = MeetingTitle(text: title, origin: meeting.titleOrigin)
+        var context = RecordingContext(title: meetingTitle, appName: appName, trigger: .auto, recordOnly: recordOnly())
+        recorder.noteContext(context)
         if continuesMutedCall(meeting) { recorder.muteMicFromStart() }
         try recorder.start(
             source: source,
@@ -517,29 +519,27 @@ package class WatchLoop {
         mutedCallToContinue = nil
         activeRecorder = recorder
         defer { activeRecorder = nil }
+        let approvedCallIDs = takeStartedCall(meeting)
 
-        // Read participants (Teams)
-        var participants: [String] = []
-        if meeting.pattern.appName == "Microsoft Teams",
-           let names = ParticipantReader.readParticipants(pid: meeting.windowPID),
+        if appName == "Microsoft Teams",
+           let names = readParticipants(meeting.windowPID),
            !names.isEmpty {
             logger.info("Detected \(names.count) participants")
-            participants = names
+            context.participants = names
+            recorder.noteContext(context)
         }
 
         // Wait for meeting to end. If the watch task is cancelled mid-recording
         // — the user clicked Stop Watching, or started a manual recording, both
         // of which call `stop()` → `watchTask.cancel()` — treat it like a
         // natural meeting end: fall through and finalize the recording rather
-        // than letting `CancellationError` discard it. The original bug lost
-        // the entire recording here (no WAV finalization, no PipelineJob, no
-        // naming dialog) because the cancellation propagated past `stop()` and
-        // `enqueueRecording()`. The stop and enqueue below run in a task of
+        // than letting `CancellationError` discard it, with no finished WAV and
+        // no job. The stop and enqueue below run in a task of
         // their own, which the cancellation of this one does not reach, and
         // this task waits for it, so they still run to completion.
         var endReason = MeetingEndReason.ended
         do {
-            endReason = try await waitForMeetingEnd(meeting)
+            endReason = try await waitForMeetingEnd(meeting, callIDsSeen: approvedCallIDs)
         } catch is CancellationError {
             logger.info("Watch cancelled mid-recording — finalizing in-flight recording")
         }
@@ -553,11 +553,9 @@ package class WatchLoop {
         activeRecorder = nil
         // On a split the next call starts only once this one is enqueued, so
         // the queue keeps the order the calls happened in.
-        let appName = meeting.pattern.appName
-        try await Task {
+        try await Task { [participants = context.participants] in
             try await stopAndEnqueue(
-                recorder, title: MeetingTitle(text: title, origin: meeting.titleOrigin), appName: appName,
-                trigger: .auto, participants: participants,
+                recorder, title: meetingTitle, appName: appName, trigger: .auto, participants: participants,
             )
         }.value
         return endReason

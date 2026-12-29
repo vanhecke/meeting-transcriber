@@ -45,3 +45,22 @@ extension XCTestCase {
         return value
     }
 }
+
+@MainActor
+extension XCTestCase {
+    /// `waitFor` up to `regressionCeiling`, with a text of the test's own for
+    /// the failure.
+    func waitUntil(
+        _ condition: @autoclosure () -> Bool, _ failure: String = "it did not happen",
+        file: StaticString = #filePath, line: UInt = #line,
+    ) async {
+        let deadline = ContinuousClock.now + regressionCeiling
+        while !condition() {
+            guard ContinuousClock.now < deadline else {
+                XCTFail(failure, file: file, line: line)
+                return
+            }
+            await Task.yield()
+        }
+    }
+}

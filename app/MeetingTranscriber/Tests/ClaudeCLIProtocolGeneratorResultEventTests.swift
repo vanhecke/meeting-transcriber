@@ -158,13 +158,13 @@
         func testDrainStreamJSONLinesCapturesResultEventAlongsideFragments() {
             var buffer = makeBuffer(
                 [
-                    #"{"type":"content_block_delta","delta":{"type":"text_delta","text":"Hi"}}"#,
+                    FakeClaudeOutput.assistant("Hi"),
                     #"{"type":"result","subtype":"error_max_turns","is_error":true,"errors":["Reached maximum number of turns (50)"]}"#,
                 ],
                 trailingNewline: true,
             )
             var resultEvent: ClaudeCLIProtocolGenerator.ResultEventInfo?
-            let fragments = ClaudeCLIProtocolGenerator.drainStreamJSONLines(buffer: &buffer, resultEvent: &resultEvent)
+            let fragments = ClaudeCLIProtocolGenerator.drainStreamJSONLines(buffer: &buffer, resultEvent: &resultEvent).map(\.text)
             XCTAssertEqual(fragments, ["Hi"])
             XCTAssertEqual(
                 resultEvent,
@@ -220,7 +220,7 @@
             let script = try Self.makeFakeClaudeScript(
                 body: """
                 cat > /dev/null
-                printf '{"type":"content_block_delta","delta":{"type":"text_delta","text":"partial"}}\\n'
+                printf '%s\\n' '\(FakeClaudeOutput.assistant("partial"))'
                 exit 1
                 """,
             )

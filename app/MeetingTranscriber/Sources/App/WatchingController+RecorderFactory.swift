@@ -12,8 +12,8 @@ extension WatchingController {
     /// Build the `recorderFactory` closure for `WatchLoop`. Returns a fresh
     /// `DualSourceRecorder` on each invocation; when live captions are eligible,
     /// the coordinator installs mic + app live sinks that pipe captured buffers to
-    /// the `LiveTranscriptionController`. `async` so the coordinator can await the
-    /// prior recording's stop-time flush before reusing a kept EOU session.
+    /// the `LiveTranscriptionController`. `async` so standalone captions can
+    /// close their capture first; the prior recording's caption flush is not waited for.
     func makeRecorderFactory() -> @MainActor () async -> any RecordingProvider {
         { [weak self, makeRecorder] in
             // Every attempt, including one whose recorder then fails to start.
@@ -31,6 +31,9 @@ extension WatchingController {
                 dualSource.micRawArrayGainStore = self?.settings.micRawArrayGainStore
                 await self?.liveTranscription.attachSinks(to: dualSource)
             }
+            // Last, and without a wait after it: the recorder starts in this same
+            // turn, so no test can begin in between.
+            self?.willOpenDevices()
             return recorder
         }
     }

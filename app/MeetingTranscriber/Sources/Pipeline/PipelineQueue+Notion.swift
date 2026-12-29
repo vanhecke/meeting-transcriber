@@ -19,19 +19,24 @@ package struct NotionExportConfiguration {
 
     static let defaultDeadline = Duration.seconds(600)
 
+    /// Waits for the Keychain, which may ask the user first. The rest is read
+    /// before that, so that it is one state of the settings.
     @MainActor
-    package static func resolve(settings: AppSettings) -> NotionExportResolution {
+    package static func resolve(settings: AppSettings) async -> NotionExportResolution {
         guard settings.notionExportEnabled else { return .disabled }
+        let databaseID = settings.notionDatabaseID
+        guard !databaseID.isEmpty else { return .unconfigured }
+        let skipLocalMarkdown = settings.notionSkipLocalMarkdownOnSuccess
+        let speakerTagsEnabled = settings.notionSpeakerTagsEnabled
         // Trimmed like the client and the Settings notice do: a key of only
         // whitespace is no key, and would otherwise fail every export as a bad token.
-        let key = settings.notionAPIKey.trimmingCharacters(in: .whitespacesAndNewlines)
-        let databaseID = settings.notionDatabaseID
-        guard !key.isEmpty, !databaseID.isEmpty else { return .unconfigured }
+        let key = await (settings.storedNotionKey.read().value ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !key.isEmpty else { return .unconfigured }
         return .ready(Self(
             exporter: NotionClient(apiKey: key, databaseID: databaseID),
             databaseID: databaseID,
-            skipLocalMarkdown: settings.notionSkipLocalMarkdownOnSuccess,
-            speakerTagsEnabled: settings.notionSpeakerTagsEnabled,
+            skipLocalMarkdown: skipLocalMarkdown,
+            speakerTagsEnabled: speakerTagsEnabled,
         ))
     }
 }
@@ -334,8 +339,12 @@ extension PipelineQueue {
 
     @discardableResult
     package func retryNotionExport(id: UUID) async -> Bool {
+        guard canRetryNotionExport(id: id) else { return false }
+        let resolution = await notionExportConfigurationProvider?()
+        // Asked again: another retry may have begun, or the job may be gone,
+        // while the token was read.
         guard canRetryNotionExport(id: id), let job = jobs.first(where: { $0.id == id }) else { return false }
-        guard let configuration = notionExportConfigurationProvider?().configuration else {
+        guard let configuration = resolution?.configuration else {
             addWarning(id: id, Self.notionRetryConfigurationWarning)
             persistNotionExportChange(jobID: id)
             return false
@@ -352,13 +361,16 @@ extension PipelineQueue {
         // transcript survives (the export got it appended under its heading), so
         // a backup without it would swap a page that has the transcript for one
         // that has none.
-        if job.includeFullTranscriptInProtocol == true, !MarkdownToNotionBlocks.hasFullTranscriptHeading(in: markdown) {
+        // With the option off the file is the notes alone; a job from before the
+        // option may have either.
+        let parts = job.includeFullTranscriptInProtocol == false ? nil : MarkdownToNotionBlocks.splitSavedFile(markdown)
+        if job.includeFullTranscriptInProtocol == true, parts == nil {
             addWarning(id: id, Self.notionRetryTranscriptWarning)
             persistNotionExportChange(jobID: id)
             return false
         }
         let succeeded = await exportToNotion(
-            jobID: id, protocolMD: markdown, transcript: nil,
+            jobID: id, protocolMD: parts?.notes ?? markdown, transcript: parts?.transcript,
             speakerNames: job.notionExportSpeakerNames ?? [], configuration: configuration,
         )
         if succeeded {

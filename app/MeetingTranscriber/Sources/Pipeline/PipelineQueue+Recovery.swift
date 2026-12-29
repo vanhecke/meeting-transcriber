@@ -1,5 +1,3 @@
-// swiftlint:disable file_length - at the 600-line cap before `import Core` was added for the
-// module cut; splitting the file is a move, which belongs in a change of its own.
 import Audio
 import Core
 import Foundation
@@ -7,11 +5,9 @@ import os.log
 
 private let logger = Logger(subsystem: AppPaths.logSubsystem, category: "PipelineQueue")
 
-/// Snapshot restore for `PipelineQueue`, split out of `PipelineQueue.swift` so
-/// the primary class body drops under the `type_body_length` lint cap. Orphan
-/// recovery is in `PipelineQueue+OrphanRecovery.swift`. An extension of a
-/// globally `@MainActor`-isolated type inherits that isolation, so the moved
-/// methods need no explicit annotation. Pure move; no behavior change.
+/// Snapshot restore for `PipelineQueue`. Orphan recovery is in
+/// `PipelineQueue+OrphanRecovery.swift`. An extension of a globally
+/// `@MainActor`-isolated type inherits that isolation.
 extension PipelineQueue {
     // MARK: - Adopting the jobs of a replaced queue
 
@@ -36,7 +32,8 @@ extension PipelineQueue {
     /// folder the user navigated away from, and offer the menu an "open" that
     /// reaches into a folder whose security scope died with the old queue.
     /// Failed jobs are kept, because the restore keeps them and a retry is
-    /// what cleans up after them.
+    /// what cleans up after them. Jobs that wait to be started
+    /// (`isHoldingJobs`) are kept and start here.
     package func adoptJobs(of replaced: PipelineQueue) {
         // A write the replaced queue still owes is left to land. Both queues
         // write through the one `PipelineSnapshotStore` for this file, so it
@@ -51,15 +48,24 @@ extension PipelineQueue {
         let handedOver = replaced.handOverRunningNotionExports()
         let recoveredNotionExports = recoverInterruptedNotionExports(in: &adopted, keeping: Set(handedOver.keys))
         discardFinishedJobs(from: &adopted)
-        discardJobsWithMissingAudio(&adopted, interruptedIn: [:])
-        // Discards change the count; interrupted-export normalization is
-        // tracked separately, without comparing every field on PipelineJob.
-        let changed = adopted.count != replaced.jobs.count || recoveredNotionExports
+        // First, since a job that owes only its notes needs no audio.
+        protocolResumeDispositions = replaced.protocolResumeDispositions
+        discardJobsWithMissingAudio(&adopted, interruptedIn: [:], keepingUnstarted: true)
+        // A discard drops a job or, for an upload, ends it; interrupted-export
+        // normalization is tracked separately, without comparing every field
+        // on PipelineJob.
+        let changed = adopted.map(\.state) != replaced.jobs.map(\.state) || recoveredNotionExports
         jobs = adopted
         knownFiles = replaced.knownFiles
+        filesOfUnreadableJobs = replaced.filesOfUnreadableJobs
+        savedJobsAreUnknown = replaced.savedJobsAreUnknown
         for job in jobs where job.state == .done && job.hasPendingNotionExport {
             recordTerminalJob(job)
         }
+        // The caller replaces a queue with a job waiting for names only when
+        // its naming data was out of reach there. This queue may have the
+        // output folder the replaced one could not open.
+        if jobs.contains(where: { $0.state == .speakerNamingPending }) { bringBackNamingData() }
         // Only when this queue's list differs from what the replaced one held.
         // Every rebuild comes through here once the controller has built a queue
         // itself, including each watch start, and writing an unchanged (usually
@@ -67,6 +73,7 @@ extension PipelineQueue {
         if changed { saveSnapshot() }
         // Tasks, so they start after the caller has installed this queue's callbacks.
         resumeHandedOverNotionExports(handedOver)
+        triggerProcessing()
     }
 
     /// Drop finished jobs and let their sidecars go with them.
@@ -114,7 +121,10 @@ extension PipelineQueue {
                 return
             }
             loaded = decoded
+            // The jobs may come from memory while the file is no job list.
+            filesOfUnreadableJobs = (try? PipelineSnapshot.filesOfUnreadableJobs(in: logDir)) ?? []
         } catch {
+            savedJobsAreUnknown = true
             logger.error("Failed to load pipeline snapshot: \(error.logText, privacy: .public)")
             return
         }
@@ -143,6 +153,7 @@ extension PipelineQueue {
         }
 
         discardFinishedJobs(from: &loaded)
+        loaded.removeAll { [gone = jobsFinishedUnderAnotherName(in: loaded)] in gone.contains($0.id) }
 
         // Before the discard rule, which would otherwise drop a job whose
         // relocation finished after its last snapshot write.
@@ -181,33 +192,10 @@ extension PipelineQueue {
             recordTerminalJob(job)
         }
 
-        // Rebuild the session's naming cache from disk for
-        // .speakerNamingPending jobs.
-        let missingNamingDataJobIDs = jobs.compactMap { job -> UUID? in
-            guard job.state == .speakerNamingPending else { return nil }
-            if let slug = job.namingSlug,
-               naming.restore(jobID: job.id, slug: slug, in: sidecarDirsNewestFirst(of: job)) {
-                return nil
-            }
-            logger.warning("Naming data not found for job \(job.id), marking as done")
-            return job.id
-        }
-        // Naming data lost — use the normal transition so terminal handling,
-        // artifact retention, callbacks, and the durable job record stay in
-        // sync with every other completion path. It marks no output for
-        // retention: the speakers were never confirmed, so the transcript is
-        // the unconfirmed draft and the audio stays.
-        for jobID in missingNamingDataJobIDs {
-            updateJobState(id: jobID, to: .done)
-        }
-
-        saveSnapshot()
-        cleanupStalePending()
         logger.info("Restored \(loaded.count) jobs from snapshot")
+        saveSnapshot()
+        bringBackNamingData()
         triggerProcessing()
-        // Restored jobs still waiting for names: the window, or with auto-open
-        // off a notification, since they never make the transition again.
-        announceRestoredSpeakerNaming()
     }
 
     /// What to do with each job that was interrupted mid-run, decided before
@@ -384,8 +372,12 @@ extension PipelineQueue {
     /// ended mid-run. A job that reaches this rule now leaves a record naming
     /// it, whether its audio was deleted, its relocation failed, or its
     /// snapshot predates the job carrying its relocated paths.
+    ///
+    /// `keepingUnstarted` spares a `.waiting` job, which says itself what is
+    /// missing once it runs. Not an upload's: it ends here, with the advice to
+    /// upload the file again.
     private func discardJobsWithMissingAudio(
-        _ loaded: inout [PipelineJob], interruptedIn: [UUID: JobState],
+        _ loaded: inout [PipelineJob], interruptedIn: [UUID: JobState], keepingUnstarted: Bool = false,
     ) {
         let missing = loaded.filter { job in
             // Export-only retries read the complete Markdown backup, and notes
@@ -396,6 +388,7 @@ extension PipelineQueue {
             // A failed upload job deleted its file on purpose
             // (`deleteUploadIfUnused`); its error stays listed like any other.
             if job.state == .error, uploadedAudio(of: job) != nil { return false }
+            if keepingUnstarted, job.state == .waiting, uploadedAudio(of: job) == nil { return false }
             guard let mixPath = job.mixPath else { return false }
             // Exempt, like `.speakerNamingPending`: a job the resume can finish
             // reads its transcript and nothing else, so discarding it for a
@@ -590,7 +583,7 @@ extension PipelineQueue {
     /// Whether a job of this queue other than `job` points at one of `job`'s
     /// audio files, as `files` names them, in a state `holderCounts` accepts.
     /// The one rule behind `audioIsHeldElsewhere` (Retry: a failed job does
-    /// not count), the move of a cancelled job's recording (every job counts,
+    /// not count), the move of a removed job's recording (every job counts,
     /// since a failed one keeps its recording for Retry) and the deletion of an
     /// upload (only a job that may still read it counts); each says which
     /// files and which holders count.

@@ -1,4 +1,5 @@
 import Core
+
 #if !APPSTORE
 
     import Foundation
@@ -29,14 +30,14 @@ import Core
         /// variable ignores it.
         static let disableAutoMemoryVariable = "CLAUDE_CODE_DISABLE_AUTO_MEMORY"
 
-        /// How long `--help` may take before the CLI is treated as one
-        /// without the flag.
+        /// How long `--help` may take before the run goes ahead without its
+        /// answer.
         static let helpProbeTimeoutSeconds: TimeInterval = 10
 
-        /// Binaries seen to accept the flag, keyed by resolved path and name.
-        /// A yes is remembered so that a later `--help` that times out cannot
-        /// start a meeting without the flag; a no is asked again on the next
-        /// run. A run refused the flag drops the yes.
+        /// Binaries whose `--help` listed the flag, keyed by resolved path and
+        /// name. Only a yes is remembered; a no, or no answer, is asked again
+        /// on the next run. A run refused the flag drops the yes, and so does
+        /// a help text read later that does not list it.
         private static let binariesAcceptingNoSessionPersistence = OSAllocatedUnfairLock<Set<String>>(initialState: [])
 
         /// Binaries whose `--help` listed `--safe-mode`, keyed the same way.
@@ -60,6 +61,8 @@ import Core
             /// both remembered yeses, and when the probe could not be read.
             let helpWasRead: Bool
             let safeModeListed: Bool
+            /// What `--help` said about the session flag before the run.
+            let sessionHelp: HelpAnswer
         }
 
         /// Whether this launch skipped `--help`, read it, or could not.
@@ -70,9 +73,11 @@ import Core
         }
 
         /// Executable, arguments and environment for one run. The session
-        /// flag goes in only when `--help` lists it, since a CLI older than
-        /// the flag rejects it; a help text that cannot be read counts as
-        /// no, which keeps the behaviour from before the flag existed.
+        /// flag stays out only when `--help` was read and does not list it,
+        /// since a CLI older than the flag rejects it. When the help cannot
+        /// be read the flag goes in: without it the transcript could stay in
+        /// the CLI's folder, while an old CLI refuses it and gets a second
+        /// run (see `launchWithoutRejectedFlag`).
         /// `--safe-mode` is chosen from the same `--help` text. Only a
         /// remembered yes for each flag skips that probe.
         func launchConfiguration() async -> LaunchConfiguration {
@@ -83,21 +88,29 @@ import Core
                 anthropicAPIKey: anthropicAPIKey,
             )
             let answers = await askHelpFlags(resolvedBin: resolvedBin, environment: environment)
-            if answers.session != .listed, !Task.isCancelled {
+            switch answers.session {
+            case .listed: break
+
+            case .notListed:
                 logger.warning(
-                    "claude_cli_session_persistence_on helpRead=\(answers.session != .unread, privacy: .public) — the CLI keeps this run's session, transcript included",
+                    "claude_cli_session_persistence_on: the CLI does not list the option and keeps this run's session, transcript included",
                 )
+
+            case .unread:
+                if !Task.isCancelled { logger.warning("claude_cli_help_unread: running with the option to keep no session") }
             }
             return makeLaunch(
                 resolvedBin: resolvedBin, environment: environment, answers: answers,
-                noSessionPersistence: answers.session == .listed, safeMode: answers.safeMode == .listed,
+                noSessionPersistence: answers.session != .notListed, safeMode: answers.safeMode == .listed,
             )
         }
 
         /// The launch for one more run after `failed` was refused the flag,
-        /// or nil for none. Drops the remembered yes and asks `--help` again:
-        /// only a help text that was read and does not list the flag earns a
-        /// run without it, with the same executable and environment. A
+        /// or nil for none. Drops the remembered yes and asks `--help` again.
+        /// A run without the flag, with the same executable and environment,
+        /// follows when the help was read and does not list it, or when it
+        /// could be read neither before the run nor now: then the refusal is
+        /// all there is to go by, and an old CLI must still write the notes. A
         /// `--safe-mode` already refused for this protocol is not passed
         /// again, even when the new help lists it.
         func launchWithoutRejectedFlag(
@@ -106,10 +119,11 @@ import Core
             let key = Self.cacheKey(resolvedBin: failed.resolvedBin, claudeBin: claudeBin)
             _ = Self.binariesAcceptingNoSessionPersistence.withLock { $0.remove(key) }
             let answers = await askHelpFlags(resolvedBin: failed.resolvedBin, environment: failed.environment)
+            let retry = answers.session == .notListed || (answers.session == .unread && failed.sessionHelp == .unread)
             logger.warning(
-                "claude_cli_rejected_no_session_persistence help=\(String(describing: answers.session), privacy: .public) retry=\(answers.session == .notListed, privacy: .public)",
+                "claude_cli_rejected_no_session_persistence help=\(String(describing: answers.session), privacy: .public) retry=\(retry, privacy: .public)",
             )
-            guard answers.session == .notListed else { return nil }
+            guard retry else { return nil }
             let keepSafeMode = !safeModeAlreadyRefused && answers.safeMode == .listed
             return makeLaunch(
                 resolvedBin: failed.resolvedBin, environment: failed.environment, answers: answers,
@@ -125,11 +139,12 @@ import Core
         /// `--safe-mode`, or nil for none. Drops the remembered yes and
         /// asks `--help` again: only a help text that was read and does
         /// not list `--safe-mode` earns a run with `noToolsArguments`,
-        /// with the same executable and environment. The session flag
-        /// stays if the failed run had it and it was not already refused
-        /// for this protocol: a CLI older than both flags then refuses
-        /// the session flag on the next run. A help text that still lists
-        /// `--safe-mode`, or that could not be read, earns no second run.
+        /// with the same executable and environment. That help text
+        /// decides about the session flag too, so a CLI older than both
+        /// flags gets neither and needs one more run, not two. A session
+        /// flag already refused for this protocol is not passed again. A
+        /// help text that still lists `--safe-mode`, or that could not be
+        /// read, earns no second run.
         func launchWithoutRejectedSafeMode(
             after failed: LaunchConfiguration, sessionAlreadyRefused: Bool,
         ) async -> LaunchConfiguration? {
@@ -140,8 +155,7 @@ import Core
                 "claude_cli_safe_mode_retry_decision help=\(String(describing: answers.safeMode), privacy: .public) retry=\(answers.safeMode == .notListed, privacy: .public)",
             )
             guard answers.safeMode == .notListed else { return nil }
-            let keepSession = !sessionAlreadyRefused
-                && failed.arguments.contains(Self.noSessionPersistenceFlag)
+            let keepSession = !sessionAlreadyRefused && answers.session != .notListed
             return makeLaunch(
                 resolvedBin: failed.resolvedBin, environment: failed.environment, answers: answers,
                 noSessionPersistence: keepSession, safeMode: false,
@@ -163,6 +177,7 @@ import Core
             return LaunchConfiguration(
                 resolvedBin: resolvedBin, arguments: arguments, environment: environment,
                 helpWasRead: answers.probe == .probed, safeModeListed: answers.safeMode == .listed,
+                sessionHelp: answers.session,
             )
         }
 
@@ -188,7 +203,9 @@ import Core
         }
 
         /// What the CLI's `--help` says about the session flag and
-        /// `--safe-mode`, or a remembered yes. One probe answers both. The
+        /// `--safe-mode`. An answer read now replaces what is remembered,
+        /// a no as well as a yes; when `--help` cannot be read, a
+        /// remembered yes counts. One probe answers both. The
         /// probe is bounded like a run: `helpProbeTimeout` on the
         /// generator's clock, then its termination grace. Only a yes for
         /// both flags skips the probe.
@@ -209,10 +226,14 @@ import Core
                     probe: .unread,
                 )
             }
-            let session: HelpAnswer = Self.helpListsNoSessionPersistence(help) ? .listed : .notListed
+            let sessionListed = Self.helpListsNoSessionPersistence(help)
             let safeModeListed = Self.helpListsSafeMode(help)
-            if session == .listed {
-                _ = Self.binariesAcceptingNoSessionPersistence.withLock { $0.insert(key) }
+            Self.binariesAcceptingNoSessionPersistence.withLock { keys in
+                if sessionListed {
+                    keys.insert(key)
+                } else {
+                    keys.remove(key)
+                }
             }
             Self.binariesListingSafeMode.withLock { keys in
                 if safeModeListed {
@@ -222,7 +243,7 @@ import Core
                 }
             }
             return HelpFlags(
-                session: sessionCached ? .listed : session,
+                session: sessionListed ? .listed : .notListed,
                 safeMode: safeModeListed ? .listed : .notListed,
                 probe: .probed,
             )
@@ -272,8 +293,11 @@ import Core
             help.contains(noSessionPersistenceFlag)
         }
 
-        /// The CLI's `--help` output, or nil when it could not be started or
-        /// did not exit within `helpProbeTimeout`. Runs in a working directory of its
+        /// The CLI's `--help` output, or nil when it could not be started,
+        /// did not exit within `helpProbeTimeout`, failed or printed nothing:
+        /// a help text that is missing an option takes back a remembered yes,
+        /// so one that is no help text must not count. Claude Code prints its
+        /// help to stdout and exits with 0. Runs in a working directory of its
         /// own, like a real run, so the probe neither inherits the app's
         /// directory nor touches the one the real run is about to get.
         ///
@@ -303,7 +327,7 @@ import Core
             let outcome = try? await BoundedProcess(process, terminationGrace: terminationGrace, clock: clock)
                 .run(timeout: helpProbeTimeout)
             try? output.close()
-            guard case .exited = outcome, let data = try? Data(contentsOf: outputFile) else { return nil }
+            guard outcome == .exited(0), let data = try? Data(contentsOf: outputFile), !data.isEmpty else { return nil }
             return String(bytes: data, encoding: .utf8)
         }
 

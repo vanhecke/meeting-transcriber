@@ -94,7 +94,7 @@ final class NamingSessionMockDelegate: SpeakerNamingSessionDelegate {
         isDualSource _: Bool, autoNames _: [String: String], note _: String?, micMuted _: [MicMuteInterval],
     ) -> String? {
         renderedSegmentCounts.append(cachedSegments.count)
-        return nil
+        return "rendered again"
     }
 }
 

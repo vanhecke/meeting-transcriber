@@ -177,6 +177,14 @@
 
             settings.watchCustomApps = ["com.example.callapp", "com.example.other"]
             XCTAssertEqual(try detection()["watchCustomApps"] as? [String], ["com.example.callapp", "com.example.other"])
+
+            XCTAssertEqual(before["watchCustomAppsOff"] as? [String], [])
+            settings.watchCustomAppsOff = ["com.example.paused"]
+            XCTAssertEqual(try detection()["watchCustomAppsOff"] as? [String], ["com.example.paused"])
+
+            XCTAssertEqual(before["askBeforeRecordingApps"] as? [String], [])
+            settings.askBeforeRecordingApps = ["WhatsApp"]
+            XCTAssertEqual(try detection()["askBeforeRecordingApps"] as? [String], ["WhatsApp"])
         }
 
         func test_snapshot_cohereSettingsAreMirroredAsStored() {
@@ -363,6 +371,8 @@
                 "detection.watchWhatsApp", "detection.watchSlack", "detection.watchDiscord",
                 "detection.watchBrowserMeetings",
                 "detection.watchCustomApps",
+                "detection.watchCustomAppsOff",
+                "detection.askBeforeRecordingApps",
                 "detection.autoWatch", "detection.pollIntervalSeconds",
                 "recording.endGraceSeconds", "recording.noMic", "recording.recordOnly",
                 "recording.micDeviceUID", "recording.micName",

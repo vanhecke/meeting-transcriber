@@ -16,8 +16,12 @@ package enum PermissionStatus: Equatable {
     case denied
     case broken
     case notDetermined
-    /// This build cannot use the permission at all, so there is nothing for
-    /// the user to grant: no problem, no badge, no notification, no Settings row.
+    /// Allowed, and the Mac has no input device to open: nothing about the
+    /// permission is wrong.
+    case noInputDevice
+    /// This build, or with `limited(to:)` these settings, do not use the
+    /// permission, so there is nothing for the user to grant: no problem, no
+    /// badge, no notification.
     case notApplicable
 }
 
@@ -26,13 +30,14 @@ package enum PermissionProblem: Equatable {
     case screenRecordingBroken
     case microphoneDenied
     case microphoneBroken
+    case microphoneMissing
     case accessibilityDenied
     case accessibilityBroken
 
     var permissionName: String {
         switch self {
         case .screenRecordingDenied, .screenRecordingBroken: "Screen Recording"
-        case .microphoneDenied, .microphoneBroken: "Microphone"
+        case .microphoneDenied, .microphoneBroken, .microphoneMissing: "Microphone"
         case .accessibilityDenied, .accessibilityBroken: "Accessibility"
         }
     }
@@ -40,14 +45,8 @@ package enum PermissionProblem: Equatable {
     var isBroken: Bool {
         switch self {
         case .screenRecordingBroken, .microphoneBroken, .accessibilityBroken: true
-        case .screenRecordingDenied, .microphoneDenied, .accessibilityDenied: false
+        case .screenRecordingDenied, .microphoneDenied, .microphoneMissing, .accessibilityDenied: false
         }
-    }
-
-    var description: String {
-        isBroken
-            ? "\(permissionName) looks enabled but isn't working — toggle it off and on in System Settings"
-            : "\(permissionName) permission denied"
     }
 
     /// Compact, PII-free token for `os_log` (safe to log with `privacy: .public`):
@@ -55,18 +54,19 @@ package enum PermissionProblem: Equatable {
     var logToken: String {
         let key = switch self {
         case .screenRecordingDenied, .screenRecordingBroken: "screen-recording"
-        case .microphoneDenied, .microphoneBroken: "microphone"
+        case .microphoneDenied, .microphoneBroken, .microphoneMissing: "microphone"
         case .accessibilityDenied, .accessibilityBroken: "accessibility"
         }
+        if self == .microphoneMissing { return "\(key)=no-input-device" }
         return "\(key)=\(isBroken ? "broken" : "denied")"
     }
 
     /// Whether this problem has to stop a recording from starting, as opposed to
-    /// only degrading a side feature. The rule is one sentence: a grant blocks
-    /// exactly the recordings that open the channel it gates. An app-only
-    /// recording opens no mic file at all (`DualSourceRecorder.start`), so the
-    /// microphone grant it never asks for cannot block it; a microphone-only
-    /// recording opens no process tap, so Screen Recording cannot block it.
+    /// only degrading a side feature. A microphone grant blocks exactly the
+    /// recordings that open the microphone: an app-only one opens no mic file at
+    /// all (`DualSourceRecorder.start`). Screen Recording blocks only the
+    /// recordings that would hold nothing if the tap is not allowed to hear the
+    /// app, see below.
     ///
     /// Accessibility never blocks: its only consumer is `ParticipantReader` (Teams
     /// participant names, read in `handleMeeting`), which a recording does not need.
@@ -77,22 +77,18 @@ package enum PermissionProblem: Equatable {
     /// test. (Mute handling is sample-level in `AudioMixer` and level-based in
     /// `ChannelHealthController`; neither touches Accessibility.)
     ///
-    /// Screen Recording keeps blocking every recording that taps a process, even
-    /// though it is only *one* of two sufficient grants for the app-audio tap, the
-    /// other being the `NSAudioCaptureUsageDescription` "Audio Recording" grant.
-    /// That one has no preflight API and is not modelled here, so a denied Screen
-    /// Recording cannot be told apart from a tap that will silently capture
-    /// nothing. Someone who clicked "Record App..." is sitting in front of the
-    /// machine and can act on a refusal, so the interactive path errs towards
-    /// refusing, trading an over-block (Audio Recording granted, Screen Recording
-    /// denied) for never handing back a silent file. The auto-detected path does
-    /// not weigh this differently, it does not weigh it at all: `handleMeeting`
-    /// starts the recorder with no permission check of any kind.
-    ///
-    /// That trade only makes sense while a tap is involved. A microphone-only
-    /// recording (issue #633) has no tap to be silently starved, so extending the
-    /// over-block to it would refuse the one capture path that works without the
-    /// grant, on exactly the machines where the grant is missing.
+    /// Screen Recording is only *one* of two sufficient grants for the app-audio
+    /// tap, the other being the `NSAudioCaptureUsageDescription` "Audio
+    /// Recording" grant. That one has no preflight API, so a tap that will
+    /// capture nothing but zeros cannot be told from a working one before it
+    /// runs. With a microphone the recording starts anyway: it holds the user's
+    /// side in any case, and an app track of zeros is reported while it runs and
+    /// on the finished job. Without one it would be a silent file, and whoever
+    /// clicked "Record App..." can act on a refusal, so that one is refused, until
+    /// a recording has shown that the tap hears apps without Screen Recording
+    /// (`appAudioWasHeard`, see `AppAudioHeardStore`). The auto-detected path
+    /// does not weigh this at all: `handleMeeting` starts the recorder with no
+    /// permission check of any kind.
     ///
     /// The switch is exhaustive on purpose, but it guards less than it looks like.
     /// Once a permission has `PermissionProblem` cases, every classification over
@@ -101,10 +97,10 @@ package enum PermissionProblem: Equatable {
     /// `HealthCheckResult` compiles with no case at all and is then silently
     /// unreported and non-blocking. Adding a permission means editing `problems`
     /// too, and nothing but this sentence says so.
-    func blocksRecording(for source: RecordingSource) -> Bool {
+    func blocksRecording(for source: RecordingSource, appAudioWasHeard: Bool = false) -> Bool {
         switch self {
-        case .screenRecordingDenied, .screenRecordingBroken: source.capturesAppAudio
-        case .microphoneDenied, .microphoneBroken: source.capturesMicrophone
+        case .screenRecordingDenied, .screenRecordingBroken: !source.capturesMicrophone && !appAudioWasHeard
+        case .microphoneDenied, .microphoneBroken, .microphoneMissing: source.capturesMicrophone
         case .accessibilityDenied, .accessibilityBroken: false
         }
     }
@@ -130,22 +126,28 @@ package struct HealthCheckResult: Equatable {
         Self(screenRecording: screenRecording, microphone: status, accessibility: accessibility)
     }
 
+    /// The same result with a newer verdict on Screen Recording.
+    package func withScreenRecording(_ status: PermissionStatus) -> Self {
+        Self(screenRecording: status, microphone: microphone, accessibility: accessibility)
+    }
+
     package var problems: [PermissionProblem] {
         var result: [PermissionProblem] = []
         switch screenRecording {
         case .denied: result.append(.screenRecordingDenied)
         case .broken: result.append(.screenRecordingBroken)
-        case .healthy, .notDetermined, .notApplicable: break
+        case .healthy, .notDetermined, .noInputDevice, .notApplicable: break
         }
         switch microphone {
         case .denied: result.append(.microphoneDenied)
         case .broken: result.append(.microphoneBroken)
+        case .noInputDevice: result.append(.microphoneMissing)
         case .healthy, .notDetermined, .notApplicable: break
         }
         switch accessibility {
         case .denied: result.append(.accessibilityDenied)
         case .broken: result.append(.accessibilityBroken)
-        case .healthy, .notDetermined, .notApplicable: break
+        case .healthy, .notDetermined, .noInputDevice, .notApplicable: break
         }
         return result
     }
@@ -162,8 +164,8 @@ package struct HealthCheckResult: Equatable {
     /// their verdict: a denied optional permission is reported by one and ignored
     /// by the other, which is the whole point and also means the badge still calls
     /// it an error while a recording proceeds.
-    package func recordingBlockers(for source: RecordingSource) -> [PermissionProblem] {
-        problems.filter { $0.blocksRecording(for: source) }
+    package func recordingBlockers(for source: RecordingSource, appAudioWasHeard: Bool = false) -> [PermissionProblem] {
+        problems.filter { $0.blocksRecording(for: source, appAudioWasHeard: appAudioWasHeard) }
     }
 
     /// Why a recording must be refused, or nil when nothing blocks it. Names only
@@ -172,14 +174,26 @@ package struct HealthCheckResult: Equatable {
     ///
     /// One call rather than a separate predicate and message, so a caller cannot
     /// ask the two with different arguments and refuse with an empty reason.
-    func recordingRefusalReason(for source: RecordingSource) -> String? {
-        let blockers = recordingBlockers(for: source)
+    func recordingRefusalReason(for source: RecordingSource, appAudioWasHeard: Bool = false) -> String? {
+        let blockers = recordingBlockers(for: source, appAudioWasHeard: appAudioWasHeard)
         guard !blockers.isEmpty else { return nil }
-        return blockers.map(\.description).joined(separator: "\n")
+        return blockers.map { $0.refusal(of: source) }.joined(separator: "\n")
     }
 
+    /// The same as the error a start is refused with. A Mac without a microphone
+    /// is told apart: no permission is missing there.
+    func recordingRefusal(for source: RecordingSource, appAudioWasHeard: Bool = false) -> RecorderError? {
+        guard let reason = recordingRefusalReason(for: source, appAudioWasHeard: appAudioWasHeard) else { return nil }
+        return recordingBlockers(for: source, appAudioWasHeard: appAudioWasHeard) == [.microphoneMissing]
+            ? .microphoneMissing(reason)
+            : .permissionDenied(reason)
+    }
+
+    /// What the title is about first: an optional permission that is merely off
+    /// comes after what is wrong.
     package var notificationBody: String {
-        problems.map(\.description).joined(separator: "\n")
+        (problems.filter { !$0.isOptionalAndOff } + problems.filter(\.isOptionalAndOff))
+            .map(\.description).joined(separator: "\n")
     }
 
     /// Comma-joined `logToken`s, safe to log with `privacy: .public`: it names only
@@ -226,7 +240,7 @@ package enum PermissionHealthCheck {
         }
     }
 
-    static func checkScreenRecordingLive() -> PermissionStatus {
+    package static func checkScreenRecordingLive() -> PermissionStatus {
         // CGPreflightScreenCaptureAccess does NOT trigger the TCC prompt — it only reports status.
         let systemAllowed = CGPreflightScreenCaptureAccess()
 
@@ -353,11 +367,16 @@ package enum PermissionHealthCheck {
         return (snapshot(), elapsedMs)
     }
 
+    /// Whether macOS names a default input. Opens nothing.
+    package static func inputDeviceExists() -> Bool {
+        AVCaptureDevice.default(for: .audio) != nil
+    }
+
     static func checkMicrophoneLive(
         probeIfAuthorized: Bool,
         authorizationStatus status: AVAuthorizationStatus = AVCaptureDevice.authorizationStatus(for: .audio),
         lastAnswered: OSAllocatedUnfairLock<PermissionStatus?> = lastAnsweredMicrophoneVerdict,
-        hasInputDevice: @Sendable () -> Bool = { AVCaptureDevice.default(for: .audio) != nil },
+        hasInputDevice: @Sendable () -> Bool = { inputDeviceExists() },
         probe: @Sendable () async -> MicProbeOutcome = { await probeMicrophone() },
     ) async -> PermissionStatus {
         if status != .authorized {
@@ -378,8 +397,11 @@ package enum PermissionHealthCheck {
             lastAnswered: lastAnswered.withLock { $0 },
         )
         if case .answered = outcome { lastAnswered.withLock { $0 = r } }
-        debugLog("checkMicrophoneLive: authStatus=authorized probe=\(outcome) → \(r)")
-        return r
+        // Looked at only now and not stored: a device can come at any time, and
+        // without one the switch in System Settings changes nothing.
+        let shown = r == .broken && !hasInputDevice() ? .noInputDevice : r
+        debugLog("checkMicrophoneLive: authStatus=authorized probe=\(outcome) → \(shown)")
+        return shown
     }
 
     // MARK: - Accessibility (pure, testable)

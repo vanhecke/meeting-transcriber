@@ -1,4 +1,5 @@
 @testable import Audio
+@testable import Core
 @testable import MeetingTranscriber
 @testable import Pipeline
 import XCTest
@@ -36,7 +37,7 @@ final class RecordOnlyWriteTests: XCTestCase {
 
     private func makeWrite(_ fixture: Fixture, transfer: @escaping RecordOnlyWrite.Transfer) -> RecordOnlyWrite {
         RecordOnlyWrite(
-            title: "Standup", appName: "Teams", recording: fixture.recording, trigger: .manual,
+            title: MeetingTitle(text: "Standup", origin: .meeting), appName: "Teams", recording: fixture.recording, trigger: .manual,
             participants: [], destination: .unscoped(fixture.output), transfer: transfer,
         )
     }
@@ -58,13 +59,29 @@ final class RecordOnlyWriteTests: XCTestCase {
             .sorted()
     }
 
+    /// The recorder's own sidecar names the meeting, and nothing else would
+    /// take it out of staging. It goes with the recording it describes.
+    func testTheStagingSidecarGoesOnceTheRecordingIsWritten() throws {
+        let fixture = try makeFixture()
+        let staged = try XCTUnwrap(RecordingSidecar.recordingSidecarURL(besideMix: fixture.recording.mixPath))
+        RecordingContext(title: MeetingTitle(text: "Standup", origin: .meeting), appName: "Teams", trigger: .manual)
+            .writeSidecar(for: fixture.recording)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: staged.path), "test premise")
+
+        XCTAssertThrowsError(try makeWrite(fixture) { _, _ in throw CocoaError(.fileWriteOutOfSpace) }.perform())
+        XCTAssertTrue(FileManager.default.fileExists(atPath: staged.path), "a write that failed took the title along")
+
+        try makeWrite(fixture, transfer: RecordOnlyWrite.linkOrCopy).perform()
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: fixture.staging.path), [])
+    }
+
     /// The names the write chose, also where an earlier recording took the stem.
     func testItNamesTheFilesItCommitted() throws {
         let fixture = try makeFixture()
         let first = try makeWrite(fixture, transfer: RecordOnlyWrite.linkOrCopy).perform().output
         let again = try makeFixture()
         let second = try RecordOnlyWrite(
-            title: "Standup", appName: "Teams", recording: again.recording, trigger: .manual,
+            title: MeetingTitle(text: "Standup", origin: .meeting), appName: "Teams", recording: again.recording, trigger: .manual,
             participants: [], destination: .unscoped(fixture.output), transfer: RecordOnlyWrite.linkOrCopy,
         ).perform().output
 
@@ -78,6 +95,7 @@ final class RecordOnlyWriteTests: XCTestCase {
             let decoder = JSONDecoder()
             decoder.dateDecodingStrategy = .iso8601
             let sidecar = try decoder.decode(RecordingSidecar.self, from: Data(contentsOf: output.sidecar))
+            XCTAssertEqual(sidecar.titleOrigin, .meeting)
             XCTAssertEqual(
                 [sidecar.files.mix, sidecar.files.app, sidecar.files.mic],
                 [output.mix, output.app, output.mic].map { $0?.lastPathComponent },
@@ -91,7 +109,7 @@ final class RecordOnlyWriteTests: XCTestCase {
         let link = fixture.staging.appendingPathComponent("link")
         try FileManager.default.createSymbolicLink(at: link, withDestinationURL: fixture.output)
         let output = try RecordOnlyWrite(
-            title: "Standup", appName: "Teams", recording: fixture.recording, trigger: .manual,
+            title: MeetingTitle(text: "Standup", origin: .meeting), appName: "Teams", recording: fixture.recording, trigger: .manual,
             participants: [], destination: .unscoped(link), transfer: RecordOnlyWrite.linkOrCopy,
         ).perform().output
 
@@ -107,7 +125,7 @@ final class RecordOnlyWriteTests: XCTestCase {
             recordingStartDate: Date(), recordingStopDate: Date(),
         )
         let output = try RecordOnlyWrite(
-            title: "Standup", appName: "Teams", recording: recording, trigger: .manual,
+            title: MeetingTitle(text: "Standup", origin: .meeting), appName: "Teams", recording: recording, trigger: .manual,
             participants: [], destination: .unscoped(fixture.output), transfer: RecordOnlyWrite.linkOrCopy,
         ).perform().output
 

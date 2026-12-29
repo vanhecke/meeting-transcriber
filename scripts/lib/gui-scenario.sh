@@ -34,20 +34,23 @@ step() { printf '\n== %s [+%ss]\n' "$*" "$SECONDS"; }
 pass() { printf 'PASS %s\n' "$*"; }
 fail() { printf 'FAIL %s\n' "$*"; FAILS=$((FAILS + 1)); }
 
-# The token is re-read per call: the app writes a new one at every server start.
+# curl with the app's bearer token. Re-read per call: the app writes a new one at
+# every server start. The header comes from a pipe, so the token is not in
+# curl's arguments, which the process list shows.
+rpc_curl() { curl -H @<(printf 'Authorization: Bearer %s\n' "$(cat "$TOKEN_FILE" 2>/dev/null)") "$@"; }
 rpc() {
     local method="$1" path="$2"
-    curl -s -m 10 -X "$method" -H "Authorization: Bearer $(cat "$TOKEN_FILE" 2>/dev/null)" "$BASE$path"
+    rpc_curl -s -m 10 -X "$method" "$BASE$path"
 }
 # rpc_json METHOD PATH BODY: the same with a JSON body (the /v1 control routes).
 rpc_json() {
-    curl -s -m 30 -X "$1" -H "Authorization: Bearer $(cat "$TOKEN_FILE" 2>/dev/null)" \
+    rpc_curl -s -m 30 -X "$1" \
         -H "Content-Type: application/json" -d "$3" "$BASE$2"
 }
 # rpc_json_status METHOD PATH BODY OUT: the same, the response body into OUT
 # and the HTTP status printed, for a check on a refusal's code.
 rpc_json_status() {
-    curl -s -m 30 -o "$4" -w '%{http_code}' -X "$1" -H "Authorization: Bearer $(cat "$TOKEN_FILE" 2>/dev/null)" \
+    rpc_curl -s -m 30 -o "$4" -w '%{http_code}' -X "$1" \
         -H "Content-Type: application/json" -d "$3" "$BASE$2"
 }
 state() { rpc GET /state; }
@@ -94,6 +97,25 @@ await_pred() {
 }
 
 rpc_healthy() { [ "$(rpc GET /healthz)" = "ok" ]; }
+
+# Opens the menu of the picker LOC locates (an array of locator arguments the
+# scenario sets) and waits for ITEM in it. A press that lands while the tab is
+# still being laid out can open nothing (seen once on the pane of the notes
+# settings), so the press is repeated, up to three times, until the item is there.
+open_menu_for() {
+    local item="$1" try
+    for try in 1 2 3; do
+        gd press "${LOC[@]}" >/dev/null
+        gd wait-element --title "$item" --role AXMenuItem --window settings --timeout 3 >/dev/null && return 0
+        echo "  no menu item '$item' after press $try"
+    done
+    return 1
+}
+# choose_in_menu ITEM: picks ITEM in that menu and waits until the picker shows it.
+choose_in_menu() {
+    open_menu_for "$1" && gd press --title "$1" --role AXMenuItem --window settings >/dev/null \
+        && gd wait-value "${LOC[@]}" --value "$1" --timeout 5 >/dev/null
+}
 
 # A mark is now twice: whole epoch seconds, so a read asks the route for no
 # more than the seconds since the mark (it walks the store for all of them),

@@ -1,5 +1,7 @@
 @testable import Audio
 import AudioTapLib
+@testable import Core
+import FluidAudio
 @testable import MeetingTranscriber
 @testable import Pipeline
 @testable import SpeechProcessing
@@ -28,7 +30,9 @@ final class MicMutePipelineIntegrationTests: XCTestCase {
         return url
     }
 
-    private func run(_ job: PipelineJob, engine: MockEngine) async throws -> (job: PipelineJob?, transcript: String?) {
+    private func run(
+        _ job: PipelineJob, engine: any TranscribingEngine, rules: String = "",
+    ) async throws -> (job: PipelineJob?, transcript: String?) {
         let queue = PipelineQueue(
             engine: engine,
             diarizationFactory: { MockDiarization() },
@@ -38,6 +42,8 @@ final class MicMutePipelineIntegrationTests: XCTestCase {
             stagingDir: tmpDir.appendingPathComponent("staging"),
             diarizeEnabled: false,
             echoDedupEnabled: switchedOff,
+            terminologyNormalizer: { TerminologyNormalizer(rulesText: rules) },
+            stageTimingLog: nil,
         )
         queue.enqueue(job)
         await queue.processNext()
@@ -87,6 +93,38 @@ final class MicMutePipelineIntegrationTests: XCTestCase {
         let transcript = try XCTUnwrap(result.transcript)
 
         XCTAssertTrue(transcript.contains("straddling"))
+    }
+
+    /// Parakeet ends a sentence only at a period. One that began before a long
+    /// mute and went on after it must not become a segment that is mostly mute,
+    /// or both spoken parts go with it.
+    func testWordsOnBothSidesOfALongMuteStayInOrder() async throws {
+        func result(_ words: [(String, Double)]) -> ASRResult {
+            ASRResult(
+                text: words.map(\.0).joined(), confidence: 1, duration: 45, processingTime: 0,
+                tokenTimings: words.map { TokenTiming(token: $0.0, tokenId: 0, startTime: $0.1, endTime: $0.1 + 0.3, confidence: 1) },
+            )
+        }
+        let engine = ParakeetEngine()
+        engine.installTranscriptionForTesting(
+            file: { url, _ in
+                url.lastPathComponent.hasSuffix("app_16k.wav")
+                    ? result([(" That", 20), (" is", 20.3), (" the", 20.6), (" plan.", 20.9)])
+                    : result([(" Yes,", 5), (" so", 5.3), (" I", 5.6), (" exactly,", 41), (" I", 41.3), (" agree.", 41.6)])
+            },
+            samples: { _ in result([]) },
+        )
+        let job = try PipelineJob(
+            meetingTitle: "m", appName: "File", mixPath: nil,
+            appPath: track("a.wav", seconds: 45), micPath: track("b.wav", seconds: 45), micDelay: 0,
+            micMuteIntervals: [MicMuteInterval(start: 10, end: 40)],
+        )
+        let finished = try await run(job, engine: engine)
+        let transcript = try XCTUnwrap(finished.transcript)
+
+        XCTAssertEqual(transcript.split(separator: "\n").map { $0.drop { $0 != "]" }.dropFirst(2) }.filter { !$0.isEmpty }, [
+            "Me: Yes, so I", "Remote: That is the plan.", "Me: exactly, I agree.",
+        ])
     }
 
     /// What a recording that crashed with the mic muted leaves in `folder`: a
@@ -267,5 +305,26 @@ final class MicMutePipelineIntegrationTests: XCTestCase {
         XCTAssertTrue(transcript.contains("kept"))
         XCTAssertFalse(transcript.contains("invented"))
         XCTAssertTrue(transcript.contains("[Mic muted 00:10–00:20]"))
+    }
+
+    /// Spelling rules join a phrase cut between two segments. They run on what
+    /// is left after the mutes, so no word invented on silence moves into a
+    /// segment that stays.
+    func testASpellingRuleDoesNotReachIntoAMutedSegment() async throws {
+        let engine = MockEngine()
+        engine.segmentsToReturn = [
+            TimestampedSegment(start: 0, end: 10, text: "we use north"),
+            TimestampedSegment(start: 10, end: 14, text: "star invented"),
+        ]
+        let job = try PipelineJob(
+            meetingTitle: "m", appName: "Microphone", mixPath: track("mic.wav"),
+            appPath: nil, micPath: nil, micDelay: 0,
+            micMuteIntervals: [MicMuteInterval(start: 10, end: 20)],
+        )
+        let result = try await run(job, engine: engine, rules: "Northstar => north star")
+        let transcript = try XCTUnwrap(result.transcript)
+
+        XCTAssertTrue(transcript.contains("we use north\n"), transcript)
+        XCTAssertFalse(transcript.contains("Northstar"), transcript)
     }
 }

@@ -43,7 +43,8 @@ struct SpeakerNamingView: View { // swiftlint:disable:this type_body_length
     private(set) var notice: String?
 
     /// Window after the dialog appears (or after Re-run produces a fresh `data.revision`)
-    /// during which Confirm and Skip remain disabled. Prevents accidental confirms from
+    /// during which Confirm and Skip remain disabled. Plain Return has a rule of its own on top
+    /// (`NamingReturnKeyGate`). Prevents accidental confirms from
     /// stray Enter/Escape keystrokes that leak from another app's focus when
     /// `bringWindowToFront` steals focus mid-keystroke. Historical pipeline_log data
     /// shows ~19% of speaker-naming sessions exiting within 2-3 s — an isolated cluster
@@ -52,12 +53,26 @@ struct SpeakerNamingView: View { // swiftlint:disable:this type_body_length
 
     let gracePeriod: TimeInterval
 
+    /// See `fittingLimitedHeight()`.
+    private var fitsLimitedHeight = false
+
     /// Reads the WAV a play button plays from the files and spans to try, best
     /// first. Replaced only by the tests that check which file and span a
     /// button asks for; it runs off the main thread.
     var sampleLoader: @Sendable ([PipelineQueue.SpeakerNamingData.SampleSource]) -> Data? = { sources in
         Self.sampleWAVData(from: sources)
     }
+
+    /// Tells VoiceOver. Replaced only by tests.
+    var announce: (String) -> Void = { AccessibilityNotification.Announcement($0).post() }
+
+    /// Whether the user opened the window themselves (voice enrollment), so it
+    /// took the focus from nobody. Plain Return then needs a name, not a click.
+    private(set) var openedByUser = false
+
+    static let returnHint = "Press Command-Return to confirm."
+    /// Command-Return would confirm with no name too, which enrolls nobody.
+    static let nameHint = "Enter a name to confirm."
 
     init(
         data: PipelineQueue.SpeakerNamingData,
@@ -66,6 +81,7 @@ struct SpeakerNamingView: View { // swiftlint:disable:this type_body_length
         fixedRerunMode: DiarizerMode? = nil,
         pendingJobCount: Int = 1,
         gracePeriod: TimeInterval = Self.defaultKeyboardGracePeriod,
+        openedByUser: Bool = false,
         onDismissRequest: (() -> Void)? = nil,
         onComplete: @escaping (PipelineQueue.SpeakerNamingResult) -> Void,
     ) {
@@ -82,6 +98,7 @@ struct SpeakerNamingView: View { // swiftlint:disable:this type_body_length
                 return nil
             },
         )
+        self.openedByUser = openedByUser
     }
 
     /// For a host that can refuse an answer: `onAnswer` returns the reason, and
@@ -175,6 +192,8 @@ struct SpeakerNamingView: View { // swiftlint:disable:this type_body_length
     }
 
     @State private var keyboardGracePeriodActive: Bool = true
+    /// Whether plain Return confirms or only says how to.
+    @State private var returnKeyGate = NamingReturnKeyGate()
     /// Everything the user changes in the dialog: the name per label, which
     /// rows are expanded and the re-run range. A reference type held in `@State`, so a write
     /// is observable from outside the view (see `SpeakerNamingRowState`).
@@ -201,6 +220,24 @@ struct SpeakerNamingView: View { // swiftlint:disable:this type_body_length
     /// ideal width, raises the window's minimum above it (issue #1056).
     static let minWidth: CGFloat = 400
     static let maxWidth: CGFloat = 900
+
+    /// About one speaker row: what is left of the list in a small sheet.
+    private static let minListHeight: CGFloat = 90
+
+    private var listHeight: CGFloat {
+        min(CGFloat(speakers.count) * 120, 500)
+    }
+
+    /// For a host that may give the dialog less height than it asks for: the
+    /// speaker list then shrinks and scrolls. macOS keeps a sheet within the
+    /// window it hangs from, and with the list at its full height the title and
+    /// the buttons were cut off. The naming window has no such limit and keeps
+    /// the full height, so it grows with a meeting of more speakers.
+    func fittingLimitedHeight() -> Self {
+        var view = self
+        view.fitsLimitedHeight = true
+        return view
+    }
 
     private var speakers: [(label: String, autoName: String?, speakingTime: Double)] {
         Self.computeSpeakers(from: data)
@@ -316,7 +353,10 @@ struct SpeakerNamingView: View { // swiftlint:disable:this type_body_length
                     }
                 }
             }
-            .frame(height: min(CGFloat(speakers.count) * 120, 500))
+            .frame(
+                minHeight: fitsLimitedHeight ? Self.minListHeight : listHeight,
+                idealHeight: listHeight, maxHeight: listHeight,
+            )
 
             Divider()
 
@@ -327,6 +367,12 @@ struct SpeakerNamingView: View { // swiftlint:disable:this type_body_length
                     .font(.caption)
                     .foregroundStyle(.red)
                     .accessibilityIdentifier(A11yID.namingRefusalMessage)
+            }
+            if returnKeyGate.showsHint, !(openedByUser && hasName) {
+                Text(returnHint)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .accessibilityIdentifier(A11yID.namingReturnHint)
             }
 
             HStack(spacing: 12) {
@@ -346,7 +392,8 @@ struct SpeakerNamingView: View { // swiftlint:disable:this type_body_length
                 Button("Confirm") {
                     confirm()
                 }
-                .keyboardShortcut(.return)
+                // Command-Return. Plain Return is `returnPressed`.
+                .keyboardShortcut(.return, modifiers: .command)
                 .buttonStyle(.borderedProminent)
                 .disabled(keyboardGracePeriodActive)
                 .accessibilityIdentifier(A11yID.confirmButton)
@@ -356,6 +403,16 @@ struct SpeakerNamingView: View { // swiftlint:disable:this type_body_length
             escapeDismissShortcut
         }
         .padding()
+        .background(NamingInputMonitor { input in
+            switch input {
+            case .returnKey: returnPressed()
+
+            // One during the lock can be aimed at the window that was there before.
+            case .click: if !keyboardGracePeriodActive { returnKeyGate.clicked() }
+
+            case .focusLost: returnKeyGate.focusLost()
+            }
+        })
         .frame(maxWidth: Self.maxWidth, maxHeight: 700)
         .modifier(WidthFloor(width: Self.minWidth))
         .id(data.meetingTitle)
@@ -433,6 +490,7 @@ struct SpeakerNamingView: View { // swiftlint:disable:this type_body_length
     /// byte-equal `mapping`, and comparing that would swallow the reset.
     private func resetForCurrentPresentation() {
         answerGate.reset()
+        returnKeyGate = NamingReturnKeyGate()
         // Re-seed `rerunMode` from the prop so cross-job dialog switches
         // (same view identity, different data) start with the correct
         // picker selection instead of inheriting the previous job's mode.
@@ -625,7 +683,12 @@ struct SpeakerNamingView: View { // swiftlint:disable:this type_body_length
             .accessibilityIdentifier(identifier)
     }
 
-    /// Play the longest temporally-pure segment of a speaker from the audio file.
+    /// Longest sample a play button plays, in seconds. Enough to recognize a
+    /// voice (a judgement, not measured); a segment has no upper bound, and a
+    /// monologue used to be read and played in full.
+    private static let maxSampleDuration: TimeInterval = 15
+
+    /// Play the start of a speaker's longest temporally-pure segment from the audio file.
     private func playSpeakerSnippet(label: String) {
         // Stop if already playing this speaker
         if playingLabel == label {
@@ -638,7 +701,9 @@ struct SpeakerNamingView: View { // swiftlint:disable:this type_body_length
         // Pick the longest pure segment to avoid cross-voice contamination,
         // and play it from the speaker's own track where there is one.
         guard let chosen = Self.selectSampleSegment(for: label, in: data.segments) else { return }
-        let sources = data.sampleSources(for: chosen)
+        let sources = data.sampleSources(for: .init(
+            start: chosen.start, end: min(chosen.end, chosen.start + Self.maxSampleDuration), speaker: chosen.speaker,
+        ))
         let loadSample = sampleLoader
 
         // Perform file I/O off the main thread
@@ -684,8 +749,32 @@ struct SpeakerNamingView: View { // swiftlint:disable:this type_body_length
 
     private func confirm() {
         player?.stop()
-        let mapping = Self.buildSpeakerMapping(speakers: speakers, names: rows.names)
-        answer(.confirmed(mapping))
+        answer(.confirmed(currentMapping))
+    }
+
+    /// What a confirm would answer now.
+    private var currentMapping: [String: String] {
+        Self.buildSpeakerMapping(speakers: speakers, names: rows.names)
+    }
+
+    /// Whether a confirm would name anybody. A label as its own name is a
+    /// declined suggestion.
+    private var hasName: Bool {
+        currentMapping.contains { $0.key != $0.value }
+    }
+
+    private var returnHint: String {
+        openedByUser ? Self.nameHint : Self.returnHint
+    }
+
+    /// Plain Return, wherever the focus is in the dialog.
+    private func returnPressed() {
+        let confirms = if openedByUser {
+            returnKeyGate.returnPressedInOwnWindow(hasName: hasName)
+        } else {
+            returnKeyGate.returnPressed(locked: keyboardGracePeriodActive)
+        }
+        if confirms { confirm() } else { announce(returnHint) }
     }
 
     /// Hand an answer over at most once per job (`NamingAnswerGate`).
@@ -808,16 +897,22 @@ struct SpeakerNamingView: View { // swiftlint:disable:this type_body_length
     }
 
     /// Builds the speaker label → user-entered name mapping, skipping empty names
-    /// and speakers with no entry in `names`.
+    /// and speakers with no entry in `names`. An emptied field that had a
+    /// suggestion is not skipped: a label left out keeps its suggested name
+    /// (the same contract as `POST /v1/jobs/<id>/naming`), so the label is
+    /// mapped to itself, which declines it.
     static func buildSpeakerMapping(
         speakers: [(label: String, autoName: String?, speakingTime: Double)],
         names: [String: String],
     ) -> [String: String] {
         var mapping: [String: String] = [:]
         for speaker in speakers {
-            let name = (names[speaker.label] ?? "").trimmingCharacters(in: .whitespaces)
+            guard let entry = names[speaker.label] else { continue }
+            let name = entry.trimmingCharacters(in: .whitespaces)
             if !name.isEmpty {
                 mapping[speaker.label] = name
+            } else if speaker.autoName != nil {
+                mapping[speaker.label] = speaker.label
             }
         }
         return mapping

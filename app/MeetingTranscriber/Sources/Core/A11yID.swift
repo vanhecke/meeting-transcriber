@@ -18,12 +18,37 @@ import Foundation
 /// the pre-existing identifiers); don't "tidy" or otherwise change a value
 /// without updating every site.
 package enum A11yID {
+    // Welcome window. Its other controls are the ones from Settings.
+    package static let firstStartNotesStatus = "firstStartNotesStatus"
+    package static let firstStartClaudeInstallLink = "firstStartClaudeInstallLink"
+    package static let firstStartUseClaudeButton = "firstStartUseClaudeButton"
+    package static let firstStartNotesSettingsButton = "firstStartNotesSettingsButton"
+    /// "Not Now", or "Done" while the app is watching.
+    package static let firstStartDoneButton = "firstStartDoneButton"
+    package static let firstStartWatchButton = "firstStartWatchButton"
+    package static let recordingTestButton = "recordingTestButton"
+
+    /// Per track of the test recording: "microphone" or "app".
+    package static func recordingTestLevel(_ track: String) -> String {
+        "recordingTestLevel.\(track)"
+    }
+
+    package static func recordingTestVerdict(_ track: String) -> String {
+        "recordingTestVerdict.\(track)"
+    }
+
+    /// Opens a pane of System Settings from the verdict of a track.
+    package static func recordingTestPaneButton(_ pane: String, track: String) -> String {
+        "recordingTestPaneButton.\(track).\(pane)"
+    }
+
     // Settings.
     package static let recordOnlyToggle = "recordOnlyToggle"
     package static let autoWatchToggle = "autoWatchToggle"
     /// Stays off the `/ui/press` allowlist: a live press would add a real login item.
     package static let launchAtLoginToggle = "launchAtLoginToggle"
     package static let launchAtLoginHint = "launchAtLoginHint"
+    package static let showWelcomeWindowButton = "showWelcomeWindowButton"
     package static let noMicToggle = "noMicToggle"
     package static let microphonePicker = "microphonePicker"
     package static let startRecordingsMicMutedToggle = "startRecordingsMicMutedToggle"
@@ -50,6 +75,10 @@ package enum A11yID {
     package static let gracePeriodStepper = "gracePeriodStepper"
     package static let browserConsentWarning = "browserConsentWarning"
     package static let consentDenyListSection = "consentDenyListSection"
+    package static let askBeforeRecordingApps = "askBeforeRecordingApps"
+    package static let askBeforeRecordingWarning = "askBeforeRecordingWarning"
+    package static let askBeforeRecordingNotificationSettingsButton = "askBeforeRecordingNotificationSettingsButton"
+
     /// Per-row Remove button in the never-record list, addressed by ROW INDEX,
     /// never by app name. `GET /ui/tree` publishes identifiers unredacted
     /// precisely because they are app-set and never user input; interpolating
@@ -58,6 +87,14 @@ package enum A11yID {
     /// endpoint deliberately does not sanitise.
     package static func consentDeniedAppRemove(_ index: Int) -> String {
         "consentDeniedAppRemove.\(index)"
+    }
+
+    /// The choice of an added app, and its Remove button: by ROW INDEX for the
+    /// reason above. The built-in apps' choices keep the names they had as
+    /// switches (`watchTeamsToggle`), since scripts outside this repository may
+    /// use them.
+    package static func watchCustomAppChoice(_ index: Int) -> String {
+        "watchCustomAppChoice.\(index)"
     }
 
     package static func watchCustomAppRemove(_ index: Int) -> String {
@@ -79,12 +116,19 @@ package enum A11yID {
         "jobNotesRetryButton.\(index)"
     }
 
+    package static func jobFinishWithoutNamesButton(_ index: Int) -> String {
+        "jobFinishWithoutNamesButton.\(index)"
+    }
+
     package static let retryAllMeetingNotesButton = "retryAllMeetingNotesButton"
     package static let generateNotesFromTranscriptButton = "generateNotesFromTranscriptButton"
 
     /// Menu bar items that answer an open browser consent prompt.
     package static let menuRecordPendingConsent = "menuRecordPendingConsent"
     package static let menuDeclinePendingConsent = "menuDeclinePendingConsent"
+
+    /// Menu bar item that keeps a recording going past its limit.
+    package static let menuKeepRecording = "menuKeepRecording"
 
     /// Menu bar item and status line of standalone live captions.
     package static let menuStandaloneCaptionsToggle = "menuStandaloneCaptionsToggle"
@@ -103,6 +147,7 @@ package enum A11yID {
     package static let exportDiagnosticsButton = "exportDiagnosticsButton"
     package static let diagnosticLogsFolderButton = "diagnosticLogsFolderButton"
     package static let automationAPIToggle = "automationAPIToggle"
+    package static let automationAPIProblem = "automationAPIProblem"
     package static let transcriptionEnginePicker = "transcriptionEnginePicker"
     package static let loadModelButton = "loadModelButton"
     package static let unloadModelsWhenIdleToggle = "unloadModelsWhenIdleToggle"
@@ -240,6 +285,7 @@ package enum A11yID {
     package static let recordingRetentionDaysField = "recordingRetentionDaysField"
     package static let recordingRetentionRefusal = "recordingRetentionRefusal"
     package static let recordingRetentionDaysStepper = "recordingRetentionDaysStepper"
+    package static let recordingRetentionPausedNote = "recordingRetentionPausedNote"
     package static let recordingStorageLimitToggle = "recordingStorageLimitToggle"
     package static let recordingStorageLimitStepper = "recordingStorageLimitStepper"
     package static let recordingStorageStatus = "recordingStorageStatus"
@@ -257,6 +303,7 @@ package enum A11yID {
     package static let vadToggle = "vadToggle"
     package static let vadThresholdSlider = "vadThresholdSlider"
     package static let outputFolderChooseButton = "outputFolderChooseButton"
+    package static let outputFolderAwayNote = "outputFolderAwayNote"
     package static let outputFolderResetButton = "outputFolderResetButton"
     package static let staleNamingTimeoutPicker = "staleNamingTimeoutPicker"
     package static let echoRemovalPicker = "echoRemovalPicker"
@@ -375,6 +422,9 @@ package enum A11yID {
     package static let namingJobPicker = "naming-job-picker"
     /// Why the session did not take the last answer (`SpeakerNamingRefusal`).
     package static let namingRefusalMessage = "naming-refusal-message"
+    /// "Press Command-Return to confirm." or, in the enrollment sheet, "Enter a
+    /// name to confirm.", after a Return in the naming dialog that did not.
+    package static let namingReturnHint = "naming-return-hint"
 
     /// Per-speaker play button (`play-<label>`); the label varies at runtime.
     package static func play(_ speakerLabel: String) -> String {

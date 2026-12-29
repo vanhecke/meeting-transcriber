@@ -104,9 +104,9 @@ package struct PipelineJob: Identifiable, Codable {
     /// by the recorder at start (`RecordingResult.recordingStartDate`), not
     /// derived from `systemUptime` (which freezes during sleep). Used to anchor
     /// the output-file basename so the filename reflects when the meeting happened,
-    /// not when the pipeline processed it. `nil` for reimport/orphan-recovery
-    /// jobs (no live recording) and for legacy snapshots persisted before this
-    /// field existed. Output artifact names fall back to `enqueuedAt`, but
+    /// not when the pipeline processed it. A re-import and a recovered recording
+    /// take it from their sidecar. `nil` without one, and for legacy snapshots
+    /// persisted before this field existed. Output artifact names fall back to `enqueuedAt`, but
     /// protocol prompts must preserve `nil` so they never treat processing time
     /// as authoritative meeting context.
     var meetingStartTime: Date?
@@ -119,8 +119,9 @@ package struct PipelineJob: Identifiable, Codable {
     /// match one recording twice.
     let capture: CaptureWindow?
 
-    /// Timestamp used only for output artifact names. Reimports and recovery
-    /// have no real meeting start, so their filenames use enqueue time.
+    /// Timestamp used only for output artifact names. Imports and
+    /// recordings recovered without a sidecar have no meeting start, so their
+    /// filenames use enqueue time.
     /// Record where stage 3 left this job's audio.
     ///
     /// Until this existed, a relocated job kept naming the staging path the
@@ -219,9 +220,29 @@ package struct PipelineJob: Identifiable, Codable {
     /// The stem a run writes this job's transcript, protocol and relocated
     /// audio under. Built only from fields every snapshot holds, so a restore
     /// computes the same stem the interrupted run used.
+    ///
+    /// A run of an earlier version that saved files under the whole of a long
+    /// title keeps that stem, so a second run replaces them instead of
+    /// leaving them beside new ones. Not when some file of the job would no
+    /// longer fit under it: that is what failed such a run.
     var artifactStem: String {
-        SpeakerNamingStore.slug(title: meetingTitle, jobID: id, startTime: artifactStartTime)
+        let whole = stemWithWholeTitle
+        if namingSlug == whole, whole.utf8.count <= Self.maxStemBytes { return whole }
+        return SpeakerNamingStore.slug(title: meetingTitle, jobID: id, startTime: artifactStartTime)
     }
+
+    /// The stem versions before the title was cut to a length used. The same
+    /// as `artifactStem` for a title that needs no cut.
+    var stemWithWholeTitle: String {
+        ProtocolGenerator.basename(
+            title: meetingTitle, startTime: artifactStartTime, shortID: shortID, cutsLongTitles: false,
+        )
+    }
+
+    /// A file name holds 255 bytes. The longest one made from a stem is a
+    /// 16 kHz track while it is copied to another volume:
+    /// `.<stem>_app_16k.wav.partial`.
+    private static let maxStemBytes = 255 - ".\(SpeakerNamingStore.appTrackSuffix).partial".utf8.count
 
     package internal(set) var state: JobState
     package internal(set) var error: String?
@@ -270,7 +291,8 @@ package struct PipelineJob: Identifiable, Codable {
     /// saved: a retry and a run resumed after a crash have no other source for
     /// them. Nil once the notes are saved.
     var notesSpeakerNames: [String]? // swiftlint:disable:this discouraged_optional_collection
-    /// The name notes from a picked transcript are saved under: the file's own.
+    /// The name notes from a picked transcript are saved under: the file's own,
+    /// or `<name>_notes_2` and up for notes made again.
     /// Kept apart from `namingSlug`, which names the speaker-naming sidecars
     /// and is what removing a job deletes by, so a picked transcript that
     /// shares a waiting meeting's name cannot take that meeting's data along.
@@ -403,6 +425,17 @@ package struct PipelineJob: Identifiable, Codable {
     func sidecarDirs(orCurrent current: URL?) -> [URL] {
         let recorded = sidecarOutputDirs
         return recorded.isEmpty ? [current].compactMap(\.self) : recorded
+    }
+
+    /// The folders without which a snapshot restore gives this job up: a job
+    /// waiting for names is finished without its naming data, a failed one is
+    /// discarded without its audio. An upload's file may be gone on purpose.
+    package var foldersNeededByRestore: [URL] {
+        switch state {
+        case .speakerNamingPending: sidecarOutputDirs
+        case .error where uploadID == nil: [mixPath?.deletingLastPathComponent()].compactMap(\.self)
+        default: []
+        }
     }
 
     /// Record that sidecars were written under `dir`, keeping any folder a

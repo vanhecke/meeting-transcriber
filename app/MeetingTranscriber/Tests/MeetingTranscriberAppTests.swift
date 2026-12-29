@@ -7,64 +7,16 @@ import XCTest
 final class MeetingTranscriberAppTests: XCTestCase {
     // MARK: - shouldAutoWatch
 
-    func testAutoWatchWithFlag() {
-        let result = MeetingTranscriberApp.shouldAutoWatch(
-            commandLineArgs: ["app", "--auto-watch"],
-            autoWatchSetting: false,
-        )
-        XCTAssertTrue(result)
-    }
-
-    func testAutoWatchWithSetting() {
-        let result = MeetingTranscriberApp.shouldAutoWatch(
-            commandLineArgs: [],
-            autoWatchSetting: true,
-        )
-        XCTAssertTrue(result)
-    }
-
-    func testAutoWatchBothFalse() {
-        let result = MeetingTranscriberApp.shouldAutoWatch(
-            commandLineArgs: [],
-            autoWatchSetting: false,
-        )
-        XCTAssertFalse(result)
-    }
-
-    // MARK: - lastCompletedProtocolPath
-
-    func testLastProtocolPathReturnsLatestJob() {
-        let url = URL(fileURLWithPath: "/tmp/protocol.md")
-        var job = PipelineJob(
-            meetingTitle: "Test",
-            appName: "Zoom",
-            mixPath: URL(fileURLWithPath: "/tmp/mix.wav"),
-            appPath: nil,
-            micPath: nil,
-            micDelay: 0,
-        )
-        job.protocolPath = url
-
-        let result = MeetingTranscriberApp.lastCompletedProtocolPath(completedJobs: [job])
-        XCTAssertEqual(result, url)
-    }
-
-    func testLastProtocolPathEmptyJobsReturnsNil() {
-        let result = MeetingTranscriberApp.lastCompletedProtocolPath(completedJobs: [])
-        XCTAssertNil(result)
-    }
-
-    func testLastProtocolPathNoProtocolReturnsNil() {
-        let job = PipelineJob(
-            meetingTitle: "Test",
-            appName: "Zoom",
-            mixPath: URL(fileURLWithPath: "/tmp/mix.wav"),
-            appPath: nil,
-            micPath: nil,
-            micDelay: 0,
-        )
-        let result = MeetingTranscriberApp.lastCompletedProtocolPath(completedJobs: [job])
-        XCTAssertNil(result)
+    func testWatchingStartsByItselfForTheFlagOrTheSetting() {
+        func starts(_ setting: Bool, _ arguments: [String], _ environment: [String: String] = [:]) -> Bool {
+            MeetingTranscriberApp.shouldAutoWatch(
+                autoWatchSetting: setting, commandLineArgs: arguments, environment: environment,
+            )
+        }
+        XCTAssertTrue(starts(false, ["app", "--auto-watch"]))
+        XCTAssertTrue(starts(true, ["app"]))
+        XCTAssertFalse(starts(false, ["app"]))
+        XCTAssertFalse(starts(true, ["app", "--auto-watch"], ["MEETINGTRANSCRIBER_DEBUG_SUPPRESS_AUTOWATCH": "1"]))
     }
 
     // MARK: - reportPreviousExit (issue #703)
@@ -101,5 +53,21 @@ final class MeetingTranscriberAppTests: XCTestCase {
         MeetingTranscriberApp.reportPreviousExit(.stillRunning(pid: 4242), to: notifier)
 
         XCTAssertTrue(notifier.calls.isEmpty)
+    }
+
+    /// Both launch lines are read from an exported log, where a hidden value
+    /// leaves no way to tell how long the app was gone or which copy is running.
+    func testThePreviousExitLinesShowTheirValuesInTheDiagnosticLog() throws {
+        let lastAlive = try XCTUnwrap(ISO8601DateFormatter().date(from: "2001-02-03T04:05:06Z"))
+        let since = Date()
+
+        MeetingTranscriberApp.reportPreviousExit(.unclean(lastAlive: lastAlive), to: RecordingNotifier())
+        MeetingTranscriberApp.reportPreviousExit(.stillRunning(pid: 987_654), to: RecordingNotifier())
+
+        let messages = DiagnosticLogStore.shared.snapshot(since: since).map(\.message)
+        XCTAssertTrue(
+            messages.contains("previous_run_ended_without_quit lastAlive=2001-02-03 04:05:06 +0000"), "\(messages)",
+        )
+        XCTAssertTrue(messages.contains("another_instance_running pid=987654"), "\(messages)")
     }
 }

@@ -34,8 +34,7 @@ final class ParakeetRescoredTokensTests: XCTestCase {
         XCTAssertEqual(segments.map(\.end), [1.0, 2.0])
     }
 
-    /// The space before "Ö" is a token of its own, which FluidAudio leaves out
-    /// of the word's token range.
+    /// The space before "Ö" is a token of its own.
     func testReplacementKeepsTheSpaceOfAStandaloneSpaceToken() async throws {
         let engine = Self.engine(decoding: "Wir nutzen Ölix.", [
             Self.timing(" Wir", 0.0, 0.2),
@@ -46,13 +45,102 @@ final class ParakeetRescoredTokensTests: XCTestCase {
         ])
         engine.installVocabularyRescoringForTesting { _, _ in
             try ("Wir nutzen Oelix.", [
-                Self.rescoringResult("Ölix.", "Oelix", wordRange: 2 ..< 3, tokenRange: 3 ..< 5),
+                Self.rescoringResult("Ölix.", "Oelix", wordRange: 2 ..< 3, tokenRange: 2 ..< 4),
             ])
         }
 
         let segments = try await engine.transcribeSegments(audioPath: URL(fileURLWithPath: "/tmp/input.wav"))
 
         XCTAssertEqual(segments.map(\.text), ["Wir nutzen Oelix."])
+    }
+
+    /// The space before "365" is a token of its own. Handed over like that, it
+    /// lies between the two words' tokens and FluidAudio gives them no range.
+    func testReplacementAcrossAStandaloneSpaceTokenReachesTheSegments() async throws {
+        let engine = Self.engine(decoding: "Wir nutzen Office 36.", [
+            Self.timing(" Wir", 0.0, 0.2),
+            Self.timing(" nutzen", 0.2, 0.4),
+            Self.timing(" Office", 0.4, 0.6),
+            Self.timing(" ", 0.6, 0.7),
+            Self.timing("3", 0.7, 0.8, confidence: 0.5),
+            Self.timing("6", 0.8, 0.9),
+            Self.timing(".", 0.9, 1.0),
+        ])
+        var rescoredTimings: [TokenTiming] = []
+        engine.installVocabularyRescoringForTesting { _, timings in
+            rescoredTimings = timings
+            return try ("Wir nutzen Office36.", [
+                Self.rescoringResult("Office 36.", "Office36", wordRange: 2 ..< 4, tokenRange: 2 ..< 6),
+            ])
+        }
+
+        let segments = try await engine.transcribeSegments(audioPath: URL(fileURLWithPath: "/tmp/input.wav"))
+
+        XCTAssertEqual(rescoredTimings.map(\.token), [" Wir", " nutzen", " Office", " 3", "6", "."])
+        // The word keeps its own start and confidence.
+        XCTAssertEqual(rescoredTimings[3].startTime, 0.7)
+        XCTAssertEqual(rescoredTimings[3].confidence, 0.5)
+        XCTAssertEqual(segments.map(\.text), ["Wir nutzen Office36."])
+        XCTAssertEqual(segments.map(\.end), [1.0])
+    }
+
+    /// FluidAudio ends a token it has no duration for where the next one
+    /// starts, which hides the silence between them. A long replaced span is
+    /// no such token.
+    func testATokenPaddedToTheNextOneDoesNotHideThePause() async throws {
+        let engine = Self.engine(decoding: "so I use Speak Mac daily", [
+            Self.timing(" so", 1.7, 2.0),
+            Self.timing(" I", 2.0, 40.0),
+            Self.timing(" use", 40.0, 40.3),
+            Self.timing(" Speak", 40.3, 40.6),
+            Self.timing(" Mac", 41.5, 41.8),
+            Self.timing(" daily", 41.8, 42.0),
+        ])
+        engine.installVocabularyRescoringForTesting { _, _ in
+            try ("so I use Speakmac daily", [
+                Self.rescoringResult("Speak Mac", "Speakmac", wordRange: 3 ..< 5, tokenRange: 3 ..< 5),
+            ])
+        }
+
+        let segments = try await engine.transcribeSegments(audioPath: URL(fileURLWithPath: "/tmp/input.wav"))
+
+        XCTAssertEqual(segments.map(\.text), ["so I", "use Speakmac daily"])
+        XCTAssertEqual(try XCTUnwrap(segments.first).end, 2.32, accuracy: 0.001)
+    }
+
+    /// The replaced span can close with punctuation the model timed after a
+    /// silence. The term was not spoken until then.
+    func testAReplacedTermBeforeAPauseDoesNotReachOverIt() async throws {
+        for mark in [",", "."] {
+            let engine = Self.engine(decoding: "Speak Mac\(mark) and", [
+                Self.timing(" Speak", 1.0, 1.3),
+                Self.timing(" Mac", 1.3, 1.6),
+                Self.timing(mark, 9.0, 9.1),
+                Self.timing(" and", 9.1, 9.3),
+            ])
+            engine.installVocabularyRescoringForTesting { _, _ in
+                try ("Speakmac\(mark) and", [
+                    Self.rescoringResult("Speak Mac\(mark)", "Speakmac", wordRange: 0 ..< 2, tokenRange: 0 ..< 3),
+                ])
+            }
+
+            let segments = try await engine.transcribeSegments(audioPath: URL(fileURLWithPath: "/tmp/input.wav"))
+
+            XCTAssertEqual(segments.map(\.text), ["Speakmac\(mark)", "and"])
+            XCTAssertEqual(segments.map(\.end), [1.6, 9.3])
+        }
+    }
+
+    /// The same when the vocabulary pass changes nothing.
+    func testAPaddedTokenDoesNotHideThePauseWithoutAReplacement() async throws {
+        let engine = Self.engine(decoding: "so I agree", [
+            Self.timing(" so", 1.7, 2.0), Self.timing(" I", 2.0, 40.0), Self.timing(" agree", 40.0, 40.3),
+        ])
+        engine.installVocabularyRescoringForTesting { _, _ in nil }
+
+        let segments = try await engine.transcribeSegments(audioPath: URL(fileURLWithPath: "/tmp/input.wav"))
+
+        XCTAssertEqual(segments.map(\.text), ["so I", "agree"])
     }
 
     func testReplacementOfTwoWordsReachesTheSegments() async throws {
@@ -118,6 +206,19 @@ final class ParakeetRescoredTokensTests: XCTestCase {
 
     // MARK: - Token timings
 
+    func testSpaceTokensGoIntoTheNextTokenOnce() {
+        let timings = [" a", " ", " ", "1", " ", " b", " "].map { Self.timing($0, 0, 1) }
+
+        XCTAssertEqual(ParakeetRescoredTokens.joiningSpaceTokens(timings).map(\.token), [" a", " 1", " b"])
+    }
+
+    /// FluidAudio skips an empty token, so it must not take the space with it.
+    func testAnEmptyTokenDoesNotSwallowTheSpaceBeforeIt() {
+        let timings = [" um", " ", "", "3", "", "0"].map { Self.timing($0, 0, 1) }
+
+        XCTAssertEqual(ParakeetRescoredTokens.joiningSpaceTokens(timings).map(\.token), [" um", " 3", "0"])
+    }
+
     func testReplacementKeepsTheSpanTimesAndTheOtherTokens() {
         let timings = [
             Self.timing(" Tell", 1.0, 1.2, confidence: 0.9),
@@ -174,7 +275,7 @@ final class ParakeetRescoredTokensTests: XCTestCase {
     private static func engine(decoding text: String, _ timings: [TokenTiming]) -> ParakeetEngine {
         let engine = ParakeetEngine()
         engine.installTranscriptionForTesting(
-            file: { _ in
+            file: { _, _ in
                 ASRResult(text: text, confidence: 1, duration: 2, processingTime: 0.01, tokenTimings: timings)
             },
             samples: { _ in ASRResult(text: "", confidence: 1, duration: 0, processingTime: 0) },

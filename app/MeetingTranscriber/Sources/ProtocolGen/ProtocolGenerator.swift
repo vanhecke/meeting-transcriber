@@ -22,6 +22,9 @@ package protocol ProtocolGenerating {
 /// handed what to ask for instead of reading a prompt file itself.
 package struct ProtocolInstructions: Equatable {
     let template: String
+    /// The date a picked transcript's name starts with, when nothing says when
+    /// the meeting was: it may be the day of the import.
+    package var fileNameDate: Date?
 }
 
 /// Shared protocol utilities: prompts, file operations, and error types.
@@ -32,6 +35,14 @@ package enum ProtocolGenerator {
     }
 
     static let unknownMeetingMetadata = "Unknown"
+
+    /// Asks for the `[MM:SS]` of the structure. A template that holds these words
+    /// gets the times in its notes checked (`ProtocolInstructions.checkingTimes`).
+    static let timesRule = """
+    In Decisions and Tasks, end each decision and each task description with the time of the
+    transcript line it comes from, copied exactly from the start of that line, in square
+    brackets. Give no time when no line fits. Write times nowhere else.
+    """
 
     static let protocolPrompt = """
     You are a professional meeting minute taker.
@@ -64,17 +75,19 @@ package enum ProtocolGenerator {
     [What was discussed]
 
     ## Decisions
-    - [Decision 1]
-    - [Decision 2]
+    - [Decision 1] [MM:SS]
+    - [Decision 2] [MM:SS]
 
     ## Tasks
     | Task | Responsible | Deadline | Priority |
     |------|-------------|----------|----------|
-    | [Description] | [Name] | [Date or open] | 🔴 high / 🟡 medium / 🟢 low |
+    | [Description] [MM:SS] | [Name] | [Date or open] | 🔴 high / 🟡 medium / 🟢 low |
 
     ## Open Questions
     - [Question 1]
     - [Question 2]
+
+    \(timesRule)
 
     Do NOT include the full transcript in the output.
 
@@ -128,11 +141,9 @@ package enum ProtocolGenerator {
     /// Build the system prompt from an optional authoritative meeting-time context,
     /// the job's template with variables replaced, and optional `diarizationNote`.
     /// Imports and recovery jobs have no reliable meeting start and therefore
-    /// receive no authoritative time anchor. Excludes the transcript itself —
+    /// receive no authoritative time anchor; a date that only the name of a
+    /// picked transcript gives is passed on as that. Excludes the transcript itself:
     /// callers append or attach it as they see fit.
-    ///
-    /// With the built-in template this is byte-identical to the prompt from
-    /// before templates existed.
     static func buildSystemPrompt(
         diarized: Bool,
         language: String,
@@ -142,7 +153,9 @@ package enum ProtocolGenerator {
         timeZone: TimeZone = .autoupdatingCurrent,
     ) -> String {
         let metadata = meetingStartTime.map { meetingMetadata(for: $0, timeZone: timeZone) }
-        var prompt = meetingTimeContext(metadata: metadata, title: promptTitle(from: title)) + applyVariables(
+        let fileNameDate = metadata == nil ? instructions.fileNameDate.map { meetingMetadata(for: $0, timeZone: timeZone).date } : nil
+        let context = meetingTimeContext(metadata: metadata, fileNameDate: fileNameDate, title: promptTitle(from: title))
+        var prompt = context + applyVariables(
             instructions.template,
             language: language,
             metadata: metadata,
@@ -165,7 +178,7 @@ package enum ProtocolGenerator {
         )
     }
 
-    private static func meetingTimeContext(metadata: MeetingPromptMetadata?, title: String?) -> String {
+    private static func meetingTimeContext(metadata: MeetingPromptMetadata?, fileNameDate: String?, title: String?) -> String {
         let titleLines = title.map { ["Title: \"\($0)\""] } ?? []
         // The title is text someone else chose: it follows the block that calls
         // the date and time authoritative instead of standing inside it.
@@ -176,6 +189,15 @@ package enum ProtocolGenerator {
                 "The date and time above are authoritative. Interpret relative time expressions",
                 "in the transcript relative to this meeting date. Do not rely on the model's",
                 "assumed current date.",
+            ] + titleLines
+        } else if let fileNameDate {
+            [
+                "Date in the file name: \(fileNameDate)",
+                "It is not known when the meeting took place. The date above comes from the name of the",
+                "transcript file and may be the day the recording was imported. Take it for the meeting's",
+                "date only if the transcript confirms it, and never mention the file name or this remark",
+                "in the notes or their title. Keep relative time expressions as they were said instead of",
+                "turning them into dates. Do not rely on the model's assumed current date.",
             ] + titleLines
         } else {
             titleLines
@@ -198,9 +220,8 @@ package enum ProtocolGenerator {
     package static func saveTranscript(_ text: String, basename: String, dir: URL) throws -> URL {
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let url = dir.appendingPathComponent("\(basename).txt")
-        try text.write(to: url, atomically: true, encoding: .utf8)
-        // Transcripts contain verbatim meeting speech — restrict to owner-only.
-        try FileManager.default.restrictToOwner(url)
+        // Transcripts contain verbatim meeting speech.
+        try FileManager.default.writeForOwnerOnly(text, to: url)
         logger.info("Transcript saved: \(url.lastPathComponent, privacy: .private)")
         return url
     }
@@ -216,9 +237,8 @@ package enum ProtocolGenerator {
     package static func saveProtocol(_ markdown: String, basename: String, dir: URL) throws -> URL {
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let url = dir.appendingPathComponent("\(basename).md")
-        try markdown.write(to: url, atomically: true, encoding: .utf8)
-        // Protocol markdown summarises the meeting — restrict to owner-only.
-        try FileManager.default.restrictToOwner(url)
+        // Protocol markdown summarises the meeting.
+        try FileManager.default.writeForOwnerOnly(markdown, to: url)
         logger.info("Protocol saved: \(url.lastPathComponent, privacy: .private)")
         return url
     }
@@ -273,9 +293,14 @@ package enum ProtocolGenerator {
     /// two same-title meetings can't clobber each other's files. Empty
     /// components are dropped, so `shortID: ""` yields the plain
     /// `{yyyyMMdd_HHmm}_{slug}` shape.
-    package static func basename(title: String, startTime: Date, shortID: String) -> String {
+    ///
+    /// The title's part is cut to `maxSlugBytes`, so every artifact name fits
+    /// whatever the title. `cutsLongTitles: false` gives the name earlier
+    /// versions used, to find or keep files saved under it.
+    package static func basename(title: String, startTime: Date, shortID: String, cutsLongTitles: Bool = true) -> String {
         let date = filenameFormatter.string(from: startTime)
-        let slug = sanitizeSlug(title)
+        let whole = sanitizeSlug(title)
+        let slug = cutsLongTitles ? cutToMaxSlugBytes(whole) ?? "meeting" : whole
         return [date, slug, shortID].filter { !$0.isEmpty }.joined(separator: "_")
     }
 
@@ -379,11 +404,11 @@ package enum ProtocolGenerator {
         "untitled", "unbenannt", "unknown", "none", "n/a", "tbd",
     ]
 
-    /// Longest slug `toSnakeCase` returns, in UTF-8 bytes. A file name component
-    /// holds at most 255 bytes on APFS; the longest artifact suffix
-    /// (`_app_16k.wav`, `_naming.json`) and a `_<shortID>` collision guard still
-    /// have to fit after the slug.
-    static let maxSlugBytes = 100
+    /// Longest slug a title contributes to a file name, in UTF-8 bytes. A file name holds
+    /// 255 bytes on APFS, but 143 on the encrypted shares some NAS systems offer. The longest
+    /// name made from a slug is a 16 kHz track while it is copied to another volume,
+    /// `.<yyyyMMdd_HHmm>_<slug>_<shortID>_app_16k.wav.partial`: 44 bytes beside the slug.
+    static let maxSlugBytes = 96
 
     /// Convert arbitrary text (e.g. an AI meeting title) to a path-safe
     /// snake_case slug: lowercase alphanumerics, every other run of characters
@@ -404,15 +429,25 @@ package enum ProtocolGenerator {
             }
         }
 
-        var capped = ""
-        for character in result {
-            guard capped.utf8.count + character.utf8.count <= maxSlugBytes else { break }
-            capped.append(character)
+        return cutToMaxSlugBytes(result)
+    }
+
+    /// `slug` cut to `maxSlugBytes` on a character boundary, without the
+    /// underscores a cut leaves at the end. One that fits is returned as it
+    /// is. Nil when nothing is left.
+    private static func cutToMaxSlugBytes(_ slug: String) -> String? {
+        guard slug.utf8.count > maxSlugBytes else { return slug.isEmpty ? nil : slug }
+        var cut = ""
+        var bytes = 0
+        for character in slug {
+            bytes += character.utf8.count
+            guard bytes <= maxSlugBytes else { break }
+            cut.append(character)
         }
-        while capped.hasSuffix("_") {
-            capped.removeLast()
+        while cut.hasSuffix("_") {
+            cut.removeLast()
         }
-        return capped.isEmpty ? nil : capped
+        return cut.isEmpty ? nil : cut
     }
 }
 
@@ -421,6 +456,10 @@ package enum ProtocolError {
         case cliNotFound(String)
         case cliFailed(Int, String)
         case timeout
+        /// The CLI says that the answer hit the model's output limit.
+        case cliAnswerCut
+        /// The CLI says that transcript and answer filled the context window.
+        case cliContextFull
         /// `--help` was read, did not list `--safe-mode`, and the CLI refused
         /// `--strict-mcp-config` because an enterprise MCP config is present.
         case cliNeedsSafeModeUpdate
@@ -429,9 +468,13 @@ package enum ProtocolError {
     case httpError(Int, String)
     case connectionFailed(String)
     case generationTimedOut(Int)
-    case protocolTruncated
+    /// `afterRefusal` is the server's refusal of the output cap, when the answer
+    /// was then made without one.
+    case protocolTruncated(afterRefusal: String? = nil)
     /// The server gave up, or the stream ended, before the text was complete.
     case generationInterrupted
+    /// The model declined to write the notes, or to go on with them.
+    case refused
     /// The model did not get the whole prompt; the value is the server's count of what it read.
     case promptCut(Int)
 
@@ -443,6 +486,10 @@ package enum ProtocolError {
             case let .cliFailed(code, stderr): "Claude CLI exited with code \(code)\(stderr.isEmpty ? "" : ": \(stderr)")"
 
             case .timeout: "Claude CLI took too long (>10 min)"
+
+            case .cliAnswerCut: "The Claude CLI cut the meeting notes off at the model's output limit."
+
+            case .cliContextFull: "The transcript and the meeting notes together filled the model's context window."
 
             case .cliNeedsSafeModeUpdate:
                 "Claude CLI is too old for this Mac's managed MCP configuration. Update the Claude CLI and try again."
@@ -456,9 +503,11 @@ package enum ProtocolError {
 
         case let .generationTimedOut(seconds): "Meeting notes generation timed out after \(seconds)s. The LLM endpoint is stuck or too slow — try a smaller model or shorter context."
 
-        case .protocolTruncated: "Meeting notes were cut off before finishing (model hit its output/context limit). Raise the limit or shorten the transcript."
+        case let .protocolTruncated(refusal): "Meeting notes were cut off before finishing (model hit its output/context limit). Raise the limit or shorten the transcript.\(refusal.map { " The server had refused to write as much as the app asks for: \($0)" } ?? "")"
 
         case .generationInterrupted: "The server stopped before the meeting notes were finished."
+
+        case .refused: "The model declined to write the meeting notes."
 
         case let .promptCut(tokens): "The model's context window is too small for the transcript and the notes together (\(tokens) tokens read), so part of the transcript was lost. Give the model a larger context window (for Ollama, OLLAMA_CONTEXT_LENGTH)."
         }
@@ -471,6 +520,7 @@ extension ProtocolError: LogSafeError {
     /// is private, on `openai_http_error`.
     package var safeLogText: String {
         if case let .httpError(status, _) = self { return "HTTP \(status)" }
+        if case .protocolTruncated = self { return AppPaths.abbreviatingHome(in: Self.protocolTruncated().localizedDescription) }
         return AppPaths.abbreviatingHome(in: localizedDescription)
     }
 }

@@ -105,7 +105,7 @@ set +e
 # .denied without probing (247-264, 338-345). isHealthy is false exactly when
 # one of them is denied (problems, 126-148; Accessibility stays granted here).
 # Audio Recording ("audio-capture") has no preflight API and is not modelled
-# at all (blocksRecording, 78-82), so denying it changes none of these fields.
+# at all (PermissionProblem.blocksRecording), so denying it changes none of these fields.
 # Notifications are reported apart and kept out of isHealthy
 # (RPCStateSnapshot.swift, PermissionHealth.notifications).
 
@@ -126,20 +126,23 @@ health_is notifications "$(denied notifications && echo denied || echo authorize
 
 # ---- 2. the permission notification ------------------------------------------
 #
-# PermissionsController.handle (58-76) posts "Permission Problem" once per new
-# problem set, its body one PermissionProblem.description per line:
-# "<name> permission denied" (PermissionHealthCheck.swift, 45-49). The ring
-# buffer on /state records the decision whether or not macOS shows it.
+# PermissionsController.handle posts one notification per new problem set, its
+# body one PermissionProblem.description per line. HealthCheckResult picks the
+# title: "Permission Problem" with a denied microphone, "Optional Permission
+# Off" when only Screen Recording is missing. The ring buffer on /state records
+# the decision whether or not macOS shows it.
 
-step "'Permission Problem' notification"
-PROBLEM_BODIES="$(notification_bodies "Permission Problem") | join(\"\\n\")"
-for pair in "microphone:Microphone" "screen-capture:Screen Recording"; do
-    service="${pair%%:*}" name="${pair#*:}"
+PROBLEM_TITLE="$(denied microphone && echo "Permission Problem" || echo "Optional Permission Off")"
+step "'$PROBLEM_TITLE' notification"
+PROBLEM_BODIES="$(notification_bodies "$PROBLEM_TITLE") | join(\"\\n\")"
+ANY_TITLE_BODIES='[.notifications[] | select(.title | test("^(Permission Problem|Optional Permission|No Microphone)")) | .body] | join("\n")'
+for triple in "microphone:Microphone:Microphone permission denied" "screen-capture:Screen Recording:Screen Recording is off."; do
+    IFS=: read -r service name text <<<"$triple"
     if denied "$service"; then
-        await_pred "($PROBLEM_BODIES) | contains(\"$name permission denied\")" 10 \
-            && pass "notified: $name permission denied" || fail "no 'Permission Problem' naming $name"
+        await_pred "($PROBLEM_BODIES) | contains(\"$text\")" 10 \
+            && pass "notified: $text" || fail "no '$PROBLEM_TITLE' naming $name"
     else
-        state_matches "($PROBLEM_BODIES) | contains(\"$name permission\") | not" \
+        state_matches "($ANY_TITLE_BODIES) | contains(\"$text\") | not" \
             && pass "no notification about $name" || fail "notified about $name, which is granted"
     fi
 done
@@ -196,15 +199,15 @@ fi
 # WatchLoop.startManualRecording (280-296) asks the health check before the
 # recorder exists and throws RecorderError.permissionDenied with the blocking
 # problems; a microphone-only source is blocked by the microphone alone
-# (PermissionProblem.blocksRecording, PermissionHealthCheck.swift 102-108), not
+# (PermissionProblem.blocksRecording, PermissionHealthCheck.swift), not
 # by Screen Recording. WatchingController (530-540) posts the error as an
-# "Error" notification, "Permission problem: <reason>" (RecorderError.swift).
+# "Recording Not Started" notification, "Permission problem: <reason>" (RecorderError.swift).
 # POST /v1/record answers the same refusal with 412 (docs/automation-api.md).
 
 step "Record Microphone from the menu"
 gd pick --title 'Record Microphone' >/dev/null
 if denied microphone; then
-    await_pred "$(notification_bodies Error) | any(contains(\"Permission problem: Microphone permission denied\"))" 10 \
+    await_pred "$(notification_bodies "Recording Not Started") | any(contains(\"Permission problem: Microphone permission denied\"))" 10 \
         && pass "refused: 'Permission problem: Microphone permission denied'" || fail "no refusal notification"
     [ "$(jstate .isManualRecording)" = false ] && [ "$(jstate .watchState)" != recording ] \
         && pass "no recording running" || fail "a recording is running"
@@ -223,7 +226,7 @@ else
         rpc_json POST /v1/record '{"action":"stop"}' >/dev/null
         await_state .isManualRecording false 30 && pass "stopped" || fail "did not stop"
     else
-        fail "no recording started; notifications: $(jstate "$(notification_bodies Error) | last")"
+        fail "no recording started; notifications: $(jstate "$(notification_bodies "Recording Not Started") | last")"
     fi
 fi
 rpc POST /action/closeSettings >/dev/null

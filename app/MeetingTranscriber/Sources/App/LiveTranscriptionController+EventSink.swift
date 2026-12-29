@@ -30,7 +30,7 @@ extension LiveTranscriptionController {
 
     /// Detaches the current transcript file and ends it once its events still in flight
     /// landed, at most `transcriptEndWait` later. Not awaited: a slow speaker match must not
-    /// hold the stop-time flush, which the next recording's start awaits. A quit waits for
+    /// hold the stop-time flush, which the next recording's captions wait for. A quit waits for
     /// it through `transcriptEnds`.
     func endTranscriptFile() {
         guard let file = detachTranscriptFile() else { return }
@@ -46,6 +46,14 @@ extension LiveTranscriptionController {
     /// Removes the current transcript file, for a recording that never started.
     func discardTranscriptFile() {
         detachTranscriptFile()?.discard()
+    }
+
+    /// Removes `file`, whether or not it is still the current one.
+    func discardTranscriptFile(_ file: LiveTranscriptFile) {
+        transcriptFileSlot.withLock { slot in
+            if slot === file { slot = nil }
+        }
+        file.discard()
     }
 
     private func detachTranscriptFile() -> LiveTranscriptFile? {
@@ -85,10 +93,10 @@ extension LiveTranscriptionController {
                 switch event {
                 case let .partial(text):
                     if self.verboseDiagnostics() {
-                        // `.private` on `text` masks the spoken content in
-                        // `log show` / Console.app unless the system is in
-                        // Private Data Capture mode. Defence in depth on top
-                        // of the gate.
+                        // `.private` on `text` writes `<private>` in place of
+                        // the spoken content, to the diagnostic log and to the
+                        // unified log alike, so no system setting can show it.
+                        // Defence in depth on top of the gate.
                         logger.info("[\(logChannel, privacy: .public)] partial: \(text, privacy: .private)")
                     }
                     self.captions.applyPartial(text, channel: channel)
