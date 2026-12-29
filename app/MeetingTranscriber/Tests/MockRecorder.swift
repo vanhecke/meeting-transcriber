@@ -35,6 +35,7 @@ class MockRecorder: RecordingProvider {
     /// dropped argument fails an equality assertion rather than passing silently.
     var capturedSource: RecordingSource?
     var capturedMicDeviceUID: String?
+    var capturedDebugLogging = false
 
     /// Per-channel level overrides for asymmetric-silence tests. Both default to -120
     /// (silence) so existing tests that don't touch these see the same behavior as
@@ -133,12 +134,37 @@ class MockRecorder: RecordingProvider {
     var micDelay: TimeInterval = 0
     var micMuteIntervals: [MicMuteInterval] = []
 
-    func start(source: RecordingSource, micDeviceUID: String?, debugLogging _: Bool) {
+    /// What the loop said the recording is about, and how much of it before
+    /// the start.
+    private(set) var contexts: [RecordingContext] = []
+    private(set) var contextsBeforeStart = 0
+
+    func noteContext(_ context: RecordingContext) {
+        contexts.append(context)
+        if !startCalled { contextsBeforeStart += 1 }
+    }
+
+    /// Run by `start` before anything else, for a test that needs something to
+    /// happen during the start, or the start to fail.
+    var onStart: (() throws -> Void)?
+
+    func start(source: RecordingSource, micDeviceUID: String?, debugLogging: Bool) throws {
+        try onStart?()
+        capturedDebugLogging = debugLogging
         startCalled = true
         capturedSource = source
         capturedMicDeviceUID = micDeviceUID
         startedMicMuted = muteFromStart
         if muteFromStart { isMicMuted = true }
+    }
+
+    /// Awaited before the stop returns, for a test that needs the loop to be
+    /// busy mixing while something else happens.
+    var stopGate: (() async -> Void)?
+
+    func stopOffMain() async throws -> RecordingResult {
+        await stopGate?()
+        return try stop()
     }
 
     func stop() throws -> RecordingResult {

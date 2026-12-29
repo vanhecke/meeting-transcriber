@@ -30,18 +30,7 @@ struct MeetingsSettingsView: View {
 
     var body: some View {
         Form {
-            Section(.appsToWatch) {
-                SettingToggle(.watchTeams, isOn: $settings.watchTeams)
-                SettingToggle(.watchZoom, isOn: $settings.watchZoom)
-                SettingToggle(.watchWebex, isOn: $settings.watchWebex)
-                SettingToggle(.watchWeChat, isOn: $settings.watchWeChat)
-                SettingToggle(.watchTencentMeeting, isOn: $settings.watchTencentMeeting)
-                SettingToggle(.watchFaceTime, isOn: $settings.watchFaceTime)
-                SettingToggle(.watchWhatsApp, isOn: $settings.watchWhatsApp)
-                SettingToggle(.watchSlack, isOn: $settings.watchSlack)
-                SettingToggle(.watchDiscord, isOn: $settings.watchDiscord)
-                customApps
-            }
+            AppsToWatchSection(settings: settings, notificationVisibility: notificationVisibility) { addAppRow }
 
             Section(.browserMeetings) {
                 SettingToggle(.watchBrowserMeetings, isOn: $settings.watchBrowserMeetings)
@@ -57,6 +46,9 @@ struct MeetingsSettingsView: View {
                 SettingsFoldRows(fold: .meetingTiming, settings: settings) {
                     secondsRow(.pollInterval, $settings.pollInterval, in: 1 ... 30, step: 0.5, stepperID: A11yID.pollIntervalStepper)
                     secondsRow(.gracePeriod, $settings.endGrace, in: 1 ... 120, step: 1, stepperID: A11yID.gracePeriodStepper)
+                    Text(Self.gracePeriodCaption)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                 }
             }
         }
@@ -83,23 +75,10 @@ struct MeetingsSettingsView: View {
         .settingRow(setting)
     }
 
-    @ViewBuilder private var customApps: some View {
-        ForEach(Array(settings.watchCustomApps.enumerated()), id: \.element) { index, bundleID in
-            HStack {
-                Image(nsImage: Self.appIcon(bundleID: bundleID))
-                    .resizable()
-                    .frame(width: 16, height: 16)
-                Text(MicInputDetector.appDisplayName(bundleID: bundleID))
-                Spacer()
-                Button("Remove") {
-                    settings.watchCustomApps.removeAll { $0 == bundleID }
-                }
-                .accessibilityIdentifier(A11yID.watchCustomAppRemove(index))
-            }
-        }
+    private var addAppRow: some View {
         VStack(alignment: .leading, spacing: 4) {
             SettingButton(.watchCustomApps, action: addCustomApps)
-            Text("Recording starts when an added app keeps the microphone busy for a few seconds.")
+            Text("A call in an added app is noticed when the app keeps the microphone busy for a few seconds.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
             ForEach(addAppRefusals, id: \.self) { refusal in
@@ -130,11 +109,16 @@ struct MeetingsSettingsView: View {
                     refusals.append(refusal)
                 }
             } else if !settings.watchCustomApps.contains(bundleID) {
-                settings.watchCustomApps.append(bundleID)
+                settings.watchAddedApp(bundleID)
             }
         }
         return refusals
     }
+
+    static let gracePeriodCaption = """
+    How long after a meeting disappears its recording goes on. For a meeting in a browser that is at least a minute, \
+    so that a short network failure does not end the recording.
+    """
 
     /// Safari is named only where it is detected: the App Store build cannot
     /// attribute WebKit's GPU process to Safari (`MicInputDetector.patterns(watching:)`).
@@ -165,7 +149,7 @@ struct MeetingsSettingsView: View {
         let builtInName = MicInputDetector.defaultPatterns.first { $0.matches(bundleID: bundleID) }?.appName
             ?? PowerAssertionDetector.defaultPatterns.first { executable.map($0.processNames.contains) ?? false }?.appName
         if let builtInName {
-            return "\(builtInName) has its own toggle above."
+            return "\(builtInName) has its own row above."
         }
         guard isBrowser(info: info) else { return nil }
         return "\(name) is a browser and can't be watched as an app. Turn on \"\(SettingID.watchBrowserMeetings.name)\" below instead."
@@ -183,13 +167,6 @@ struct MeetingsSettingsView: View {
         return opensWeb && opensHTML
     }
 
-    private static func appIcon(bundleID: String) -> NSImage {
-        guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) else {
-            return NSWorkspace.shared.icon(for: .application)
-        }
-        return NSWorkspace.shared.icon(forFile: url.path)
-    }
-
     /// Warns when browser watching is on but the consent prompt cannot reach the
     /// user. Rendered here rather than as a notification for the obvious reason,
     /// and kept out of the menu-bar permission badge because this permission only
@@ -198,33 +175,12 @@ struct MeetingsSettingsView: View {
         if let readiness = browserConsentReadiness,
            let headline = readiness.headline,
            let warning = readiness.warning {
-            Label {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(headline)
-                        .font(.callout.weight(.semibold))
-                    Text(warning)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .accessibilityIdentifier(A11yID.browserConsentWarning)
-                    Button("Open Notification Settings") {
-                        NSWorkspace.shared.open(Self.notificationSettingsURL)
-                    }
-                    .buttonStyle(.link)
-                    .font(.caption)
-                    .accessibilityIdentifier(A11yID.browserNotificationSettingsButton)
-                }
-            } icon: {
-                Image(systemName: "exclamationmark.triangle.fill")
-                    .foregroundStyle(.orange)
-            }
-            .padding(8)
-            .background(Color.orange.opacity(0.10), in: RoundedRectangle(cornerRadius: 6))
+            ConsentWarningBox(
+                headline: headline,
+                message: warning,
+                messageID: A11yID.browserConsentWarning,
+                buttonID: A11yID.browserNotificationSettingsButton,
+            )
         }
     }
-
-    /// Deep link to System Settings > Notifications. Verified to land on the
-    /// Notifications pane rather than merely opening the app.
-    private static let notificationSettingsURL = URL(
-        string: "x-apple.systempreferences:com.apple.preference.notifications",
-    )!
 }

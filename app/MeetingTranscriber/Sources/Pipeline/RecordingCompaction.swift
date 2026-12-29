@@ -63,6 +63,10 @@ package final class RecordingCompaction {
     /// by the controller, as for `RecordingRetention.heldPaths`.
     @ObservationIgnored package var heldPaths: () -> Set<String> = { [] }
 
+    /// Whether an output folder only stands in for the chosen one, as for
+    /// `RecordingRetention.isStandIn`. The run the user asks for skips it.
+    @ObservationIgnored package var isStandIn: (URL) -> Bool = { _ in false }
+
     // Not private where `RecordingCompaction+MixDrop.swift` and
     // `RecordingCompaction+Track.swift` read them.
     @ObservationIgnored private let isEnabled: () -> Bool
@@ -80,10 +84,12 @@ package final class RecordingCompaction {
     /// and not the loop: a request that joins after the cancel still runs.
     @ObservationIgnored private var pass: Task<Void, Never>?
     /// Every request waits here, the first one too, so a cancel before its
-    /// pass starts finds it: the newest context and the requests still to
-    /// run, `RecordingCompactionPlan.joined`. The loop takes the next pass
-    /// out in the same turn it sets `currentPass` and `pass`.
-    @ObservationIgnored private var pending: (context: Context, requests: [RecordingCompactionPlan.Request])? {
+    /// pass starts finds it: one item per output folder, with its newest
+    /// context and the requests still to run, `RecordingCompactionPlan.joined`.
+    /// A job can save outside the queue's folder, and the next one asks for
+    /// that again. The loop takes the next pass out in the same turn it sets
+    /// `currentPass` and `pass`.
+    @ObservationIgnored private var pending: [(context: Context, requests: [RecordingCompactionPlan.Request])] = [] {
         didSet { refreshRequestedRun() }
     }
 
@@ -232,7 +238,7 @@ package final class RecordingCompaction {
     /// Stop the run in progress after the step it is in, and drop a queued
     /// one. A copy not yet committed is removed; the entry stays marked.
     func cancel() {
-        pending = nil
+        pending = []
         stopPass()
     }
 
@@ -241,11 +247,10 @@ package final class RecordingCompaction {
     /// behind an automatic pass, its place in the queue, leaving that pass
     /// alone. What it leaves unconverted stays WAV.
     package func cancelRequestedRun() {
-        let waiting = pending?.requests.contains(where: \.isExplicit) == true
+        let waiting = pending.contains { $0.requests.contains(where: \.isExplicit) }
         // A repeat queued behind a running one goes with it.
         if waiting {
-            pending?.requests.removeAll(where: \.isExplicit)
-            if pending?.requests.isEmpty == true { pending = nil }
+            pending = pending.map { ($0.context, $0.requests.filter { !$0.isExplicit }) }.filter { !$0.requests.isEmpty }
         }
         if currentPass.contains(where: \.isExplicit) {
             stopPass()
@@ -267,7 +272,7 @@ package final class RecordingCompaction {
     private func refreshRequestedRun() {
         let now: RequestedRun = if currentPass.contains(where: \.isExplicit) {
             .running
-        } else if pending?.requests.contains(where: \.isExplicit) == true {
+        } else if pending.contains(where: { $0.requests.contains(where: \.isExplicit) }) {
             currentPass.isEmpty ? .running : .waiting
         } else {
             .idle
@@ -276,26 +281,29 @@ package final class RecordingCompaction {
     }
 
     /// Run once, or join the run in progress and make sure another follows
-    /// it with the newest context and what these requests add. Returns once
-    /// the work asked for is done.
+    /// it with the newest context for this output folder and what these requests
+    /// add. Returns once the work asked for is done.
     package func run(_ context: Context, requests: [RecordingCompactionPlan.Request] = RecordingCompactionPlan.automaticRequests) async {
         // The newest context, and every kind either caller asked for: a join
         // never drops work another caller queued.
-        // A queue with nothing in it is nil.
-        let queued = RecordingCompactionPlan.joined(pending?.requests ?? [], requests)
-        pending = queued.isEmpty ? nil : (context, queued)
+        let root = RecordingRetentionPolicy.pathKey(context.outputRoot)
+        if let index = pending.firstIndex(where: { RecordingRetentionPolicy.pathKey($0.context.outputRoot) == root }) {
+            pending[index] = (context, RecordingCompactionPlan.joined(pending[index].requests, requests))
+        } else if !requests.isEmpty {
+            pending.append((context, RecordingCompactionPlan.joined([], requests)))
+        }
         if let running {
             await running.value
             return
         }
         let task = Task(priority: .utility) { [self] in
-            while let queued = pending {
+            while let queued = pending.first {
                 // One turn, current before it leaves `pending` (`requestedRun`
                 // never reads idle in between): a cancel from here finds it.
                 var rest = queued.requests
                 let next = RecordingCompactionPlan.nextPass(from: &rest)
                 currentPass = next
-                pending = rest.isEmpty ? nil : (queued.context, rest)
+                pending.replaceSubrange(0 ..< 1, with: rest.isEmpty ? [] : [(queued.context, rest)])
                 let once = Task(priority: .utility) { [self] in await runOnce(queued.context, requests: next) }
                 pass = once
                 await once.value
@@ -338,6 +346,13 @@ package final class RecordingCompaction {
                 if summary.skippedTracks[.cancelled] != nil { summary.cancelled = true }
                 lastRequestedRun = summary
             }
+        }
+        // Only the user's run: it takes recordings from any time, while an
+        // automatic one takes those marked under the user's own setting.
+        guard !explicit || !isStandIn(context.outputRoot) else {
+            summary.notRun = .outputFolderAway
+            logger.info("Compaction run skipped: the chosen output folder cannot be used right now")
+            return
         }
         // One scope for the whole run, on the object the caller resolved: a
         // queue rebuild can release the queue's own while the run is going.

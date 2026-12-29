@@ -26,7 +26,7 @@ quit a running dev app, and use the real app data unless a lane says it has a ho
 | `e2e-vm.yml` | menus, dialogs, sheets and recording in a throwaway VM | `run-e2e-vm` | below |
 | `e2e-bt-headset.yml` | recording from a real Bluetooth microphone | `run-e2e-bt` | [bt-headset.md](references/bt-headset.md) |
 | `e2e-mic-device-change.yml` | the app survives a bad tap format on a device change (fault build) | nightly | workflow header |
-| `e2e-cpu-load.yml`, `e2e-soak.yml` | CPU per phase; memory over a one-hour recording | nightly; weekly | workflow header |
+| `e2e-cpu-load.yml`, `e2e-soak.yml` | CPU per phase; memory over a one-hour recording whose two tracks must hold sound throughout | nightly; weekly | workflow header |
 | `e2e-ui-smoke.yml` | the in-process `/ui/*` harness, on a GitHub-hosted runner | nightly, PRs and pushes to `main` that touch the harness | `docs/architecture/gui-testing.md` |
 
 Every one of them also has `workflow_dispatch`. For the Mac mini itself, its grants and what breaks
@@ -90,9 +90,9 @@ commands for a local run are in `CLAUDE.md`, Key Commands.
   `docs/architecture/gui-testing.md` (Out-of-process GUI driver and the VM
   lane).
 - The other VM lanes (`permissions`, `device-change`, `crash-recovery`,
-  `settings-persist`, `import-formats`, `watch-switches`, `menu-icon`) have no
-  workflow step: run them by hand with `scripts/vm/run-gui-e2e.sh --lane <name>` on
-  the Mac mini.
+  `settings-persist`, `import-formats`, `watch-switches`, `menu-icon`,
+  `naming-return`, `ask-first`, `first-start`) have no workflow step: run them by
+  hand with `scripts/vm/run-gui-e2e.sh --lane <name>` on the Mac mini.
 
 - The `firefox` lane has a workflow of its own, `e2e-firefox.yml`: nightly and
   on `run-e2e`, non-gating like `e2e-browser.yml`. Its header says how the
@@ -129,7 +129,7 @@ History that is easy to lose:
   someone's session: outside CI the driver refuses (pass `--quit-foreign-app`
   when you know it is yours), in CI it warns and quits it, because the sibling
   `e2e-*.sh` drivers in the workflow open the same app without the marker and
-  one of them is `continue-on-error`, so a refusal there would cascade a
+  a failed lane does not stop the job, so a refusal there would cascade a
   sibling's leftover into every later step. Hand-run rule on the mini, all three
   before touching it: no `Runner.Worker`, no `e2e-app.sh`, no
   `MeetingTranscriber-Dev` process.

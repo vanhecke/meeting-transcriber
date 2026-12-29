@@ -33,7 +33,7 @@ final class OpenPrompt: AppNotifying {
     func notify(title _: String, body _: String, urgency _: NotificationUrgency) {}
 
     @MainActor
-    func askToRecord(title _: String, body _: String) async -> ConsentAnswer {
+    func askToRecord(title _: String, body _: String, offersNever _: Bool) async -> ConsentAnswer {
         await withCheckedContinuation { continuation = $0 }
     }
 
@@ -56,6 +56,9 @@ extension XCTestCase {
         let detectors = WatchingController.defaultDetectors(settings: settings)
         let assertions = try XCTUnwrap(detectors.compactMap { $0 as? PowerAssertionDetector }.first)
         let mic = try XCTUnwrap(detectors.compactMap { $0 as? MicInputDetector }.first)
+        assertions.knownProcesses.reader = PowerAssertionFixture.reader { pid in
+            .team(pid == 20 ? PowerAssertionFixture.zoom : PowerAssertionFixture.microsoft)
+        }
         assertions.windowListProvider = { [] }
         assertions.assertionProvider = { [:] }
         mic.windowListProvider = { [] }

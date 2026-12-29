@@ -70,9 +70,9 @@ extension PipelineController {
     /// snapshot, so it cannot know that a job the restore would bring back
     /// still needs a recording. The pass then reads the snapshot itself and
     /// keeps every track a job in it names; an unreadable snapshot skips the
-    /// pass. It takes the output folder's scope the way a built queue does, so
-    /// with a custom folder's access held, entries under an earlier folder are
-    /// kept as unreachable here too.
+    /// pass. It takes the output folder and its scope the way a built queue
+    /// does, so entries under an earlier folder are kept as unreachable here
+    /// too.
     func sweepRetainedRecordings() async {
         guard queue.recordingRetention == nil else {
             await queue.sweepRetainedRecordings()
@@ -83,7 +83,7 @@ extension PipelineController {
         guard recordingRetention.isActive, !recordingRetention.registry.entries.isEmpty else { return }
         await withoutBuiltQueue("Retention pass", readingSnapshot: true) { reach in
             await recordingRetention.sweep(.init(
-                excludedPaths: reach.excludedPaths, scopeRoot: reach.scopeRoot, securityScope: reach.securityScope,
+                excludedPaths: reach.excludedPaths, scopeRoot: reach.scopeRoot, securityScope: reach.securityScope, outputRoot: reach.root,
             ))
         }
     }
@@ -110,7 +110,7 @@ extension PipelineController {
         var held: Set<String> = []
         if readingSnapshot {
             do {
-                held = try PipelineQueue.heldTrackKeys(of: PipelineSnapshotStore.latestJobs(in: queue.logDir) ?? [])
+                held = try PipelineQueue.heldTrackKeys(inSnapshotAt: queue.logDir)
             } catch {
                 logger.warning("\(what, privacy: .public) skipped: the queue snapshot could not be read")
                 return nil
@@ -148,8 +148,31 @@ extension PipelineController {
         guard let reach = openPlaceholderReach("Retention count", readingSnapshot: true) else { return nil }
         defer { reach.close() }
         return recordingRetention.recordingsDeleted(by: proposed, in: .init(
-            excludedPaths: reach.excludedPaths, scopeRoot: reach.scopeRoot, securityScope: reach.securityScope,
+            excludedPaths: reach.excludedPaths, scopeRoot: reach.scopeRoot, securityScope: reach.securityScope, outputRoot: reach.root,
         ))
+    }
+
+    /// How many recordings a pass would delete once `folder` (nil for the
+    /// default one) is the output folder, that it cannot reach before: those
+    /// recorded there earlier. For the question Settings asks before the change.
+    /// Nil when it is unknown.
+    func recordingsDeleted(byChoosing folder: URL?) -> Int? {
+        guard recordingRetention.currentSettings.enabled, !recordingRetention.registry.entries.isEmpty else { return 0 }
+        let chosen = settings.outputDirectory(afterChoosing: folder)
+        guard queue.recordingRetention == nil else { return queue.recordingsDeleted(byMovingTo: chosen) }
+        guard let reach = openPlaceholderReach("Retention count", readingSnapshot: true) else { return nil }
+        defer { reach.close() }
+        let scoped = reach.securityScope.start(chosen) ? chosen : nil
+        defer { scoped.map(reach.securityScope.stop) }
+        return recordingRetention.recordingsDeleted(byLeaving: reach.root, for: .init(
+            excludedPaths: reach.excludedPaths, scopeRoot: scoped, securityScope: reach.securityScope, outputRoot: chosen,
+        ))
+    }
+
+    /// The queue is on the default folder in place of the chosen one, which can
+    /// be back already, so no pass deletes anything. For the note in Settings.
+    var queueIsOnStandIn: Bool {
+        queue.outputDir.map(outputDirectory.isStandIn) ?? false
     }
 
     func startRecordingRetention() {
@@ -160,6 +183,7 @@ extension PipelineController {
             guard let self else { return [] }
             return queue.retentionExcludedPaths.union(recordingCompaction.inWorkPaths)
         }
+        recordingRetention.isStandIn = { [outputDirectory] in outputDirectory.isStandIn($0) }
         // Whether a run will remove a track's WAV beside its FLAC, so the
         // storage limit counts the pair once. The folder the next run would
         // use is read once per call, not per entry.
@@ -197,6 +221,7 @@ extension PipelineController {
     /// the task it returns as `compactionLaunch`.
     func startRecordingCompaction() -> Task<Void, Never> {
         recordingCompaction.heldPaths = { [weak self] in self?.queue.retentionExcludedPaths ?? [] }
+        recordingCompaction.isStandIn = { [outputDirectory] in outputDirectory.isStandIn($0) }
         let probe = queueEnvironment.probeKeptRecordingCodec
         return Task { [weak self] in
             let status = await Task.detached(priority: .utility) { probe() }.value

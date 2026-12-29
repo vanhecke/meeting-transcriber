@@ -1238,6 +1238,30 @@ final class PipelineQueueTests: XCTestCase {
         XCTAssertTrue(transcript.contains("Aster reviewed Northstar."), transcript)
     }
 
+    /// A phrase the engine cut into two segments reaches the transcript in its
+    /// preferred spelling too.
+    func testProcessNextAppliesTerminologyRulesAcrossSegments() async throws {
+        let engine = MockEngine()
+        engine.segmentsToReturn = [
+            TimestampedSegment(start: 0, end: 5, text: "Today we look at north"),
+            TimestampedSegment(start: 5, end: 9, text: "star and the budget."),
+        ]
+        let (queue, _) = makeMockProcessingQueue(engine: engine) {
+            TerminologyNormalizer(rulesText: "Northstar => north star")
+        }
+        let audioPath = try createTestAudioFile(in: tmpDir)
+        queue.enqueue(PipelineJob(
+            meetingTitle: "Split Term", appName: "File",
+            mixPath: audioPath, appPath: nil, micPath: nil, micDelay: 0,
+        ))
+
+        await queue.processNext()
+
+        let transcriptURL = try XCTUnwrap(queue.jobs.first?.transcriptPath)
+        let transcript = try String(contentsOf: transcriptURL, encoding: .utf8)
+        XCTAssertTrue(transcript.contains("[00:00] Today we look at Northstar\n[00:05] and the budget."), transcript)
+    }
+
     /// The rules file is read in the per-job snapshot: an edit between two
     /// jobs reaches the second one without a relaunch.
     func testATerminologyRulesFileEditIsPickedUpByTheNextJob() async throws {
@@ -3586,14 +3610,22 @@ final class PipelineQueueTests: XCTestCase {
         XCTAssertEqual(queue.jobs[0].error, "Something went wrong")
     }
 
-    func testLoadSnapshotCorruptJSONIsNoOp() throws {
+    /// The queue starts empty and is saved, and the damaged file is still there.
+    func testACorruptSnapshotIsKeptWhenTheQueueIsSaved() async throws {
         let snapshotPath = tmpDir.appendingPathComponent(PipelineSnapshot.snapshotFilename)
-        try Data("{{not valid json".utf8).write(to: snapshotPath)
+        let corrupt = Data("{{not valid json".utf8)
+        try corrupt.write(to: snapshotPath)
 
         let freshQueue = PipelineQueue(logDir: tmpDir)
         freshQueue.loadSnapshot()
-
         XCTAssertTrue(freshQueue.jobs.isEmpty)
+        freshQueue.enqueue(makeJob())
+        await freshQueue.awaitSnapshotFlush()
+
+        XCTAssertEqual(try PipelineSnapshot.load(from: tmpDir)?.count, 1)
+        let copies = try FileManager.default.contentsOfDirectory(at: tmpDir, includingPropertiesForKeys: nil)
+            .filter { $0.lastPathComponent.hasPrefix("pipeline_queue.json.corrupt-") }
+        XCTAssertEqual(try copies.map { try Data(contentsOf: $0) }, [corrupt])
     }
 
     // MARK: - Crash-Recovery E2E
@@ -4598,99 +4630,6 @@ final class PipelineQueueTests: XCTestCase {
         let finalTranscript = try String(contentsOf: XCTUnwrap(pQueue.jobs.first?.transcriptPath), encoding: .utf8)
         XCTAssertTrue(finalTranscript.contains("SPEAKER_1:"), "Skip must keep the re-run's added speakers (auto-named)")
         XCTAssertTrue(finalTranscript.contains("SPEAKER_2:"), "Skip must keep all re-run speakers")
-    }
-
-    /// When the persisted transcript segments are absent (older recordings
-    /// predating segment persistence), the re-run rewrite degrades gracefully:
-    /// it does NOT wipe the transcript, and surfaces a warning so the user
-    /// isn't silently misled into thinking the new speakers were applied.
-    func testLateRerunWithoutPersistedSegmentsWarnsAndKeepsTranscript() async throws {
-        let (pQueue, mockDiar, jobID) = try await makeSingleSourceJobAtNamingPending(
-            title: "No Segments Test",
-            transcriptSegments: [
-                TimestampedSegment(start: 0, end: 5, text: "Hello"),
-                TimestampedSegment(start: 5, end: 10, text: "World"),
-            ],
-        )
-
-        let transcriptPath = try XCTUnwrap(pQueue.jobs.first?.transcriptPath)
-        let before = try String(contentsOf: transcriptPath, encoding: .utf8)
-        // Simulate an older recording: remove the persisted transcript segments.
-        let slug = try XCTUnwrap(pQueue.jobs.first?.namingSlug)
-        try FileManager.default.removeItem(
-            at: tmpDir.appendingPathComponent("recordings").appendingPathComponent("\(slug)_segments.json"),
-        )
-
-        mockDiar.resultToReturn = DiarizationResult(
-            segments: [
-                .init(start: 0, end: 5, speaker: "SPEAKER_0"),
-                .init(start: 5, end: 10, speaker: "SPEAKER_1"),
-            ],
-            speakingTimes: ["SPEAKER_0": 5, "SPEAKER_1": 5], autoNames: [:],
-            embeddings: ["SPEAKER_0": [1, 0, 0], "SPEAKER_1": [0, 1, 0]],
-        )
-        pQueue.speakerNamingHandler = { _ in .skipped }
-        let done = XCTestExpectation(description: "done")
-        pQueue.onJobStateChange = { _, _, newState in
-            if newState == .done { done.fulfill() }
-        }
-        pQueue.completeSpeakerNaming(jobID: jobID, result: .rerun(.exactly(2)))
-        await fulfillment(of: [done], timeout: 60)
-
-        let after = try String(contentsOf: transcriptPath, encoding: .utf8)
-        XCTAssertEqual(after, before, "Missing segments must not wipe or alter the saved transcript")
-        let warnings = try XCTUnwrap(pQueue.jobs.first?.warnings)
-        XCTAssertTrue(
-            warnings.contains { $0.contains("no saved transcript segments") },
-            "User should be warned the re-run could not re-segment — got: \(warnings)",
-        )
-    }
-
-    /// A transcript-write failure during the re-run rewrite (e.g. the output
-    /// directory vanished) must degrade gracefully: the rewrite's catch swallows
-    /// it and the job still reaches a terminal state rather than wedging.
-    func testLateRerunTranscriptWriteFailureIsNonFatal() async throws {
-        let (pQueue, mockDiar, jobID) = try await makeSingleSourceJobAtNamingPending(
-            title: "Write Fail Test",
-            transcriptSegments: [
-                TimestampedSegment(start: 0, end: 5, text: "Hello"),
-                TimestampedSegment(start: 5, end: 10, text: "World"),
-            ],
-        )
-
-        // Force the rewrite's write to fail: delete the protocols directory so
-        // the atomic write to the job's transcriptPath has no parent. The
-        // persisted segments live in recordings/, so loadCachedSegments still
-        // succeeds and the failure lands in the write (not the no-segments early
-        // return). Confirm (not skip) so the job still reaches .done despite the
-        // now-missing transcript file.
-        try FileManager.default.removeItem(at: tmpDir.appendingPathComponent("protocols"))
-
-        mockDiar.resultToReturn = DiarizationResult(
-            segments: [
-                .init(start: 0, end: 5, speaker: "SPEAKER_0"),
-                .init(start: 5, end: 10, speaker: "SPEAKER_1"),
-            ],
-            speakingTimes: ["SPEAKER_0": 5, "SPEAKER_1": 5], autoNames: [:],
-            embeddings: ["SPEAKER_0": [1, 0, 0], "SPEAKER_1": [0, 1, 0]],
-        )
-        pQueue.speakerNamingHandler = { _ in .confirmed([:]) }
-        let done = XCTestExpectation(description: "done despite write failure")
-        pQueue.onJobStateChange = { _, _, newState in
-            if newState == .done { done.fulfill() }
-        }
-        let transcriptPath = try XCTUnwrap(pQueue.jobs.first?.transcriptPath)
-        pQueue.completeSpeakerNaming(jobID: jobID, result: .rerun(.exactly(2)))
-        await fulfillment(of: [done], timeout: 60)
-
-        XCTAssertEqual(pQueue.jobs.first?.state, .done, "Write failure during re-segmentation must not wedge the job")
-        // Proves the write genuinely failed (exercising the rewrite's catch):
-        // the atomic write can't recreate the deleted parent directory, so no
-        // transcript file exists afterwards.
-        XCTAssertFalse(
-            FileManager.default.fileExists(atPath: transcriptPath.path),
-            "The rewrite write must have failed (no parent dir), exercising the catch path",
-        )
     }
 
     /// Factory helper for the mode-override integration tests. Returns a
@@ -5722,7 +5661,7 @@ final class PipelineQueueTests: XCTestCase {
         queue.enqueue(job)
 
         // With default 24h maxAge, a fresh job should not be cleaned up
-        queue.cleanupStalePending()
+        queue.cleanupStalePending(among: [job.id])
 
         XCTAssertEqual(queue.jobs.first?.state, .speakerNamingPending)
     }

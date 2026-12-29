@@ -21,6 +21,9 @@ final class WatchingControllerMicPermissionTests: XCTestCase {
         tmpDir = try makeTempDirectory(prefix: "WatchingControllerMicPermissionTests")
     }
 
+    private static let refusal = "Permission problem: Microphone permission denied. "
+        + "Allow access in System Settings → Privacy & Security → Microphone."
+
     override func tearDown() async throws {
         if let tmpDir { try? FileManager.default.removeItem(at: tmpDir) }
         try await super.tearDown()
@@ -71,7 +74,51 @@ final class WatchingControllerMicPermissionTests: XCTestCase {
         XCTAssertEqual(result, .permissionRefused)
         XCTAssertNil(controller.watchLoop)
         XCTAssertFalse(recorder.startCalled)
-        XCTAssertEqual(notifier.calls.map(\.body), ["Permission problem: Microphone permission denied"])
+        XCTAssertEqual(notifier.calls.map(\.body), [Self.refusal])
+    }
+
+    /// Still a refusal (`412`) and not a failure to retry, but not called a
+    /// permission problem.
+    func testAMacWithoutAMicrophoneIsToldThatAndNotAboutAPermission() async throws {
+        let app = ManualRecordingRequest.app(pid: getpid(), appName: "Chrome", title: "Standup")
+        permissions = PermissionsController(
+            notifier: notifier, probe: { _ in .allHealthy }, hasInputDevice: { false },
+        )
+        let controller = makeController(granted: true)
+        permissions.handle(HealthCheckResult(screenRecording: .healthy, microphone: .noInputDevice))
+        let before = notifier.calls.count
+
+        for request in [ManualRecordingRequest.microphone, app] {
+            let result = try await XCTUnwrap(controller.beginManualRecording(request)).value
+            XCTAssertEqual(result, .permissionRefused)
+        }
+
+        let refusals = notifier.calls.dropFirst(before)
+        XCTAssertEqual(refusals.map(\.title), ["Recording Not Started", "Recording Not Started"])
+        for refusal in refusals {
+            XCTAssertTrue(refusal.body.hasPrefix("No microphone is connected."), refusal.body)
+        }
+        XCTAssertFalse(recorder.startCalled)
+    }
+
+    /// Connected after the last check, then started without the app coming to
+    /// the front, over the API and from the menu.
+    func testAMicrophoneConnectedSinceTheLastCheckIsRecorded() async throws {
+        permissions = PermissionsController(
+            notifier: notifier, probe: { _ in .allHealthy }, hasInputDevice: { true },
+        )
+        let controller = makeController(granted: true)
+        let missing = HealthCheckResult(screenRecording: .healthy, microphone: .noInputDevice)
+
+        permissions.handle(missing)
+        let overTheAPI = await controller.applyRecordAction(.start)
+        XCTAssertEqual(overTheAPI, .changed)
+        XCTAssertEqual(permissions.health, .allHealthy, "what the answer reports as microphoneHealthy")
+        await controller.stopManualRecording()
+
+        permissions.handle(missing)
+        let fromTheMenu = try await XCTUnwrap(controller.beginManualRecording(.microphone)).value
+        XCTAssertEqual(fromTheMenu, .started)
     }
 
     /// The badge, `/state` and the body of a `412` read the stored health.
@@ -124,7 +171,7 @@ final class WatchingControllerMicPermissionTests: XCTestCase {
 
         XCTAssertEqual(outcome, .refused)
         XCTAssertTrue(controller.isWatching, "watching is back")
-        XCTAssertEqual(notifier.calls.map(\.body), ["Permission problem: Microphone permission denied"])
+        XCTAssertEqual(notifier.calls.map(\.body), [Self.refusal])
     }
 
     /// From the menu, where nobody waits for the outcome.
@@ -141,7 +188,7 @@ final class WatchingControllerMicPermissionTests: XCTestCase {
 
         XCTAssertTrue(controller.isWatching, "a refusal must not switch meeting detection off")
         XCTAssertFalse(recorder.startCalled)
-        XCTAssertEqual(notifier.calls.map(\.body), ["Permission problem: Microphone permission denied"])
+        XCTAssertEqual(notifier.calls.map(\.body), [Self.refusal])
     }
 
     /// Watching itself is still waiting for the same answer, as at the first
@@ -159,7 +206,6 @@ final class WatchingControllerMicPermissionTests: XCTestCase {
         XCTAssertNil(controller.watchLoop, "precondition: not watching yet")
 
         let start = try XCTUnwrap(controller.beginManualRecording(.microphone))
-        await waitFor { await gate.waiterCount == 2 }
         await gate.open()
         let result = await start.value
 
@@ -181,16 +227,15 @@ final class WatchingControllerMicPermissionTests: XCTestCase {
         await controller.startWatching()
         let first = try XCTUnwrap(controller.watchLoop)
         // The notifier answers every such prompt with no.
-        await waitFor(first.consentPolicy.decision(app: "Fjordfox", now: Date()) != .ask)
-        let answered = first.consentPolicy.decision(app: "Fjordfox", now: Date())
-        XCTAssertNotEqual(answered, .ask, "precondition: declined")
+        await waitUntil(!first.answeredCalls.calls.isEmpty)
+        let answered = try XCTUnwrap(first.consentCall(in: meeting.pattern)?.askAgainAt, "precondition: declined")
         granted = false
 
         _ = try await XCTUnwrap(controller.beginManualRecording(.microphone)).value
 
         let restored = try XCTUnwrap(controller.watchLoop)
         XCTAssertNotIdentical(restored, first)
-        XCTAssertEqual(restored.consentPolicy.decision(app: "Fjordfox", now: Date()), answered)
+        XCTAssertEqual(restored.consentCall(in: meeting.pattern)?.askAgainAt, answered)
     }
 
     /// Off before, off after, and off when it was switched off while the
@@ -226,14 +271,15 @@ final class WatchingControllerMicPermissionTests: XCTestCase {
         XCTAssertNil(controller.watchLoop, "watching was off before this start")
     }
 
-    /// A recording that ran leaves watching off, and a later refused start is
-    /// no reason to switch it on.
-    func testARefusedStartDoesNotUndoWhatAnEarlierRecordingEnded() async throws {
+    /// Switched off during a recording, and a later refused start is no reason
+    /// to switch it on.
+    func testARefusedStartDoesNotUndoWhatWasSwitchedOffDuringARecording() async throws {
         let controller = makeController()
         granted = true
         await controller.startWatching()
         let first = try await XCTUnwrap(controller.beginManualRecording(.microphone)).value
         XCTAssertEqual(first, .started, "precondition")
+        await controller.stopWatching()
         await controller.stopManualRecording()
         XCTAssertFalse(controller.isWatching, "precondition")
 

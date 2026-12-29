@@ -63,9 +63,13 @@ final class WatchingController {
     /// exists.
     var manualStartTask: Task<ManualRecordingStartResult, Never>?
 
-    /// Set by a manual start that ended meeting watching, to what the user had
-    /// answered to its browser prompts; see `restoreWatching(after:)`.
-    var watchingToRestore: BrowserConsentPolicy?
+    /// Set by a manual start that ended meeting watching, for the loop that
+    /// brings it back; see `WatchingController+Resume`.
+    var watchingToRestore: WatchingToRestore?
+
+    /// The calls running when the user stopped the last manual recording, for
+    /// watching asked for only after that.
+    var callsAtStop: WatchingToRestore?
 
     /// Set by `finishForQuit`: a start parked on a permission prompt gives up.
     var isQuitting = false
@@ -80,6 +84,7 @@ final class WatchingController {
     let notifier: any AppNotifying
     let pipeline: PipelineController
     let channelHealth: ChannelHealthController
+    let recordingSpace: RecordingSpaceMonitor
     private let permissions: PermissionsController
     let liveTranscription: LiveTranscriptionCoordinator
 
@@ -124,7 +129,8 @@ final class WatchingController {
     ///
     /// Narrower than its two siblings on three axes, because full computer
     /// control is the most invasive grant on macOS and this one only enriches a
-    /// recording. It fires only from a user-initiated toggle, since auto-watch
+    /// recording. It fires only from something the user did, a start or turning
+    /// Teams on while watching runs (`observeTeamsChoice`), since auto-watch
     /// otherwise raises a system alert three seconds after every launch with no
     /// click of any kind; only when `watchTeams` is on, since the roster read is
     /// the grant's sole consumer and is itself Teams-gated; and the production
@@ -139,7 +145,7 @@ final class WatchingController {
     /// Meeting detector factory for the auto-detect path. Injectable so tests can
     /// supply a deterministic detector instead of the IOKit-backed
     /// `PowerAssertionDetector`.
-    private let makeDetector: () -> any MeetingDetecting
+    let makeDetector: () -> any MeetingDetecting
 
     /// Recorder factory, the `makeDetector` seam's counterpart for capture.
     ///
@@ -150,6 +156,10 @@ final class WatchingController {
     /// unit test may leave files. (It does start on the hosted CI runners, so
     /// this is about where the bytes land, not about whether capture works.)
     let makeRecorder: @MainActor () -> any RecordingProvider
+
+    /// Called right before a recorder opens its devices, so a test recording that
+    /// holds them closes first.
+    var willOpenDevices: () -> Void = {}
 
     /// Engine-sync hook, wired by `activate`. Bridges to
     /// `EngineController.syncEngineSettings()`; nil until `activate` runs, in
@@ -177,12 +187,21 @@ final class WatchingController {
         makeRecorder: @escaping @MainActor () -> any RecordingProvider = { DualSourceRecorder() },
         captionFlushOverride: (@MainActor () -> Void)? = nil,
         micMuteHotkeyRegistrar: any HotkeyRegistering = GlobalHotkeyRegistrar(),
+        recordingSpace: RecordingSpaceMonitor? = nil,
     ) {
         self.micMuteHotkeyRegistrar = micMuteHotkeyRegistrar
         self.settings = settings
         self.notifier = notifier
         self.pipeline = pipeline
         self.channelHealth = channelHealth
+        self.recordingSpace = recordingSpace ?? RecordingSpaceMonitor(
+            notifier: notifier,
+            outputFolder: { [settings] in
+                .init(bookmark: settings.customOutputDirBookmark, standIn: settings.defaultOutputDir)
+            },
+            recordOnly: { [settings] in settings.recordOnly },
+            read: pipeline.queueEnvironment.readDiskSpace,
+        )
         self.permissions = permissions
         self.liveTranscription = liveTranscription
         self.captionFlushOverride = captionFlushOverride
@@ -197,6 +216,9 @@ final class WatchingController {
         self.makeDetector = makeDetector ?? { [settings] in
             Self.defaultDetector(settings: settings)
         }
+        observeTeamsChoice(wasOn: settings.watchTeams)
+        channelHealth.screenRecordingIsOn = { [permissions] in permissions.health?.screenRecording == .healthy }
+        channelHealth.onAppAudioHeard = { [permissions] in permissions.noteAppAudioHeard() }
         // See `PipelineController.onQueueReplaced`.
         pipeline.onQueueReplaced = { [weak self] queue in
             self?.builtLoops.allObjects.forEach { $0.pipelineQueue = queue }
@@ -272,23 +294,20 @@ final class WatchingController {
                     // Decided per write, not per poll: the loop calls this once
                     // when a record-only recording is persisted, so a folder that
                     // cannot be reached is reported there (see the resolver).
-                    recordOnlyDestination: { [pipeline] in
-                        .production(parent: pipeline.outputDirectory.resolve())
-                    },
+                    recordOnlyDestination: { [pipeline] in await pipeline.recordOnlyDestination() },
                     notifier: notifier,
-                    consentPolicy: takeConsentPolicyToRestore(),
                     denyListStore: ConsentDenyListStore(settings: settings),
                     unfinishedWork: unfinishedRecordingWork,
                 )
 
-                attachStateChangeHandler(to: loop, notifyOnRecording: true)
+                attachStateChangeHandler(to: loop, isManual: false)
 
                 if let health = permissions.health {
                     loop.permissionChecker = { health }
                 }
 
                 watchLoop = loop
-                loop.start()
+                loop.start(knowing: handOverWatchingToRestore(to: loop))
             }
         }
     }
@@ -311,6 +330,21 @@ final class WatchingController {
         requestScreenRecording()
         if userInitiated, settings.watchTeams {
             requestAccessibility()
+        }
+    }
+
+    /// Turning Teams on while watching runs, or is about to, asks for
+    /// Accessibility as a start with Teams on does.
+    private func observeTeamsChoice(wasOn: Bool) {
+        withObservationTracking {
+            _ = settings.watchTeams
+        } onChange: { [weak self] in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                let isOn = settings.watchTeams
+                if isOn, !wasOn, isWatching || startTask != nil { requestAccessibility() }
+                observeTeamsChoice(wasOn: isOn)
+            }
         }
     }
 
@@ -367,7 +401,7 @@ final class WatchingController {
     /// not cancel the start itself, which is a user action already in progress.
     ///
     func joinStart() async -> Bool {
-        await join { self.startTask != nil }
+        await join(within: startJoinTimeout) { self.startTask != nil } != nil
     }
 
     /// Bounded wait for the manual start alone, for a caller that just launched
@@ -380,8 +414,10 @@ final class WatchingController {
     /// clears `manualStartTask` once it has its result, so polling that is polling
     /// its completion, and giving up here does not cancel a start the user may
     /// still be about to answer.
-    func joinManualStart() async -> Bool {
-        await join { self.manualStartTask != nil }
+    ///
+    /// `limit` is what `joinStarts` left of the one bound a request has.
+    func joinManualStart(within limit: Duration) async -> Bool {
+        await join(within: limit) { self.manualStartTask != nil } != nil
     }
 
     /// Settle *both* in-flight starts, auto and manual, under one deadline.
@@ -397,23 +433,26 @@ final class WatchingController {
     /// one and then the other can watch the auto start finish, spend the second
     /// wait on the manual one, and return true while a fresh auto start is
     /// already in flight again.
-    func joinStarts() async -> Bool {
-        await join { self.startTask != nil || self.manualStartTask != nil }
+    ///
+    /// Returns what is left of the bound, for the start the request then
+    /// launches itself (`joinManualStart`), or nil when they did not settle.
+    func joinStarts() async -> Duration? {
+        await join(within: startJoinTimeout) { self.startTask != nil || self.manualStartTask != nil }
     }
 
-    /// Bounded wait for an in-flight start, shared by both joins. True when it
-    /// settled, false on expiry or cancellation. See `joinStart` for why the
-    /// bound and the polling shape are what they are.
-    private func join(while inFlight: () -> Bool) async -> Bool {
+    /// Bounded wait for an in-flight start, shared by the joins. What is left
+    /// of `limit` when it settled, nil on expiry or cancellation. See
+    /// `joinStart` for why the bound and the polling shape are what they are.
+    private func join(within limit: Duration, while inFlight: () -> Bool) async -> Duration? {
         // Opens the existential so the deadline is an instant of that clock.
-        func wait(on clock: some Clock<Duration>) async -> Bool {
-            let deadline = clock.now.advanced(by: startJoinTimeout)
+        func wait(on clock: some Clock<Duration>) async -> Duration? {
+            let deadline = clock.now.advanced(by: limit)
             while inFlight() {
-                if Task.isCancelled { return false }
-                if clock.now >= deadline { return false }
+                if Task.isCancelled { return nil }
+                if clock.now >= deadline { return nil }
                 try? await clock.sleep(for: Self.joinPollInterval)
             }
-            return true
+            return clock.now.duration(to: deadline)
         }
         return await wait(on: joinClock)
     }
@@ -471,7 +510,8 @@ final class WatchingController {
         guard watchLoop?.isManualRecording != true else { return nil }
         // A watch start still waiting for the microphone's answer gives way to
         // this one, so it is ended by it just like a running loop.
-        watchingToRestore = startTask == nil ? nil : watchingToRestore ?? BrowserConsentPolicy()
+        watchingToRestore = startTask == nil ? nil : watchingToRestore ?? WatchingToRestore()
+        callsAtStop = nil
         let task = Task { @MainActor in
             let result = await performManualRecording(request)
             manualStartTask = nil
@@ -511,9 +551,9 @@ final class WatchingController {
                 )
                 return .blockedByActiveRecording
             }
-            // Read before the stop, which answers an open prompt with no.
-            watchingToRestore = loop.consentPolicy
+            watchingToRestore = WatchingToRestore(stoppedLoop: loop, callsLeftAlone: loop.callsLeftAlone)
             loop.stop()
+            loop.followAnsweredCalls()
             watchLoop = nil
         }
 
@@ -545,9 +585,7 @@ final class WatchingController {
             recordOnly: { [settings] in settings.recordOnly },
             // Same seam as the auto-watch loop above: per write, through the
             // shared resolver.
-            recordOnlyDestination: { [pipeline] in
-                .production(parent: pipeline.outputDirectory.resolve())
-            },
+            recordOnlyDestination: { [pipeline] in await pipeline.recordOnlyDestination() },
             notifier: notifier,
             unfinishedWork: unfinishedRecordingWork,
         )
@@ -557,11 +595,12 @@ final class WatchingController {
         // transitions — same hook the auto-detect path installs, so the
         // red-tint indicator and asymmetric-silence notification work
         // for manual recordings too.
-        attachStateChangeHandler(to: loop, notifyOnRecording: false)
+        attachStateChangeHandler(to: loop, isManual: true)
 
         // The stored result, or the launch check that is still out, instead of
         // a second one that would hold the recording up for as long again.
         loop.permissionChecker = { [permissions] in await permissions.healthForStart() }
+        loop.appAudioWasHeard = { [permissions] in permissions.appAudioWasHeard }
 
         do {
             switch request {
@@ -581,16 +620,13 @@ final class WatchingController {
             watchLoop = nil // a quit began while the recorder was built: not an error
             return .failed
         } catch {
-            notifier.notify(title: "Error", body: error.localizedDescription)
+            notifier.notify(title: "Recording Not Started", body: error.localizedDescription)
             watchLoop = nil
-            // The permission arm is told apart by the error the gate raises, not
+            // A refusal is told apart by the error the gate raises, not
             // by re-asking the health check here: only the loop knows which
             // source it was about to record, and the whole point of that gate is
             // that the answer differs per source.
-            guard let recorderError = error as? RecorderError,
-                  case .permissionDenied = recorderError
-            else { return .failed }
-            return .permissionRefused
+            return (error as? RecorderError)?.isRefusal == true ? .permissionRefused : .failed
         }
     }
 
@@ -598,6 +634,7 @@ final class WatchingController {
     /// the menu and `/v1` go on showing the recording while it mixes.
     func stopManualRecording() async {
         let loop = watchLoop
+        leaveRunningCallsAlone()
         await loop?.stopManualRecording()
         if watchLoop === loop { watchLoop = nil }
     }
@@ -608,9 +645,10 @@ final class WatchingController {
     /// and post-`.error` notifications. Shared between the auto-detect path
     /// (`toggleWatching`) and the manual-recording path (`startManualRecording`)
     /// so the red-tint indicator + asymmetric-silence notification fire in both.
-    /// `notifyOnRecording` only fires "Meeting Detected" notifications for the
-    /// auto-detect path; manual recording emits its own start notification.
-    private func attachStateChangeHandler(to loop: WatchLoop, notifyOnRecording: Bool) {
+    /// Only the auto-detect path notifies "Meeting Detected" here, since a manual
+    /// recording emits its own start notification, and only the end of a manual
+    /// recording puts watching back.
+    private func attachStateChangeHandler(to loop: WatchLoop, isManual: Bool) {
         loop.onStateChange = { [weak self, weak loop, notifier] oldState, newState, cause in
             // Leaving `.recording` (natural meeting end, manual stop, or
             // mid-recording cancel — all route through this transition) is the
@@ -624,14 +662,14 @@ final class WatchingController {
                 self?.startCaptionFlush()
             }
             if newState == .error, let err = loop?.lastError {
-                notifier.notify(title: "Error", body: err)
+                notifier.notify(title: "Recording Failed", body: err)
             }
             // A loop Stop Watching let go of still changes state when its mix
             // ends, maybe during a newer recording: the monitor is not its own.
             guard let self, let loop, self.watchLoop === loop else { return }
             switch newState {
             case .recording:
-                if notifyOnRecording, let meeting = loop.currentMeeting {
+                if !isManual, let meeting = loop.currentMeeting {
                     notifier.notify(
                         title: "Meeting Detected",
                         body: "Recording: \(meeting.windowTitle)",
@@ -640,13 +678,19 @@ final class WatchingController {
                 // No source means no live recording, so there are no channels to
                 // watch and starting the monitor would only assume a topology.
                 if let source = loop.activeRecordingSource {
-                    channelHealth.start(source: source) { [weak self] in
-                        self?.watchLoop?.activeRecorder
+                    recordingSpace.start(channels: source.capturedChannels) { [weak self] in
+                        self?.watchLoop?.activeRecorder != nil
                     }
+                    channelHealth.start(
+                        source: source, isCallMissing: { [weak self] in self?.watchLoop?.isCallMissing == true },
+                        recorderProvider: { [weak self] in self?.watchLoop?.activeRecorder },
+                    )
                 }
 
             default:
+                recordingSpace.stop()
                 channelHealth.stop()
+                if isManual { manualRecordingEnded() }
             }
         }
     }

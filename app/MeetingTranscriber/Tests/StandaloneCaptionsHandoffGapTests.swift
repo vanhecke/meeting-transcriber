@@ -134,8 +134,11 @@ final class StandaloneCaptionsHandoffGapTests: XCTestCase {
         await attachWithoutWaiting(recorder, coordinator: coordinator, backlog: standalone)
         let sessionsBefore = fixture.stage.sessions.count
         let pipelinesBefore = pipelines.app.count
+        XCTAssertTrue(coordinator.recordingCaptionsRunning)
 
         let stop = Task { await coordinator.flush() }
+        // The stop has begun before the backlog is let go, or the reset could run first.
+        await waitFor(!coordinator.recordingCaptionsRunning)
         await standalone.release()
         await stop.value
         await controller.settled()
@@ -258,7 +261,7 @@ final class StandaloneCaptionsHandoffGapTests: XCTestCase {
         let filesBefore = try Self.transcripts(in: directory).count
 
         let flush = coordinator.beginFinishingCaptions()
-        coordinator.yieldStandaloneCapture = { _ in true }
+        coordinator.yieldStandaloneCapture = { _ in }
         await attachWithoutWaiting(DualSourceRecorder(), coordinator: coordinator, backlog: standalone)
         coordinator.standaloneRequested = false
         await standalone.release()
@@ -299,7 +302,7 @@ final class StandaloneCaptionsHandoffGapTests: XCTestCase {
         let filesBefore = try Self.transcripts(in: directory).count
 
         let flush = coordinator.beginFinishingCaptions()
-        coordinator.yieldStandaloneCapture = { _ in true }
+        coordinator.yieldStandaloneCapture = { _ in }
         await attachWithoutWaiting(DualSourceRecorder(), coordinator: coordinator, backlog: standalone)
         settings.parakeetLanguage = settings.parakeetLanguage == "de" ? "en" : "de"
         await waitFor(coordinator.needsRewarmWhenIdle || coordinator.warmup != .ready) // deferred, or dropped

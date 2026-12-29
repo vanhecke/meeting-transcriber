@@ -107,13 +107,22 @@ package final class FluidVAD: @unchecked Sendable {
     private static let mergeGapSeconds: TimeInterval = 0.3
     private static let minRegionSeconds: TimeInterval = 0.15
 
-    private let threshold: Float
+    package let threshold: Float
     private let loadLock = NSLock()
     private var manager: VadManager?
     private var loadingTask: Task<VadManager, any Error>?
 
-    package init(threshold: Float = 0.5) {
+    /// Builds the FluidAudio manager, fetching its model on first use.
+    typealias ManagerLoad = @Sendable (VadConfig) async throws -> VadManager
+    private let loadManager: ManagerLoad
+
+    package convenience init(threshold: Float = 0.5) {
+        self.init(threshold: threshold) { try await VadManager(config: $0) }
+    }
+
+    init(threshold: Float, loadManager: @escaping ManagerLoad) {
         self.threshold = threshold
+        self.loadManager = loadManager
     }
 
     private enum LoadStep {
@@ -146,10 +155,11 @@ package final class FluidVAD: @unchecked Sendable {
         if let manager { return .ready(manager) }
         if let existing = loadingTask { return .pending(existing) }
         let threshold = self.threshold
+        let loadManager = self.loadManager
         let task = Task<VadManager, any Error> { [weak self] in
             let config = VadConfig(defaultThreshold: threshold)
             do {
-                let mgr = try await VadManager(config: config)
+                let mgr = try await loadManager(config)
                 self?.commitLoaded(mgr)
                 return mgr
             } catch {

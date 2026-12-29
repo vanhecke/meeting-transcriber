@@ -313,6 +313,11 @@ host_skip_if_screen_locked() {
 # STATE_READ_BOUND_S, or 15 s. Read at each call, so either can be set for one
 # read (`RPC_READ_BOUND_S=5 rpc_read /healthz`).
 
+# rpc_curl <curl args>...: curl with the driver's RPC_TOKEN as bearer token. The
+# header comes from a pipe, so the token is not in curl's arguments, which the
+# process list shows.
+rpc_curl() { curl --header @<(printf 'Authorization: Bearer %s\n' "$RPC_TOKEN") "$@"; }
+
 # _rpc_fetch <path> — one bounded GET <path> with the driver's RPC_TOKEN. Leaves
 # the HTTP status in _RPC_FETCH_CODE, the body in _RPC_FETCH_BODY and, when it
 # fails, the reason in _RPC_FETCH_WHY; the readers copy what they keep, so a
@@ -326,9 +331,8 @@ _rpc_fetch() {
         return 2
     fi
     dir="$(mktemp -d "${TMPDIR:-/tmp}/rpc-read.XXXXXX")" || { _RPC_FETCH_WHY="mktemp failed"; return 2; }
-    _RPC_FETCH_CODE="$(run_bounded "$bound" curl --silent --show-error --max-time "$bound" \
+    _RPC_FETCH_CODE="$(run_bounded "$bound" rpc_curl --silent --show-error --max-time "$bound" \
         --output "$dir/body" --write-out '%{http_code}' \
-        --header "Authorization: Bearer $RPC_TOKEN" \
         "${RPC_BASE:-http://127.0.0.1:9876}$1" 2>"$dir/err")" || rc=$?
     _RPC_FETCH_BODY="$(cat "$dir/body" 2>/dev/null || true)"
     case "$rc:$_RPC_FETCH_CODE" in
@@ -774,8 +778,7 @@ watch_state() { state_query '.watchState // ""' 2>/dev/null || echo unreadable; 
 # driver's RPC_BASE and RPC_TOKEN.
 rpc_post_status() {
     local code
-    code="$(curl --silent --max-time "${3:-15}" -o /dev/null -w '%{http_code}' -X POST \
-        --header "Authorization: Bearer $RPC_TOKEN" \
+    code="$(rpc_curl --silent --max-time "${3:-15}" -o /dev/null -w '%{http_code}' -X POST \
         --header "Content-Type: application/json" \
         --data "$2" "$RPC_BASE$1" 2>/dev/null)" || true
     echo "${code:-000}"
@@ -785,8 +788,7 @@ rpc_post_status() {
 # response body, `{}` when nothing answered, so a caller's jq reads a missing
 # answer as a missing field. Same base, token and timeout as rpc_post_status.
 rpc_post() {
-    curl --silent --show-error --max-time 15 -X POST \
-        --header "Authorization: Bearer $RPC_TOKEN" \
+    rpc_curl --silent --show-error --max-time 15 -X POST \
         --header "Content-Type: application/json" \
         --data "$2" "$RPC_BASE$1" 2>/dev/null || echo '{}'
 }
@@ -2715,4 +2717,98 @@ record_hook_violation() {
         cmp -s "$copies/${copy#input/}" "$original" || { echo "the hook could not read a copy of files.$name"; return 0; }
     done < <(jq -r '.recording.files | to_entries[] | select(.value.path != null)
         | [.key, .value.input_path, .value.path] | @tsv' "$payload")
+}
+
+# --- what a recording's tracks hold -------------------------------------------
+
+# The silence floor of `mt-cli wav-verdict` itself.
+WAV_VERDICT_THRESHOLD_DBFS=-50
+
+# Whether mt-cli has to be built: when it is missing, and when any of its
+# sources is newer than the binary. A hand-run host keeps .build across
+# checkouts, and an mt-cli older than the lane could lack a subcommand or flag
+# it calls and fail with an error that blames the app.
+mtcli_stale() {
+    [ ! -x "$MTCLI" ] \
+        || [ -n "$(find "$MTCLI_PKG/Sources" "$MTCLI_PKG/Package.swift" "$MTCLI_PKG/Package.resolved" -newer "$MTCLI" -print -quit 2>/dev/null)" ]
+}
+
+# track_holds_seconds FILE SECONDS: whether a track the app is still recording
+# holds that much audio. Its length has to come from the file size: the header
+# of an open WAV still says 0, and the app's raw track has none. Both are 16 kHz
+# mono, the microphone 16-bit after a header of 4096 bytes, the app 32-bit.
+track_holds_seconds() {
+    local header=4096 rate=32000 size
+    case "$1" in *_app16k_raw.tmp) header=0 rate=64000 ;; esac
+    size="$(wc -c 2>/dev/null <"$1")" || return 1
+    [ "$size" -ge $((header + $2 * rate)) ]
+}
+
+# recordings_started_since DIR MARKER: the record-only sidecars of recordings
+# that started no earlier than MARKER was made, one path per line. The sidecar's
+# own start time decides. Its file date only narrows the search: an older
+# recording's sidecar written again since has a fresh one.
+recordings_started_since() {
+    local since file
+    since="$(date -r "$2" +%s)" || return 1
+    while IFS= read -r file; do
+        # startedAt holds whole seconds, as does `since`. UTC, because jq 1.6
+        # on macOS adds an hour in summer where the host's zone has one.
+        if TZ=UTC jq -e --argjson since "$since" '(.startedAt | fromdateiso8601) >= $since' "$file" >/dev/null 2>&1; then
+            printf '%s\n' "$file"
+        fi
+    done < <(find "$1" -name '*_meta.json' -newer "$2" 2>/dev/null)
+}
+
+# Assert one track named in the sidecar exists and carries audio.
+# $4 is the active-seconds floor: pass the fixture-calibrated one where the
+# lane controls what is played, so a capture that dies partway is caught.
+assert_sidecar_track_has_signal() {
+    local label="$1" sidecar="$2" key="$3" min_active="$4" hint="$5"
+    local name path verdict
+    name="$(jq -r ".files.$key // empty" "$sidecar")"
+    [ -n "$name" ] || fail "$label: sidecar has no $key track (.files.$key is null). $hint"
+    path="$(dirname "$sidecar")/$name"
+    [ -f "$path" ] || fail "$label: $key track WAV not found: $path"
+    # `=` form for the negative threshold: ArgumentParser reads a bare `-50` as
+    # another flag and errors out.
+    if verdict="$("$MTCLI" wav-verdict "$path" --threshold-dbfs=$WAV_VERDICT_THRESHOLD_DBFS --min-active-seconds="$min_active")"; then
+        log "$label: $key track $name capture OK: $verdict"
+    else
+        fail "$label: $key track $name is silent/too quiet (reason above). $hint"
+    fi
+}
+
+# --- a job's warnings ---------------------------------------------------------
+
+# The warnings a healthy run carries, word for word as the app writes them
+# (test_unexpected_warnings.sh compares the two). The first comes from the CI
+# host.
+#
+# No provider can answer there: the default is the Claude CLI, and the host has
+# no login for it. On a host with one, the warning is absent, and that is fine.
+E2E_WARNING_NO_PROTOCOL="Protocol generation failed — transcript saved"
+
+# Not about the host: a job of v0.8.1 that was told not to keep its transcript,
+# in a lane that writes no protocol. The app then keeps it and says so.
+E2E_WARNING_TRANSCRIPT_KEPT="Raw transcript retained because no protocol was saved"
+
+# unexpected_warnings <job JSON> [allowed...]: prints every warning of the job
+# that is not one of the allowed texts, one per line. A job without a list of
+# warnings is one too: a renamed field must not read as a clean job.
+unexpected_warnings() {
+    local job="$1"; shift
+    # jq answers nothing to an empty input, which would read as a clean job.
+    [ -n "$job" ] || { echo "the job could not be read"; return 0; }
+    jq -r 'if (.warnings | type) != "array" then "the job carries no list of warnings"
+        else .warnings[] | select(IN($ARGS.positional[]) | not) end' --args "$@" <<<"$job" 2>/dev/null \
+        || echo "the job could not be read"
+}
+
+# assert_no_unexpected_warnings <label> <job JSON> [allowed...]
+assert_no_unexpected_warnings() {
+    local label="$1" job="$2" unexpected; shift 2
+    unexpected="$(unexpected_warnings "$job" "$@")"
+    [ -z "$unexpected" ] || fail "$label: the job finished with a warning this lane does not expect: $unexpected"
+    log "$label: no warning on the job beyond the ones expected on this host"
 }

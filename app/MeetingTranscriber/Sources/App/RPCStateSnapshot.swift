@@ -178,22 +178,27 @@ import Core
             let detectingLanguage: Bool
             /// True while a recording's captions are paused: stopped from the menu, or the bar is hidden and no live transcript file is open.
             let paused: Bool
+            /// True while a new recording's captions wait for the previous ones to finish decoding.
+            let waiting: Bool
             /// Live captions without a recording, as `/v1/captions` reports them.
             let standalone: CaptionsStatusDTO
 
             static let empty = Self(
                 hypothesisMic: "", hypothesisApp: "", recentFinals: [], warmup: "none", warmupFailure: nil,
-                detectingLanguage: false, paused: false, standalone: .off,
+                detectingLanguage: false, paused: false, waiting: false, standalone: .off,
             )
         }
 
         struct PermissionHealth: Codable {
+            /// Each "healthy", "denied", "broken", "notDetermined", "notApplicable",
+            /// or "unknown" before the first check; `microphone` also
+            /// "noInputDevice" for a Mac without one.
             let screenRecording: String
             let microphone: String
             let accessibility: String
-            /// Mirror of `HealthCheckResult.isHealthy` — true only when every
-            /// permission is healthy. Lets drivers assert the aggregate without
-            /// re-deriving it from the three strings.
+            /// True when no permission the settings make use of has a problem,
+            /// which is when the badge is off. The three strings above are
+            /// what macOS answered, whatever the settings.
             let isHealthy: Bool
 
             /// Notification authorisation ("authorized", "denied",
@@ -339,9 +344,13 @@ import Core
                 let watchSlack: Bool
                 let watchDiscord: Bool
                 let watchBrowserMeetings: Bool
-                /// Bundle IDs added under Apps to Watch with "Add App…", in
-                /// the order Settings lists them.
+                /// Bundle IDs added under Apps to Watch with "Add App…" and
+                /// watched, in the order they were turned on.
                 let watchCustomApps: [String]
+                /// Those added and set to Off.
+                let watchCustomAppsOff: [String]
+                /// Apps whose calls are asked about before they are recorded.
+                let askBeforeRecordingApps: [String]
                 let autoWatch: Bool
                 let pollIntervalSeconds: Double
 
@@ -350,7 +359,7 @@ import Core
                     watchWeChat: false, watchTencentMeeting: false, watchFaceTime: false,
                     watchWhatsApp: false, watchSlack: false, watchDiscord: false,
                     watchBrowserMeetings: false,
-                    watchCustomApps: [], autoWatch: false, pollIntervalSeconds: 0,
+                    watchCustomApps: [], watchCustomAppsOff: [], askBeforeRecordingApps: [], autoWatch: false, pollIntervalSeconds: 0,
                 )
             }
 

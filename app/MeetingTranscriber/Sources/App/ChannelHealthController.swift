@@ -174,6 +174,7 @@ final class ChannelHealthController {
     /// only reported while the *other* one proves the recording is capturing
     /// something; see `ChannelFaultMonitor.update(ages:elapsedSinceStart:corroborated:)`.
     @ObservationIgnored private var lastSpeechAt: [AudioChannel: Date] = [:]
+    @ObservationIgnored private var isCallMissing = false // as of the current tick
 
     /// Red tint for the menu bar's **top** half. Composed here rather than at
     /// the call site so the topology that suppresses a phantom channel is
@@ -197,6 +198,14 @@ final class ChannelHealthController {
         let silent = appSilentActive || recordingSilentActive
         return indicatorEnabled() && channels.app && silent
     }
+
+    /// Called with each tick of a recording whose app channel has carried a
+    /// non-zero sample, which a tap without its permission never does.
+    @ObservationIgnored var onAppAudioHeard: (() -> Void)?
+
+    /// Whether Screen Recording is known to be on. An app of nothing but zeros is
+    /// then not down to a permission, since that one lets the tap hear.
+    @ObservationIgnored var screenRecordingIsOn: () -> Bool = { false }
 
     private let notifier: any AppNotifying
     private let debounceSeconds: () -> TimeInterval
@@ -228,8 +237,10 @@ final class ChannelHealthController {
     /// `recorderProvider` is supplied by the caller (it resolves the live
     /// `WatchLoop.activeRecorder`) so the controller stays free of an AppState
     /// back-reference. A tick where it returns nil is skipped, not fatal.
+    /// `isCallMissing`: the recording only waits for its call to come back.
     func start(
         source: RecordingSource,
+        isCallMissing: @escaping @MainActor () -> Bool = { false },
         recorderProvider: @escaping @MainActor () -> (any RecordingProvider)?,
     ) {
         // Before the guards: a start that turns back still records which
@@ -256,7 +267,7 @@ final class ChannelHealthController {
             while !Task.isCancelled {
                 guard let self else { return }
                 if let recorder = recorderProvider() {
-                    self.applyTick(recorder: recorder, now: Date())
+                    self.applyTick(recorder: recorder, now: Date(), isCallMissing: isCallMissing())
                 }
                 try? await Task.sleep(for: .milliseconds(100))
             }
@@ -376,12 +387,14 @@ final class ChannelHealthController {
     func applyTick(
         recorder: any RecordingProvider,
         now: Date,
+        isCallMissing: Bool = false,
     ) -> ChannelHealthEvent? {
         let mic = recorder.micLevelDBFS
         let app = recorder.appLevelDBFS
 
         micAges = recorder.micSignalAges
         appAges = recorder.appSignalAges
+        if channels.app, appAges.secondsSinceLastEnergy != nil { onAppAudioHeard?() }
         if firstTickAt == nil {
             firstTickAt = now
             log.notice(Self.firstTickLogLine(micAges: micAges, appAges: appAges))
@@ -398,6 +411,8 @@ final class ChannelHealthController {
         let speechThreshold = channelHealthMonitor.speechThresholdDBFS
         if mic >= speechThreshold { lastSpeechAt[.mic] = now }
         if app >= speechThreshold { lastSpeechAt[.app] = now }
+        self.isCallMissing = isCallMissing
+        if isCallMissing { holdSilenceWarnings(now: now) }
 
         // Before the monitors, because a terminal capture failure does not
         // depend on either monitor having something to say about it.
@@ -438,7 +453,11 @@ final class ChannelHealthController {
             log.notice(Self.silentRecordingLogLine(micDBFS: mic, appDBFS: app, window: silentRecordingMonitor.debounceSeconds))
             notifier.notify(
                 title: "Recording Appears Silent",
-                body: Self.silentRecordingMessage(for: channels),
+                body: Self.silentRecordingMessage(
+                    for: channels,
+                    appMayLackPermission: appAges.secondsSinceLastBuffer != nil
+                        && appAges.secondsSinceLastEnergy == nil && !screenRecordingIsOn(),
+                ),
                 // Suppressible on purpose, see
                 // `captureAlert(channel:fault:everCarriedSignal:)`: an auto-detected
                 // recording starts when the detector confirms rather than when
@@ -455,6 +474,20 @@ final class ChannelHealthController {
         }
 
         return event
+    }
+
+    /// Without its call a recording is silent as a matter of course. No warning
+    /// about that while it lasts, and the silence does not count once the call
+    /// is back. A fault that needs no silence to be judged is told all the same.
+    private func holdSilenceWarnings(now: Date) {
+        channelHealthMonitor.reset()
+        silentRecordingMonitor.reset()
+        if micSilentActive { micSilentActive = false }
+        if appSilentActive { appSilentActive = false }
+        if recordingSilentActive { recordingSilentActive = false }
+        let elapsed = now.timeIntervalSince(firstTickAt ?? now)
+        micFaultMonitor.disregardSilence(before: elapsed)
+        appFaultMonitor.disregardSilence(before: elapsed)
     }
 
     /// Reports what is wrong with each channel this recording opened, at most
@@ -489,6 +522,7 @@ final class ChannelHealthController {
             let alert = Self.captureAlert(
                 channel: channel, fault: fault.isWriteFailure && diskIsFull ? .diskFull : fault,
                 everCarriedSignal: ages.secondsSinceLastEnergy != nil,
+                screenRecordingIsOn: screenRecordingIsOn(),
                 stall: recorder.micCaptureStall.details,
                 startTimedOut: channel == .mic && recorder.micCaptureStartTimedOut,
                 appStartFailure: recorder.appCaptureStartFailure,
@@ -538,7 +572,7 @@ final class ChannelHealthController {
         // change mid-recording would otherwise judge the fault against one
         // threshold and its corroboration against another, and a corroboration
         // that was fresh a moment ago would expire retroactively.
-        let corroborated = lastSpeechAt[otherChannel].map { speechAt in
+        let corroborated = !isCallMissing && lastSpeechAt[otherChannel].map { speechAt in
             now.timeIntervalSince(speechAt) <= faultWindow
         } ?? false
         return switch channel {
@@ -559,7 +593,7 @@ final class ChannelHealthController {
                 // Only the app tap has the noise-floor sensor (issue #699).
                 // Read once per tick, so `/state` and the fault agree.
                 noiseFloor: appNoiseFloorOnly,
-                missesRunningCall: recorder.otherAppInCall != nil,
+                missesRunningCall: !isCallMissing && recorder.otherAppInCall != nil,
             )
         }
     }

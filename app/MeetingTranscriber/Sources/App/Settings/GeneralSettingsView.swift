@@ -9,12 +9,26 @@ struct GeneralSettingsView: View {
     @Bindable var settings: AppSettings
 
     /// Backs the Launch at Login toggle. Nil hides the row.
-    var loginItem: LoginItemController?
+    let loginItem: LoginItemController?
 
     /// Reads what macOS grants right now; tests count the calls.
-    var readPermissions: () -> PermissionsStatus = { .current() }
+    let readPermissions: () -> PermissionsStatus
 
     @State private var permissions = PermissionsStatus()
+    @State private var folderChange: OutputFolderChange
+
+    /// `recordingsDeleted`: see `OutputFolderChange.Count`. Not handed in, it is
+    /// unknown, and a change of the folder asks.
+    init(
+        settings: AppSettings, loginItem: LoginItemController? = nil,
+        readPermissions: @escaping () -> PermissionsStatus = { .current() },
+        recordingsDeleted: @escaping OutputFolderChange.Count = { _ in nil },
+    ) {
+        self.settings = settings
+        self.loginItem = loginItem
+        self.readPermissions = readPermissions
+        _folderChange = State(initialValue: OutputFolderChange(countDeleted: recordingsDeleted))
+    }
 
     var body: some View {
         Form {
@@ -23,6 +37,9 @@ struct GeneralSettingsView: View {
                     launchAtLogin(loginItem)
                 }
                 SettingToggle(.autoWatch, isOn: $settings.autoWatch)
+                SettingButton(.showWelcomeWindow) {
+                    NotificationCenter.default.post(name: .showFirstStart, object: nil)
+                }
             }
 
             Section(.mode) {
@@ -32,7 +49,7 @@ struct GeneralSettingsView: View {
                 }
             }
 
-            OutputFolderSection(settings: settings)
+            OutputFolderSection(settings: settings, change: folderChange)
 
             PermissionsSection(status: $permissions)
         }

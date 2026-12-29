@@ -1,3 +1,4 @@
+import Audio
 import Core
 import Foundation
 
@@ -90,6 +91,13 @@ extension PipelineQueue {
             updateJobState(id: job.id, to: .done)
             return
         }
+        if job.notesBasename != nil {
+            let start = await Self.recordedStart(ofTranscript: transcriptPath)
+            guard let index = jobs.firstIndex(where: { $0.id == job.id }) else { return }
+            // Also when there is none: a job from an earlier version has the
+            // stamp in the name here.
+            jobs[index].meetingStartTime = start
+        }
         do {
             let outcome = try await generateProtocol(
                 jobID: job.id, transcript: transcript, title: job.meetingTitle,
@@ -162,10 +170,13 @@ extension PipelineQueue {
     }
 
     /// The names a retry would write the notes under: the job's stem, and the
-    /// transcript's own name for a job whose stem no longer matches it.
+    /// transcript's own name for a job whose stem no longer matches it. A job
+    /// for a picked transcript has its one name (`notesBasename`), which for
+    /// notes made again is not the transcript's.
     static func existingNotes(for job: PipelineJob, transcriptPath: URL) -> Bool {
         let folder = transcriptPath.deletingLastPathComponent()
-        let stems = Set([job.namingSlug, transcriptPath.deletingPathExtension().lastPathComponent].compactMap(\.self))
+        let stems = job.notesBasename.map { [$0] }
+            ?? Set([job.namingSlug, transcriptPath.deletingPathExtension().lastPathComponent].compactMap(\.self))
         return stems.contains { FileManager.default.fileExists(atPath: folder.appendingPathComponent("\($0).md").path) }
     }
 
@@ -200,7 +211,8 @@ enum ProtocolGenerationOutcome {
 package struct NotesFromTranscriptOutcome: Equatable {
     /// One job per transcript, in the order given.
     package internal(set) var queued: [UUID] = []
-    /// Transcripts with a `.md` of the same name next to them. Never overwritten.
+    /// Transcripts with a `.md` of the same name next to them, when notes were
+    /// not asked for again. Never overwritten.
     package internal(set) var notesExist: [URL] = []
     /// Not a `.txt`, missing, empty or larger than `maxTranscriptBytes`.
     package internal(set) var unreadable: [URL] = []
@@ -229,6 +241,19 @@ package struct NotesFromTranscriptOutcome: Equatable {
     private static func names(_ urls: [URL]) -> String {
         urls.map(\.lastPathComponent).joined(separator: ", ")
     }
+
+    /// The outcome once the user answered for the transcripts in `notesExist`:
+    /// `again` is what came of making notes for them again, nil when the user
+    /// left them out and needs no notification that says so.
+    package func answered(again: Self?) -> Self {
+        var result = self
+        result.notesExist = again?.notesExist ?? []
+        result.queued += again?.queued ?? []
+        result.unreadable += again?.unreadable ?? []
+        result.alreadyQueued += again?.alreadyQueued ?? []
+        result.inUse += again?.inUse ?? []
+        return result
+    }
 }
 
 /// Meeting notes for a transcript the user picks, typically one from before
@@ -241,8 +266,10 @@ extension PipelineQueue {
     /// raw transcript whatever the setting, and never renames by the AI title,
     /// since both would act on a file the user picked rather than one the run
     /// wrote. The notes go next to it as `<name>.md`, and a transcript that
-    /// already has one is left out. A name that starts with the app's
-    /// `yyyyMMdd_HHmm` stamp gives the notes their meeting date.
+    /// already has one is left out, unless `again` asks for another set: that
+    /// one goes to a name of its own (`nameForNotesMadeAgain`). The meeting's
+    /// start is looked up by the transcript's name, for another set too, when
+    /// the job runs (`recordedStart(ofTranscript:)`).
     ///
     /// Nothing is read here, on the main actor: a file is checked by its name
     /// and size, and read off the main actor when its job runs
@@ -252,7 +279,9 @@ extension PipelineQueue {
     /// `pickedByUser` says that the user chose the files in the app, which lets
     /// a copy of them go to somebody else (`copySource`).
     @discardableResult
-    package func enqueueNotes(fromTranscripts urls: [URL], pickedByUser: Bool = false) -> NotesFromTranscriptOutcome {
+    package func enqueueNotes(
+        fromTranscripts urls: [URL], pickedByUser: Bool = false, again: Bool = false,
+    ) -> NotesFromTranscriptOutcome {
         var outcome = NotesFromTranscriptOutcome()
         var queuedPaths = Set(
             jobs.filter { $0.generatesNotesOnly == true && !$0.state.isTerminal }
@@ -263,7 +292,8 @@ extension PipelineQueue {
                 outcome.unreadable.append(url)
                 continue
             }
-            guard !FileManager.default.fileExists(atPath: Self.notesURL(forTranscript: url).path) else {
+            let hasNotes = FileManager.default.fileExists(atPath: Self.notesURL(forTranscript: url).path)
+            guard again || !hasNotes else {
                 outcome.notesExist.append(url)
                 continue
             }
@@ -279,11 +309,10 @@ extension PipelineQueue {
             var job = PipelineJob(
                 meetingTitle: stem, appName: "Transcript", mixPath: nil, appPath: nil, micPath: nil, micDelay: 0,
                 titleOrigin: .placeholder,
-                meetingStartTime: Self.meetingStart(fromStem: stem),
                 saveRawTranscriptSeparately: true, useAITitleForFilenames: false,
             )
             job.transcriptPath = url
-            job.notesBasename = stem
+            job.notesBasename = hasNotes ? nameForNotesMadeAgain(fromTranscript: url) : stem
             job.generatesNotesOnly = true
             if pickedByUser { notePickedFile(url, of: job.id) }
             enqueue(job)
@@ -338,10 +367,54 @@ extension PipelineQueue {
         url.deletingPathExtension().appendingPathExtension("md")
     }
 
+    /// `<name>_notes_2`, or the next number: the first that is no file's name
+    /// and that no job in the queue is to write in the same folder. A `.txt`
+    /// counts too, since its own notes would go to that name, and so does a
+    /// finished job, which can still be retried.
+    private func nameForNotesMadeAgain(fromTranscript url: URL) -> String {
+        let stem = url.deletingPathExtension()
+        let folder = stem.deletingLastPathComponent()
+        let jobNames = Set(jobs.filter { job in
+            job.transcriptPath.map { Self.isSameFile($0.deletingLastPathComponent(), folder) } ?? false
+        }.compactMap(\.notesBasename))
+        var number = 2
+        while true {
+            let name = "\(stem.lastPathComponent)_notes_\(number)"
+            let file = folder.appendingPathComponent(name)
+            let isTaken = ["md", "txt"].contains { FileManager.default.fileExists(atPath: file.appendingPathExtension($0).path) }
+                || jobNames.contains(name)
+            if !isTaken { return name }
+            number += 1
+        }
+    }
+
     private static let stemStampFormatter = DateFormatter.filenameStamp("yyyyMMdd_HHmm")
 
-    /// The meeting start a name like `20261030_0900_standup` records, nil
-    /// for any other name.
+    /// The start the app's own recording of this meeting noted, from the sidecar
+    /// kept with the recording (`recordingsDir(besideProtocols:)`), or from one
+    /// beside the transcript. Nil without one: a recording with a single track
+    /// has none when an earlier version made it, an import never has, retention
+    /// deletes it with the tracks, and a transcript moved elsewhere is out of
+    /// its reach.
+    nonisolated static func recordedStart(ofTranscript url: URL) async -> Date? {
+        await Task.detached {
+            let folder = url.deletingLastPathComponent()
+            let stem = url.deletingPathExtension().lastPathComponent
+            return [recordingsDir(besideProtocols: folder), folder].lazy
+                .compactMap { RecordingSidecar.readForReimport(fromDirectory: $0, basename: stem)?.startedAt }.first
+        }.value
+    }
+
+    /// The date in a picked transcript's name, for a job that has nothing
+    /// better. It is when the meeting was only if the app recorded it: the
+    /// transcript of an import is named after the time of the import.
+    static func fileNameDate(of job: PipelineJob) -> Date? {
+        guard job.notesBasename != nil, job.meetingStartTime == nil, let transcriptPath = job.transcriptPath else { return nil }
+        return meetingStart(fromStem: transcriptPath.deletingPathExtension().lastPathComponent)
+    }
+
+    /// The time a name like `20261030_0900_standup` starts with, nil for any
+    /// other name.
     static func meetingStart(fromStem stem: String) -> Date? {
         guard stem.count >= 13 else { return nil }
         return stemStampFormatter.date(from: String(stem.prefix(13)))

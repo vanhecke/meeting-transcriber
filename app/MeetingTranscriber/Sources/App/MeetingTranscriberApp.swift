@@ -1,6 +1,5 @@
 import Audio
 import AudioTapLib
-import Combine
 import Core
 import os.log
 import Pipeline
@@ -52,6 +51,9 @@ struct MeetingTranscriberApp: App {
     @State private var loginItem = LoginItemController()
     @State private var settingsNavigator = SettingsNavigator()
     @State private var iconAnimator = MenuBarIconAnimator()
+    @State private var firstStart: FirstStartWindow
+    @State private var recordingTest: RecordingTest
+    @State private var notesProviderCheck: NotesProviderCheck
     // Keeps the progress updater alive for the app's lifetime; it is seeded in
     // `init` and observes menu tracking on its own, so nothing reads it back and
     // the analyzer cannot see that use.
@@ -83,11 +85,14 @@ struct MeetingTranscriberApp: App {
         #endif
         state.startPersistentLogStreamer()
         _appState = State(initialValue: state)
+        let recordingTest = state.makeRecordingTest()
+        _recordingTest = State(initialValue: recordingTest)
+        _firstStart = State(initialValue: FirstStartWindow { recordingTest.reset() })
+        _notesProviderCheck = State(initialValue: NotesProviderCheck(settings: state.settings))
         AppDelegate.install(state)
         _menuProgressUpdater = State(initialValue: state.makeMenuProgressUpdater())
         AppPaths.migrateIfNeeded()
         NotificationManager.shared.setUp()
-        state.pipeline.restorePendingNotionExports()
         // The verdict was taken in `AppLauncher.main()`, before `AppState` was
         // built. It is reported here because this is the first point at which
         // the notification centre is set up (issue #703).
@@ -97,15 +102,8 @@ struct MeetingTranscriberApp: App {
         // `_app_raw.tmp` must be
         // re-mixed by `recoverCrashedRecordings` BEFORE it's cleaned up, so the
         // delete can no longer run first here (issue #379).
-        let suppressAutoWatch = ProcessInfo.processInfo.environment["MEETINGTRANSCRIBER_DEBUG_SUPPRESS_AUTOWATCH"] == "1"
         // Auto-watch: schedule on main run loop after app finishes launching.
-        // E2E drivers that force channel-health flags via env var also set
-        // `MEETINGTRANSCRIBER_DEBUG_SUPPRESS_AUTOWATCH=1` so a +3 s
-        // `toggleWatching` doesn't reset the forced flag through the
-        // normal `channelHealth.stop()` path.
-        if (CommandLine.arguments.contains("--auto-watch")
-            || UserDefaults.standard.bool(forKey: "autoWatch"))
-            && !suppressAutoWatch {
+        if Self.shouldAutoWatch(autoWatchSetting: state.settings.autoWatch) {
             DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
                 NotificationCenter.default.post(name: .autoWatchStart, object: nil)
             }
@@ -130,6 +128,7 @@ struct MeetingTranscriberApp: App {
         speakerNamingWindow
         settingsWindow
         recordAppWindow
+        firstStartWindow
     }
 
     // MARK: - Menu Bar
@@ -152,7 +151,7 @@ struct MeetingTranscriberApp: App {
             onToggleMicMute: appState.micMuteToggle,
             micMuteShortcut: appState.micMuteShortcut,
             onOpenProtocol: openProtocol,
-            onOpenProtocolsFolder: openProtocolsFolder,
+            onOpenProtocolsFolder: { Task { await openProtocolsFolder() } },
             onOpenSettings: {
                 bringWindowToFront(id: "settings")
             },
@@ -162,16 +161,21 @@ struct MeetingTranscriberApp: App {
             onProcessFiles: processAudioFiles,
             onDismissJob: { id in appState.pipelineQueue.removeJob(id: id) },
             onQuit: quit,
-            pendingConsentApp: appState.pendingConsentApp,
+            pendingConsent: appState.pendingConsent,
             onAnswerPendingConsent: appState.answerPendingConsent,
+            lowDiskSpaceLine: appState.lowDiskSpaceLine,
+            recordingStopsAt: appState.recordingStopsAt,
+            onKeepRecording: appState.keepRecording,
             notionExportEnabled: appState.settings.notionExportEnabled,
             onGenerateNotesFromTranscripts: generateNotesFromTranscripts,
             captionsPreparing: appState.liveTranscription.warmup.isPreparing,
             captionsPaused: appState.showsCaptionsPausedLine,
+            captionsWaiting: appState.liveTranscription.captionsWaiting,
             standaloneCaptions: appState.standaloneCaptionsMenuItem,
             onToggleLiveCaptions: appState.toggleLiveCaptions,
             speechEngine: appState.engines.activeTranscriptionEngine,
             onRetrySpeechModel: appState.retrySpeechModel,
+            watchingAfterRecording: appState.watching.afterRecording,
         )
     }
 
@@ -193,9 +197,7 @@ struct MeetingTranscriberApp: App {
             )
         }
         .onReceive(NotificationCenter.default.publisher(for: .autoWatchStart)) { _ in
-            if !appState.isWatching {
-                appState.watching.toggleWatching(userInitiated: false)
-            }
+            appState.watching.startWatchingAtLaunch()
         }
         .onReceive(NotificationCenter.default.publisher(for: .showSpeakerNaming)) { _ in
             showNamingWindow()
@@ -206,11 +208,32 @@ struct MeetingTranscriberApp: App {
         .onReceive(NotificationCenter.default.publisher(for: .closeSettings)) { _ in
             closeWindow(id: "settings")
         }
+        // Here and not in `init`: a meeting waiting for names opens its window
+        // through the `.showSpeakerNaming` receiver above.
+        .task { appState.pipeline.restoreSavedJobsAtLaunch() }
+        // The output folder can be on a drive that comes later.
+        .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didMountNotification)) { _ in
+            Task { await appState.pipeline.volumeWasMounted() }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .showFirstStart)) { _ in
+            firstStart.request()
+            bringWindowToFront(id: FirstStartWindow.id)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .appWillQuit)) { _ in
+            firstStart.appWillQuit()
+        }
+        // Here and not in the window: closing one only hides it, and with it its view.
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.willCloseNotification)) { notification in
+            firstStart.windowWillClose(notification)
+        }
+        .task {
+            if firstStart.opensAtLaunch { bringWindowToFront(id: FirstStartWindow.id) }
+        }
         .task {
             await appState.engines.preloadActiveModel()
         }
         .task {
-            appState.updateChecker.startPeriodicChecks(settings: appState.settings)
+            appState.updateChecker?.startPeriodicChecks(settings: appState.settings)
         }
         .task {
             await appState.permissions.check()
@@ -285,16 +308,16 @@ struct MeetingTranscriberApp: App {
                 // serialise on stage_timing.jsonl. Fallback fires only in the
                 // test-only PipelineQueue init that leaves it nil.
                 stageTimingLog: appState.pipeline.queue.stageTimingLog ?? StageTimingLog(),
-                recordingsDeleted: appState.pipeline.recordingsDeleted,
+                recordingsDeleted: appState.pipeline.recordingsDeleted(by:),
+                recordingsDeletedByFolder: appState.pipeline.recordingsDeleted(byChoosing:),
+                queueIsOnStandIn: { appState.pipeline.queueIsOnStandIn },
                 enrollmentDiarizerFactory: { FluidDiarizer(mode: appState.settings.diarizerMode) },
                 namingDialogActive: appState.pipeline.queue.pendingSpeakerNaming != nil,
                 pipelineBusy: appState.pipeline.queue.isProcessing,
                 onSpeakerMutate: appState.pipeline.queue.refreshKnownSpeakerNames,
                 // The pipeline's file and the app's notifier, so Known Voices
                 // and enrollment edit the same DB and report through one channel.
-                speakerMatcherFactory: SpeakerMatcher.factory(
-                    dbPath: appState.pipeline.speakersDB, notifier: appState.notifier,
-                ),
+                speakerMatcherFactory: SpeakerMatcher.factory(dbPath: appState.pipeline.speakersDB, notifier: appState.notifier),
                 legacyWhisperModels: appState.engines.legacyWhisperModels,
                 captionWarmup: appState.liveTranscription.warmup,
                 keptRecordingCodec: appState.pipeline.recordingCompaction.codecStatus,
@@ -303,6 +326,7 @@ struct MeetingTranscriberApp: App {
             )
             #if !APPSTORE
             .hooks(appState.pipeline.hooksSettings)
+            .automationServer(appState.rpcController.status)
             #endif
             .environment(appState.standaloneCaptions)
         }
@@ -426,11 +450,17 @@ struct MeetingTranscriberApp: App {
         appState.pipeline.enqueueFiles(panel.urls)
     }
 
-    /// Starts in the notes folder, where the app's transcripts are.
     private func generateNotesFromTranscripts() {
+        appState.pipeline.generateNotes(choosing: chooseTranscripts, offersProviderSettings: MissingNotesProviderAlert.ask) { withNotes, othersGoOn in
+            ExistingNotesQuestion(transcripts: withNotes, othersGoOn: othersGoOn).ask()
+        }
+    }
+
+    /// Starts in the notes folder, where the app's transcripts are.
+    private func chooseTranscripts() -> [URL] {
         let panel = NSOpenPanel()
         panel.title = "Select Transcripts"
-        panel.message = "Meeting notes are saved next to each transcript. Transcripts that already have notes are skipped."
+        panel.message = "Meeting notes are saved next to each transcript. For a transcript that already has notes, the app asks first."
         panel.allowedContentTypes = [.plainText]
         let filter = TranscriptPanelDelegate()
         panel.delegate = filter
@@ -438,8 +468,7 @@ struct MeetingTranscriberApp: App {
         panel.canChooseDirectories = false
         panel.directoryURL = appState.settings.effectiveOutputDir
         // The panel holds its delegate weakly.
-        guard withExtendedLifetime(filter, { panel.runModal() }) == .OK, !panel.urls.isEmpty else { return }
-        appState.pipeline.generateNotes(fromTranscripts: panel.urls)
+        return withExtendedLifetime(filter) { panel.runModal() } == .OK ? panel.urls : []
     }
 
     private func bringWindowToFront(id: String) {
@@ -459,8 +488,8 @@ struct MeetingTranscriberApp: App {
         }
     }
 
-    private func openProtocolsFolder() {
-        let protocols = appState.settings.effectiveOutputDir
+    private func openProtocolsFolder() async {
+        let protocols = await appState.pipeline.outputDirectory.locate().url
         let accessing = protocols.startAccessingSecurityScopedResource()
         defer { if accessing { protocols.stopAccessingSecurityScopedResource() } }
         try? FileManager.default.createDirectory(at: protocols, withIntermediateDirectories: true)
@@ -489,7 +518,8 @@ struct MeetingTranscriberApp: App {
     /// the one outcome they cannot see for themselves: a menu bar app that is
     /// gone looks exactly like one that is idle. A clean quit is the normal
     /// launch and stays silent; so does a second instance, which is not a
-    /// crash, though it is logged because two instances share one marker and
+    /// crash, though it is logged: `InstanceLock` lets one start only beside a stuck
+    /// copy or one from before the lock, the two share one marker, and
     /// only the later one is covered from here on.
     static func reportPreviousExit(_ exit: PreviousExit, to notifier: any AppNotifying, now: Date = Date()) {
         switch exit {
@@ -497,10 +527,10 @@ struct MeetingTranscriberApp: App {
             break
 
         case let .stillRunning(pid):
-            logger.warning("another_instance_running pid=\(pid)")
+            logger.warning("another_instance_running pid=\(pid, privacy: .public)")
 
         case let .unclean(lastAlive):
-            logger.warning("previous_run_ended_without_quit lastAlive=\(lastAlive.description)")
+            logger.warning("previous_run_ended_without_quit lastAlive=\(lastAlive.description, privacy: .public)")
             let notice = PreviousExitNotice(lastAlive: lastAlive, now: now)
             // `.standard` on purpose, decided rather than defaulted. This is
             // posted at launch, which after a reboot or a login-item start is
@@ -519,16 +549,42 @@ struct MeetingTranscriberApp: App {
         }
     }
 
-    /// Whether auto-watch should be enabled based on CLI flags or user settings.
+    /// Whether watching starts by itself at launch.
+    ///
+    /// E2E drivers that force channel-health flags via env var also set
+    /// `MEETINGTRANSCRIBER_DEBUG_SUPPRESS_AUTOWATCH=1` so a +3 s
+    /// `toggleWatching` doesn't reset the forced flag through the normal
+    /// `channelHealth.stop()` path.
     static func shouldAutoWatch(
+        autoWatchSetting: Bool,
         commandLineArgs: [String] = CommandLine.arguments,
-        autoWatchSetting: Bool = UserDefaults.standard.bool(forKey: "autoWatch"),
+        environment: [String: String] = ProcessInfo.processInfo.environment,
     ) -> Bool {
-        commandLineArgs.contains("--auto-watch") || autoWatchSetting
+        (commandLineArgs.contains("--auto-watch") || autoWatchSetting)
+            && environment["MEETINGTRANSCRIBER_DEBUG_SUPPRESS_AUTOWATCH"] != "1"
     }
+}
 
-    /// Returns the protocol path from the last completed job, if any.
-    static func lastCompletedProtocolPath(completedJobs: [PipelineJob]) -> URL? {
-        completedJobs.last?.protocolPath
+// MARK: - Welcome Window
+
+extension MeetingTranscriberApp {
+    private var firstStartWindow: some Scene {
+        Window("Welcome", id: FirstStartWindow.id) {
+            FirstStartView(
+                settings: appState.settings,
+                test: recordingTest,
+                notes: notesProviderCheck,
+                watching: appState.watching.forFirstStart,
+                openSettings: { tab in
+                    appState.settings.settingsPane = tab
+                    bringWindowToFront(id: "settings")
+                },
+                onDone: { closeWindow(id: FirstStartWindow.id) },
+            )
+            .onAppear {
+                if !firstStart.mayStayOpen { closeWindow(id: FirstStartWindow.id) }
+            }
+        }
+        .windowResizability(.contentSize)
     }
 }

@@ -1,4 +1,5 @@
 import CoreGraphics
+import Foundation
 
 /// Pattern definition for detecting active meetings via window titles.
 package struct AppMeetingPattern: Equatable {
@@ -12,8 +13,14 @@ package struct AppMeetingPattern: Equatable {
     /// before recording starts, instead of auto-recording. Browser meetings set
     /// this (issue #503): the WebRTC power assertion that detects them fires for
     /// any WebRTC use, not just meetings, so a prompt is the false-positive
-    /// filter. Native desktop clients leave it false and keep auto-start.
+    /// filter. Native desktop clients leave it false; whether one asks first is
+    /// the user's choice (`AppSettings.askBeforeRecordingApps`), not the
+    /// pattern's.
     package let requiresRecordingConsent: Bool
+    /// What anything asking "is this the same app" goes by. The app name, except
+    /// for an app the user added: that one's name is its file name, which can
+    /// change, so it is known by its bundle ID.
+    package let identity: String
 
     package init(
         appName: String,
@@ -23,6 +30,7 @@ package struct AppMeetingPattern: Equatable {
         minWindowWidth: CGFloat = 200,
         minWindowHeight: CGFloat = 200,
         requiresRecordingConsent: Bool = false,
+        identity: String? = nil,
     ) {
         self.appName = appName
         self.ownerNames = ownerNames
@@ -31,6 +39,48 @@ package struct AppMeetingPattern: Equatable {
         self.minWindowWidth = minWindowWidth
         self.minWindowHeight = minWindowHeight
         self.requiresRecordingConsent = requiresRecordingConsent
+        self.identity = identity ?? appName
+    }
+
+    /// The app as Apps to Watch calls it, for anything the user reads.
+    package var nameInSettings: String {
+        identity == Self.faceTime.identity ? SettingID.watchFaceTime.name : appName
+    }
+
+    /// Whether the call is held by a process that goes by this app's name
+    /// without being known as the app. Such a call is always asked about.
+    package private(set) var isFromUnknownProcess = false
+
+    package func fromUnknownProcess() -> Self {
+        var copy = self
+        copy.isFromUnknownProcess = true
+        return copy
+    }
+
+    /// Whether every meeting of it is asked about, whatever the user chose for
+    /// the app.
+    package var alwaysAsks: Bool {
+        requiresRecordingConsent || isFromUnknownProcess
+    }
+
+    /// How long a browser may give no sign of a call that goes on. A network
+    /// drop of 45 s left Chrome without its connection for 39 s, on a real
+    /// Jitsi page.
+    private static let browserDropout: TimeInterval = 60
+
+    /// How long a meeting of it has to be out of sight to have ended: for its
+    /// recording as for what the user answered about it, so the two cannot
+    /// disagree about which call it is.
+    package func endGap(gracePeriod: TimeInterval) -> TimeInterval {
+        requiresRecordingConsent ? max(gracePeriod, Self.browserDropout) : gracePeriod
+    }
+
+    /// Whether both stand for one app. Two added apps are one only by bundle
+    /// ID; an added app and one known by name also count as one when they share
+    /// the name, as Teams added by hand and Teams found by its power assertion do.
+    package func isSameApp(as other: Self) -> Bool {
+        if identity == other.identity { return true }
+        return appName == other.appName && (identity == appName || other.identity == other.appName)
     }
 }
 

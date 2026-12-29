@@ -21,6 +21,8 @@ package class DualSourceRecorder: RecordingProvider {
     package private(set) var isRecording = false
     private(set) var recordingStartDate: Date = .distantPast
     private var startTimestamp: String?
+    @ObservationIgnored private var context: RecordingContext?
+    @ObservationIgnored private var micDelay: TimeInterval?
     @ObservationIgnored private var stopped = LastRecordingCapture() // polled, never observed
 
     package var appLevelDBFS: Double {
@@ -158,10 +160,16 @@ package class DualSourceRecorder: RecordingProvider {
         self.selectTapPIDs = selectTapPIDs
     }
 
-    /// Remove leftover raw app temp files (current or legacy suffix) a previous
-    /// crash left behind. Run AFTER `recoverCrashedRecordings` (which consumes
-    /// the recoverable ones via `buildRecording`) so a rescuable recording isn't
-    /// deleted before it's re-mixed — only genuinely unusable temps (e.g. 0-byte) remain to delete.
+    /// Remove raw app temp files (current or legacy suffix) nobody needs any
+    /// more: one without a single sample, and one whose recording has its mix
+    /// (`hasItsMix`).
+    /// Run AFTER `recoverCrashedRecordings`, which consumes the ones it can mix.
+    ///
+    /// Any other temp stays, however old and however often its recovery has
+    /// failed. It is the only copy of the far end of a call, and nothing here
+    /// can tell a disk that is still full from a temp that can never be mixed,
+    /// so neither an age nor a count of attempts may decide. It does not go
+    /// unnoticed: `recoverCrashedRecordings` reports it once per launch.
     ///
     /// `minAge` skips a temp still being written by an in-progress recording
     /// (recent mtime). This runs in the launch queue-build Task, which a
@@ -182,13 +190,16 @@ package class DualSourceRecorder: RecordingProvider {
         let cutoff = now.addingTimeInterval(-minAge)
         let markerCutoff = reapMarkersWrittenBefore ?? launchedAt
 
-        for file in entries where RecordingFileSuffix.stripAppRaw(from: file.lastPathComponent) != nil {
+        for file in entries {
+            guard let stem = RecordingFileSuffix.stripAppRaw(from: file.lastPathComponent) else { continue }
             if let mtime = (try? fm.attributesOfItem(atPath: file.path)[.modificationDate]) as? Date,
                mtime > cutoff { continue }
+            guard !holdsSamples(file) || hasItsMix(stem: stem, in: recordingsDir) else { continue }
             try? fm.removeItem(at: file)
             logger.info("Removed orphaned temp file: \(file.lastPathComponent)")
         }
         removeStaleMixStaging(in: entries, olderThan: cutoff)
+        removeSidecarsWithoutAudio(in: entries, olderThan: cutoff)
 
         // Markers whose recording can never be rescued. A start that threw
         // before capture opened leaves one with no tracks at all; a track that
@@ -200,7 +211,8 @@ package class DualSourceRecorder: RecordingProvider {
         // The guard is "written before this process existed", NOT the `minAge`
         // window pass 1 uses, because the two files age differently: a raw temp
         // is touched on every buffer, so a live one is always fresh, while a
-        // marker is written once at start and never again. Its age is the
+        // marker is written at the start, when the participants and the offset
+        // are known, and then not until the stop. Its age is close to the
         // recording's length, so any window at all eventually expires under a
         // recording that is still running — and a mic wedged mid-capture (the
         // issue #588 shape) delivers no buffers, leaving a bare-header track
@@ -226,8 +238,9 @@ package class DualSourceRecorder: RecordingProvider {
     /// lazily-initialised `Date()` would not do — nothing guarantees it is
     /// touched before the first `start()`. Unreadable resolves to the distant
     /// past, which reaps nothing at all: leaving a stale marker costs a warning
-    /// per launch, reaping a live one costs the recording.
-    nonisolated private static let launchedAt: Date = {
+    /// per launch, reaping a live one costs the recording. The staging recovery
+    /// spares the unfinished owner-only writes of this process the same way.
+    package nonisolated static let launchedAt: Date = {
         var info = kinfo_proc()
         var size = MemoryLayout<kinfo_proc>.stride
         var mib: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_PID, getpid()]
@@ -244,11 +257,11 @@ package class DualSourceRecorder: RecordingProvider {
     /// holding under 4 KB of PCM, a tenth of a second nobody would want rescued.
     nonisolated private static let emptyTrackBytes = 4096
 
-    /// Whether a later recovery pass could still rescue this stem: no mix yet,
-    /// and either a raw app temp or a mic track with PCM past its header. A
-    /// stem that already has a mix is finished whatever its marker says, and
-    /// leaving that marker would turn into a false crash the moment the
-    /// finished job moves the mix into the output folder.
+    /// Whether a later recovery pass could still rescue this stem: no mix that
+    /// holds it (`hasItsMix`), and either a raw app temp or a mic track with PCM
+    /// past its header. A stem that already has its mix is finished whatever its
+    /// marker says, and leaving that marker would turn into a false crash the
+    /// moment the finished job moves the mix into the output folder.
     ///
     /// Size is the test, not readability: an unfinalized header reads as zero
     /// frames while its PCM is intact, so probing readability here would reap
@@ -261,21 +274,59 @@ package class DualSourceRecorder: RecordingProvider {
     /// something to explain, and deleting audio files here is a far worse
     /// failure mode than keeping them.
     nonisolated private static func isStillRescuable(stem: String, in dir: URL) -> Bool {
-        let fm = FileManager.default
+        guard !hasItsMix(stem: stem, in: dir) else { return false }
+        return crashedTemp(stem: stem, in: dir) != nil || holdsAudio(stem: stem, in: dir)
+    }
+
+    /// How much shorter than its raw app temp a mix may be, in seconds. A mix
+    /// is never shorter than its app track, whatever the microphone did; this
+    /// is for the rounding when a temp of an older version is resampled.
+    nonisolated private static let mixLengthTolerance: TimeInterval = 0.1
+
+    /// Whether this stem has a mix that holds its recording. A mix is renamed
+    /// into place only when it is complete, but nothing forces its content to
+    /// the disk first, so a power cut can leave an empty or cut one under the
+    /// final name, and older versions did not check what they had written.
+    ///
+    /// The raw app temp is what such a mix is measured by, in seconds because
+    /// the two have different formats. Without a temp there is nothing better
+    /// than the mix, so it counts as it is: made again it would have the
+    /// microphone alone. The rate of an older temp is the one the recovery
+    /// assumes, since nothing else is known of it.
+    package nonisolated static func hasItsMix(stem: String, in dir: URL) -> Bool {
         let mix = dir.appendingPathComponent(stem + RecordingFileSuffix.mix)
-        guard !fm.fileExists(atPath: mix.path) else { return false }
-        if crashedTemp(stem: stem, in: dir) != nil { return true }
-        let mic = dir.appendingPathComponent(stem + RecordingFileSuffix.mic)
-        let size = (try? fm.attributesOfItem(atPath: mic.path)[.size] as? Int) ?? 0
-        return size > emptyTrackBytes
+        guard FileManager.default.fileExists(atPath: mix.path) else { return false }
+        guard let temp = crashedTemp(stem: stem, in: dir), holdsSamples(temp.url) else { return true }
+        guard let seconds = AudioMixer.duration(of: mix), seconds > 0 else { return false }
+        let samplesPerSecond = temp.isLegacy ? defaultRecordRate * defaultAppChannels : AudioConstants.targetSampleRate
+        let recorded = Double(fileSize(temp.url) / MemoryLayout<Float>.size) / Double(samplesPerSecond)
+        return seconds + mixLengthTolerance >= recorded
+    }
+
+    /// Whether any track of this stem has something in it, by the same test of
+    /// the size.
+    nonisolated private static func holdsAudio(stem: String, in dir: URL) -> Bool {
+        if let temp = crashedTemp(stem: stem, in: dir), holdsSamples(temp.url) { return true }
+        return fileSize(dir.appendingPathComponent(stem + RecordingFileSuffix.mic)) > emptyTrackBytes
+    }
+
+    /// Whether a raw app temp holds a whole sample.
+    nonisolated private static func holdsSamples(_ temp: URL) -> Bool {
+        fileSize(temp) >= MemoryLayout<Float>.size
+    }
+
+    nonisolated private static func fileSize(_ url: URL) -> Int {
+        (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int) ?? 0
     }
 
     // MARK: - Crash recovery (#379 durability, part 3)
 
     /// Stems of recordings whose writer was killed mid-capture: a leftover raw
-    /// app temp (current or legacy suffix) with no matching `_mix.wav`. In the
-    /// normal flow `buildRecording` deletes the `.tmp` once the mix exists, so a
-    /// surviving `.tmp` means `stop()` never ran. Pure — operates on filenames only.
+    /// app temp (current or legacy suffix) or in-progress marker with no
+    /// matching `_mix.wav`. In the normal flow both are deleted once the mix
+    /// exists, so a surviving one means the stop never ran or did not finish.
+    /// Pure: operates on filenames only, so the caller leaves out a mix that
+    /// does not hold its recording.
     nonisolated static func crashedRecordingStems(in filenames: [String]) -> [String] {
         let mixStems = Set(filenames.compactMap { name -> String? in
             name.hasSuffix(RecordingFileSuffix.mix)
@@ -332,18 +383,22 @@ package class DualSourceRecorder: RecordingProvider {
     /// version holds raw device-rate stereo and gets the pre-resampler
     /// interpretation (device rate/channels + buildRecording's mic-duration
     /// rate cross-check). The mic WAV header is repaired first (a crash leaves
-    /// it unfinalized). The per-track `micDelay` is unrecoverable after a
-    /// crash, so the tracks are mixed from their file starts — a sub-100 ms
-    /// drift vs. a clean recording, an acceptable cost to rescue audio that
-    /// would otherwise be lost.
+    /// it unfinalized). What the marker says the recording is about goes into a
+    /// recording sidecar beside the mix, where the orphan scan reads it, also
+    /// for a recording with one track: its title is lost otherwise. It is
+    /// written before the mix takes its name, since a mix ends the recovery
+    /// for good; one left without a mix is replaced by the next attempt. The
+    /// offset between the tracks comes from the marker too. Without it (an
+    /// older marker, or a crash within a moment of the later track's first
+    /// buffer) both are mixed from their file starts, which is off by as long
+    /// as the app stayed silent at first.
     @discardableResult
     nonisolated static func recoverCrashedRecording(stem: String, in recDir: URL) throws -> URL {
         // A stem another recovery has already mixed is done. Its raw app temp
         // is gone by then, so what is left looks like a microphone-only
         // recording, and rebuilding it would rename a microphone-only mix
         // over the complete one.
-        let existingMix = recDir.appendingPathComponent(stem + RecordingFileSuffix.mix)
-        if FileManager.default.fileExists(atPath: existingMix.path) { return existingMix }
+        if hasItsMix(stem: stem, in: recDir) { return recDir.appendingPathComponent(stem + RecordingFileSuffix.mix) }
         let temp = crashedTemp(stem: stem, in: recDir)
         let micWav = recDir.appendingPathComponent(stem + RecordingFileSuffix.mic)
         let hasMic = FileManager.default.fileExists(atPath: micWav.path)
@@ -352,6 +407,9 @@ package class DualSourceRecorder: RecordingProvider {
         guard temp != nil || hasMic else {
             throw RecorderError.noAudioData
         }
+        let interrupted = InProgressRecording.read(from: inProgressMarker(stem: stem, in: recDir))
+        // The nearest thing to a stop time a crash leaves.
+        let lastWrite = lastTrackWrite(stem: stem, in: recDir)
         if hasMic { _ = try? WavHeaderRepair.repairIfNeeded(at: micWav) }
 
         let rate = temp?.isLegacy == true ? defaultRecordRate : AudioConstants.targetSampleRate
@@ -361,26 +419,32 @@ package class DualSourceRecorder: RecordingProvider {
             micAudioFileURL: hasMic ? micWav : nil,
             actualSampleRate: rate,
             actualChannels: channels,
-            micDelay: 0,
+            micDelay: interrupted?.micDelaySeconds ?? 0,
         )
-        let recording = try buildRecording(
+        let startedAt = interrupted?.startedAt ?? .distantPast
+        return try buildRecording(
             from: result,
             recordingsDir: recDir,
             timestamp: stem,
-            recordingStartDate: .distantPast,
-            recordingStopDate: .distantPast,
+            recordingStartDate: startedAt,
+            recordingStopDate: interrupted == nil ? startedAt : lastWrite ?? startedAt,
             format: CaptureFormat(
                 requestedChannels: channels,
                 requestedRate: rate,
                 targetRate: AudioConstants.targetSampleRate,
             ),
-        )
-        return recording.mixPath
+        ) { built in
+            var recording = built
+            recording.micMuteIntervals = MicMuteLog.recoveredIntervals(stem: stem, in: recDir, micTrack: built.micPath)
+            interrupted?.context?.writeSidecar(for: recording)
+        }.mixPath
     }
 
     /// Scan `dir` for crashed recordings (see `crashedRecordingStems`) and
-    /// re-mix each. Returns the count recovered; ones that can't be re-mixed
-    /// (e.g. a 0-byte temp) are left for `cleanupTempFiles`. Runs from the
+    /// re-mix each. Returns the count recovered. One that can't be re-mixed is
+    /// left as it is, a damaged mix it may have included; `onFailure` gets its
+    /// stem when there is audio in it. The next call tries it again unless
+    /// `skipping` says not to. Runs from the
     /// launch queue-build (the first watch-start / enqueue), before
     /// `recoverOrphanedRecordings` enqueues the recovered `_mix.wav`.
     ///
@@ -398,16 +462,22 @@ package class DualSourceRecorder: RecordingProvider {
         in dir: URL,
         minAge: TimeInterval = 30,
         now: Date = Date(),
+        skipping: (String) -> Bool = { _ in false },
+        onFailure: (String) -> Void = { _ in },
     ) -> Int {
         let fm = FileManager.default
-        let names = (try? fm.contentsOfDirectory(atPath: dir.path)) ?? []
+        let names = ((try? fm.contentsOfDirectory(atPath: dir.path)) ?? []).filter { name in
+            guard name.hasSuffix(RecordingFileSuffix.mix) else { return true }
+            return hasItsMix(stem: String(name.dropLast(RecordingFileSuffix.mix.count)), in: dir)
+        }
         let cutoff = now.addingTimeInterval(-minAge)
         var recovered = 0
-        for stem in crashedRecordingStems(in: names) {
+        for stem in crashedRecordingStems(in: names) where !skipping(stem) {
             // Freshness is read off the TRACKS, not the marker: the marker is
-            // written once at start, so an hour into a live recording it looks
-            // ancient while the tracks are still growing. Re-mixing under a
-            // running writer is what this guard exists to prevent.
+            // written early on and then not until the stop, so an hour into a
+            // live recording it looks ancient while the tracks are still
+            // growing. Re-mixing under a running writer is what this guard
+            // exists to prevent.
             if lastTrackWrite(stem: stem, in: dir).map({ $0 > cutoff }) ?? true { continue }
             do {
                 let mix = try recoverCrashedRecording(stem: stem, in: dir)
@@ -419,9 +489,10 @@ package class DualSourceRecorder: RecordingProvider {
                 logger.info("Recovered crashed recording: \(mix.lastPathComponent)")
                 recovered += 1
             } catch {
-                // Error left redacted: for re-imports the stem is title-derived,
-                // and a recovery file error embeds that filename in its description.
-                logger.warning("Could not recover crashed recording \(stem): \(error.localizedDescription)")
+                // The stem stays redacted: for re-imports it is title-derived.
+                // `logText` names no file, unlike the error's description.
+                logger.warning("Could not recover crashed recording \(stem): \(error.logText, privacy: .public)")
+                if holdsAudio(stem: stem, in: dir) { onFailure(stem) }
             }
         }
         return recovered
@@ -461,6 +532,40 @@ package class DualSourceRecorder: RecordingProvider {
         micStartsMuted = true
     }
 
+    package func noteContext(_ context: RecordingContext) {
+        self.context = context
+        saveMarker()
+    }
+
+    /// Write the marker of the running recording. Nothing between recordings:
+    /// a marker that comes back after the stop reads as a crash.
+    private func saveMarker() {
+        guard let stem = startTimestamp else { return }
+        InProgressRecording(startedAt: recordingStartDate, context: context, micDelaySeconds: micDelay)
+            .write(to: Self.inProgressMarker(stem: stem, in: recordingsDir))
+    }
+
+    /// Save the offset between the tracks once both have begun. Polled, since
+    /// it can take the app minutes to play its first sound and the buffers
+    /// arrive on real-time threads.
+    private func saveMicDelayOnceKnown() {
+        guard let stem = startTimestamp else { return }
+        Task { [weak self] in
+            while self?.isWaitingForMicDelay(stem: stem) == true {
+                try? await Task.sleep(for: .milliseconds(500))
+            }
+        }
+    }
+
+    /// False once the offset of recording `stem` is saved or the recording over.
+    private func isWaitingForMicDelay(stem: String) -> Bool {
+        guard startTimestamp == stem, let session = captureSession else { return false }
+        guard let measured = session.measuredMicDelay else { return true }
+        micDelay = measured
+        saveMarker()
+        return false
+    }
+
     package private(set) var canMuteMic = false
     package private(set) var isMicMuted = false
 
@@ -490,7 +595,8 @@ package class DualSourceRecorder: RecordingProvider {
         // Written before capture opens and removed in `stop()`, so a surviving
         // one means this process died mid-recording. The app temp says the same
         // for a recording that taps an app; this covers the ones that do not.
-        try? Data().write(to: Self.inProgressMarker(stem: ts, in: recordingsDir))
+        recordingStartDate = Date()
+        saveMarker()
 
         // ── AudioTapLib capture session ──
         // A source with no target opens no tap at all, so it gets neither a
@@ -546,6 +652,8 @@ package class DualSourceRecorder: RecordingProvider {
 
         isRecording = true
         recordingStartDate = Date()
+        saveMarker()
+        if source.capturesAppAudio, source.capturesMicrophone { saveMicDelayOnceKnown() }
 
         logger.info("Recording started: \(source.logDescription), \(self.recordRate) Hz, \(self.appChannels)ch")
     }
@@ -588,7 +696,17 @@ package class DualSourceRecorder: RecordingProvider {
         captureSession = nil
 
         let ts = startTimestamp ?? Self.timestamp()
+        // The last write of the marker, for a quit during the file work: the
+        // offset may be newer than the last time the recorder asked. Zero is
+        // also what a recording with one track reports.
+        if captureResult.micDelay != 0 {
+            micDelay = captureResult.micDelay
+            saveMarker()
+        }
+        let about = context
         startTimestamp = nil
+        context = nil
+        micDelay = nil
 
         // The capture session writes 16 kHz mono (in-IOProc resample), so that —
         // not the device-facing recordRate/appChannels — is the expected file
@@ -600,6 +718,7 @@ package class DualSourceRecorder: RecordingProvider {
             timestamp: ts,
             recordingStartDate: recordingStartDate,
             recordingStopDate: stopDate,
+            context: about,
             format: CaptureFormat(requestedChannels: 1, requestedRate: targetRate, targetRate: targetRate),
         )
     }

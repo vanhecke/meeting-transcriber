@@ -479,7 +479,7 @@ jobs:
     # Same-repo only: this job runs on the self-hosted runner.
     if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.code == 'true') && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
     runs-on: [self-hosted, local]
-    timeout-minutes: 10
+    timeout-minutes: 15
     permissions:
       contents: read
       actions: write
@@ -499,7 +499,9 @@ jobs:
             audiotap-spm-${{ runner.os }}-
       - name: Swift tests
         id: swift-tests
-        timeout-minutes: 5
+        # Usually 3 to 4 min, one of them the build. A slow runner was cut off at 5 min
+        # with every test already started, and the red job cancelled the whole run.
+        timeout-minutes: 10
         run: cd tools/audiotap && swift test --parallel --enable-code-coverage
       - uses: ./.github/actions/export-lcov
         if: success()

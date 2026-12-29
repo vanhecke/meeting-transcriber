@@ -25,8 +25,8 @@ package struct RecordingSidecar: Codable {
 
     /// Schema version stamped into every new sidecar. Bump when fields are
     /// added/removed/repurposed so downstream consumers can branch on it.
-    /// 2 added `trigger`. 3 added `micMuteIntervals`.
-    static let currentVersion = 3
+    /// 2 added `trigger`. 3 added `micMuteIntervals`. 4 added `titleOrigin`.
+    static let currentVersion = 4
 
     /// How the recording was started. Consumers apply different policies to
     /// the two: a very short auto capture is usually a false trigger worth
@@ -42,16 +42,23 @@ package struct RecordingSidecar: Codable {
 
     let version: Int
     package let title: String
+    /// Whether `title` names the meeting. Nil on sidecars before version 4,
+    /// which do not vouch for their title.
+    let titleOrigin: MeetingTitleOrigin?
     package let appName: String
     package let startedAt: Date
     /// Never before `startedAt`. The file holds whole seconds, so the two are
     /// equal for a recording that started and stopped within one second.
-    let stoppedAt: Date
+    package let stoppedAt: Date
     package let participants: [String]
     package let micDelaySeconds: TimeInterval
     /// Seconds of the mic track the user muted. Nil on sidecars before version 3.
     let micMuteIntervals: [MicMuteInterval]? // swiftlint:disable:this discouraged_optional_collection
     package private(set) var files: Files
+    /// True on the staging sidecar of a recording made in record-only mode, so
+    /// a recovery neither transcribes nor sends it. Left out everywhere else:
+    /// no file in the output folder has it, which is why it raised no version.
+    package private(set) var recordOnly: Bool? // swiftlint:disable:this discouraged_optional_boolean
 
     /// Raw storage so an unrecognised value decodes as `nil` instead of
     /// throwing. `read()` swallows decode errors, so a strict `Trigger?` would
@@ -61,8 +68,9 @@ package struct RecordingSidecar: Codable {
     private let triggerRaw: String?
 
     /// `nil` for version 1 sidecars, which predate the field, and for values
-    /// introduced by a newer schema version than this build knows.
-    var trigger: Trigger? {
+    /// introduced by a newer schema version than this build knows. Also for a
+    /// recovered recording nothing says the start of.
+    package var trigger: Trigger? {
         triggerRaw.flatMap(Trigger.init(rawValue:))
     }
 
@@ -73,8 +81,8 @@ package struct RecordingSidecar: Codable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case version, title, appName, startedAt, stoppedAt
-        case participants, micDelaySeconds, micMuteIntervals, files
+        case version, title, titleOrigin, appName, startedAt, stoppedAt
+        case participants, micDelaySeconds, micMuteIntervals, files, recordOnly
         case triggerRaw = "trigger"
     }
 
@@ -85,21 +93,23 @@ package struct RecordingSidecar: Codable {
         stoppedAt: Date,
         participants: [String],
         micDelaySeconds: TimeInterval,
-        trigger: Trigger,
+        trigger: Trigger?,
         mixFilename: String,
         appFilename: String?,
         micFilename: String?,
         micMuteIntervals: [MicMuteInterval] = [],
+        titleOrigin: MeetingTitleOrigin? = nil,
     ) {
         self.version = Self.currentVersion
         self.title = title
+        self.titleOrigin = titleOrigin
         self.appName = appName
         self.startedAt = startedAt
         self.stoppedAt = stoppedAt
         self.participants = participants
         self.micDelaySeconds = micDelaySeconds
         self.micMuteIntervals = micMuteIntervals
-        self.triggerRaw = trigger.rawValue
+        self.triggerRaw = trigger?.rawValue
         self.files = Files(mix: mixFilename, app: appFilename, mic: micFilename)
     }
 
@@ -141,10 +151,8 @@ package struct RecordingSidecar: Codable {
         encoder.dateEncodingStrategy = .iso8601
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         let data = try encoder.encode(self)
-        try data.write(to: url, options: .atomic)
-        // Holds meeting title + participants — match the owner-only (0600)
-        // treatment of the audio it sits beside.
-        try FileManager.default.restrictToOwner(url)
+        // Holds meeting title + participants, like the audio it sits beside.
+        try FileManager.default.writeForOwnerOnly(data, to: url)
     }
 
     /// Decode `<directory>/<basename>\(filenameSuffix)`, or nil when missing/malformed.
@@ -160,22 +168,22 @@ package struct RecordingSidecar: Codable {
     }
 
     /// Write the recording sidecar of `recording` beside its mix, for a
-    /// dual-source recording the pipeline is about to process. Stage 3 moves
-    /// it out of staging with the mix. Without it a later re-import of the
-    /// tracks would take the mic offset as zero and lose the mute times. A
-    /// recording with one track has no offset to keep and gets none. A failed
-    /// write is logged and costs only that re-import.
+    /// recording the pipeline is about to process. Stage 3 moves it out of
+    /// staging with the mix. Without it a later re-import of the tracks would
+    /// take the mic offset as zero and lose the mute times, and a recording
+    /// whose job was lost its title. A failed write is logged and costs only
+    /// what the file would say.
     package static func writeRecordingSidecar(
         for recording: RecordingResult,
-        title: String,
+        title: MeetingTitle,
         appName: String,
         trigger: Trigger,
         participants: [String],
+        recordOnly: Bool = false,
     ) {
-        guard let app = recording.appPath, let mic = recording.micPath,
-              let url = recordingSidecarURL(besideMix: recording.mixPath) else { return }
-        let sidecar = Self(
-            title: title,
+        guard let url = recordingSidecarURL(besideMix: recording.mixPath) else { return }
+        var sidecar = Self(
+            title: title.text,
             appName: appName,
             startedAt: recording.recordingStartDate,
             stoppedAt: recording.recordingStopDate,
@@ -183,10 +191,12 @@ package struct RecordingSidecar: Codable {
             micDelaySeconds: recording.micDelay,
             trigger: trigger,
             mixFilename: recording.mixPath.lastPathComponent,
-            appFilename: app.lastPathComponent,
-            micFilename: mic.lastPathComponent,
+            appFilename: recording.appPath?.lastPathComponent,
+            micFilename: recording.micPath?.lastPathComponent,
             micMuteIntervals: recording.micMuteIntervals,
+            titleOrigin: title.origin,
         )
+        if recordOnly { sidecar.recordOnly = true }
         do {
             try sidecar.write(to: url)
         } catch {
@@ -208,18 +218,21 @@ package struct RecordingSidecar: Codable {
         return mix.deletingLastPathComponent().appendingPathComponent(track.stem + recordingFilenameSuffix)
     }
 
-    /// The mic delay in the recording sidecar beside `mix`, for orphan
-    /// recovery. Nil without one this build can read, and for one whose
-    /// `files.mix` names another file: that sidecar was not written for this
-    /// recording, and its offset would shift the merge as wrongly as zero.
-    /// Nil too for a delay the recording has no room for.
-    package static func recordedMicDelay(besideMix mix: URL) -> TimeInterval? {
+    /// The recording sidecar beside `mix`, for orphan recovery. Nil without
+    /// one this build can read, and for one whose `files.mix` names another
+    /// file: that sidecar was not written for this recording, and its offset
+    /// would shift the merge as wrongly as zero.
+    package static func recorded(besideMix mix: URL) -> Self? {
         guard let url = recordingSidecarURL(besideMix: mix), let sidecar = read(from: url),
               sidecar.files.mix == mix.lastPathComponent else { return nil }
-        let folder = mix.deletingLastPathComponent()
-        return sidecar.usableMicDelay(
-            app: sidecar.files.app.map(folder.appendingPathComponent), mic: sidecar.files.mic.map(folder.appendingPathComponent),
-        )
+        return sidecar
+    }
+
+    /// `title` and whether it names the meeting, for a recording recovered
+    /// under it. Nil for a blank one.
+    package var recordedTitle: MeetingTitle? {
+        guard !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+        return MeetingTitle(text: title, origin: titleOrigin ?? .placeholder)
     }
 
     /// Rewrite the recording sidecar at `source` as

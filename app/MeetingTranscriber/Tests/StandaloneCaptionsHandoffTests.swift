@@ -52,6 +52,17 @@ final class StandaloneCaptionsHandoffTests: XCTestCase {
         return (controller, { finishTail.finish() })
     }
 
+    /// A test recording holds the same devices until this call.
+    func testWhoeverHoldsTheDevicesIsToldBeforeTheCaptureOpens() async {
+        let (controller, _) = make()
+        var sessionsWhenTold: [Int] = []
+        controller.willOpenDevices = { sessionsWhenTold.append(self.sessions.count) }
+        controller.setEnabled(true)
+        await controller.settled()
+        XCTAssertEqual(sessionsWhenTold, [0])
+        XCTAssertEqual(sessions.count, 1)
+    }
+
     /// The coordinator calls the hooks; going through it pins that wiring too.
     func testARecordingTakesTheCaptureOverAndHandsItBack() async throws {
         let coordinator = fixture.makeCoordinator()
@@ -163,9 +174,7 @@ final class StandaloneCaptionsHandoffTests: XCTestCase {
         controller.setEnabled(true)
         await controller.settled()
         controller.restartIfCapturing()
-        for _ in 0 ..< 50 where releases.isEmpty {
-            await Task.yield()
-        }
+        await waitFor(!releases.isEmpty)
         XCTAssertEqual(releases.count, 1, "the restart waits for its flush")
 
         controller.setEnabled(false)
@@ -233,10 +242,8 @@ final class StandaloneCaptionsHandoffTests: XCTestCase {
         await controller.settled()
 
         await coordinator.attachSinks(to: DualSourceRecorder())
-        for _ in 0 ..< 20 where sessions.count < 2 {
-            await Task.yield()
-            await controller.settled()
-        }
+        await waitFor(sessions.count >= 2)
+        await controller.settled()
 
         XCTAssertEqual(sessions.count, 2)
         XCTAssertTrue(controller.isCapturing)
@@ -300,10 +307,8 @@ final class StandaloneCaptionsHandoffTests: XCTestCase {
         XCTAssertTrue(controller.isWaitingForRecording)
 
         settings.standaloneCaptionsAppBundleID = nil
-        for _ in 0 ..< 50 where controller.isEnabled {
-            await Task.yield()
-            await controller.settled()
-        }
+        await waitFor(!controller.isEnabled)
+        await controller.settled()
 
         XCTAssertFalse(controller.isEnabled)
         XCTAssertFalse(controller.isWaitingForRecording)
@@ -362,13 +367,18 @@ final class StandaloneCaptionsHandoffTests: XCTestCase {
         controller.setEnabled(true)
         await controller.settled()
 
-        // Recording 1 attaches, stops (`startCaptionFlush` queues gen-1 flush), and before that Task
-        // runs Recording 2 attaches in the same main-actor turn and bumps `recordingGeneration` to 2.
+        // Recording 1 attaches and stops (`startCaptionFlush` queues the flush for generation 1).
+        // Recording 2 attaches before that flush is over and bumps `recordingGeneration` to 2.
         await coordinator.attachSinks(to: DualSourceRecorder())
+        let first = coordinator.recordingGeneration
         watching.startCaptionFlush()
         XCTAssertEqual(watching.captionFlushesInFlight, 1)
         settings.liveCaptionsOverlayEnabled = false
         await coordinator.attachSinks(to: DualSourceRecorder())
+        // The standalone captions still flush, so both recordings' resets wait for that flush.
+        // Recording 1's never runs, recording 2 took its place; recording 2's sets the pause at
+        // its end. The stop's flush does not wait for it: both are waited for, in either order.
+        await coordinator.waitForCaptionBacklog()
         await waitFor({ watching.captionFlushesInFlight == 0 }, timeout: .seconds(5))
 
         XCTAssertEqual(watching.captionFlushesInFlight, 0)
@@ -376,5 +386,12 @@ final class StandaloneCaptionsHandoffTests: XCTestCase {
         XCTAssertFalse(controller.isCapturing)
         XCTAssertTrue(coordinator.recordingHasCaptions)
         XCTAssertTrue(coordinator.captionsPaused, "late flush of recording 1 must not clear recording 2's pause")
+
+        // The stop's flush ends before the pause is set, unless the scheduler says otherwise.
+        // One that ends after it, which only a direct call makes certain:
+        await coordinator.flush(endingRecording: first)
+        XCTAssertTrue(controller.isWaitingForRecording)
+        XCTAssertTrue(coordinator.recordingHasCaptions)
+        XCTAssertTrue(coordinator.captionsPaused, "nor one that ends once the pause is set")
     }
 }

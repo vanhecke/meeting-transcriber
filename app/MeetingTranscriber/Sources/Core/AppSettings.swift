@@ -251,7 +251,8 @@ package final class AppSettings { // swiftlint:disable:this type_body_length
     /// (`MicInputDetector.safariPatterns`), Firefox by its main process doing so
     /// (`MicInputDetector.firefoxPatterns`).
     /// Off by default — opt-in, and browser meetings prompt before recording
-    /// (the WebRTC signal isn't meeting-exclusive), unlike native auto-start.
+    /// (the WebRTC signal isn't meeting-exclusive). Native apps ask only when
+    /// listed in `askBeforeRecordingApps`.
     package var watchBrowserMeetings: Bool {
         didSet { defaults.set(watchBrowserMeetings, forKey: "watchBrowserMeetings") }
     }
@@ -263,6 +264,14 @@ package final class AppSettings { // swiftlint:disable:this type_body_length
     /// worth persisting.
     package var consentDeniedApps: [String] {
         didSet { defaults.set(consentDeniedApps, forKey: "consentDeniedApps") }
+    }
+
+    /// Native call apps whose calls wait for a yes before they are recorded, as
+    /// browser meetings always do: a built-in app by the name it is watched
+    /// under, an added one by bundle ID (`AppMeetingPattern.identity`).
+    /// Empty by default: every native app records on its own.
+    package var askBeforeRecordingApps: [String] {
+        didSet { defaults.set(askBeforeRecordingApps, forKey: "askBeforeRecordingApps") }
     }
 
     /// Mic-input-detected call apps (see `MicInputDetector`). Off by default —
@@ -295,6 +304,13 @@ package final class AppSettings { // swiftlint:disable:this type_body_length
         didSet { defaults.set(watchCustomApps, forKey: "watchCustomApps") }
     }
 
+    /// Added apps set to Off: still listed in Settings, not watched. Kept apart
+    /// from `watchCustomApps`, so that whatever reads that list, an older version
+    /// included, never records one of them.
+    package var watchCustomAppsOff: [String] {
+        didSet { defaults.set(watchCustomAppsOff, forKey: "watchCustomAppsOff") }
+    }
+
     /// Auto-start watching on app launch.
     package var autoWatch: Bool {
         didSet { defaults.set(autoWatch, forKey: "autoWatch") }
@@ -302,16 +318,26 @@ package final class AppSettings { // swiftlint:disable:this type_body_length
 
     // MARK: - Recording
 
+    /// Applied to stored values too: a poll interval of zero, or one that is
+    /// not a number, would have the watch loop poll without a pause, and one
+    /// beyond any use would never let it poll again.
+    private static func usableSeconds(_ value: Double?, or standard: Double) -> Double {
+        guard let value, value.isFinite else { return standard }
+        return min(max(value, 1), 3600)
+    }
+
     package var pollInterval: Double {
         didSet {
-            if pollInterval < 1.0 { pollInterval = 1.0 }
+            let usable = Self.usableSeconds(pollInterval, or: Defaults.pollInterval)
+            if pollInterval != usable { pollInterval = usable }
             defaults.set(pollInterval, forKey: "pollInterval")
         }
     }
 
     package var endGrace: Double {
         didSet {
-            if endGrace < 1.0 { endGrace = 1.0 }
+            let usable = Self.usableSeconds(endGrace, or: Defaults.endGrace)
+            if endGrace != usable { endGrace = usable }
             defaults.set(endGrace, forKey: "endGrace")
         }
     }
@@ -367,6 +393,11 @@ package final class AppSettings { // swiftlint:disable:this type_body_length
     /// defaults between recordings (issue #1090). Not a setting the user sees.
     package var micRawArrayGainStore: MicRawArrayGainStore {
         MicRawArrayGainStore(defaults: defaults)
+    }
+
+    /// Not a setting the user sees either.
+    package var appAudioHeardStore: AppAudioHeardStore {
+        AppAudioHeardStore(defaults: defaults)
     }
 
     package var silentTrackWatchdogEnabled: Bool {
@@ -1176,6 +1207,7 @@ package final class AppSettings { // swiftlint:disable:this type_body_length
         watchWebex = defaults.bool(forKey: "watchWebex", default: true)
         watchBrowserMeetings = defaults.bool(forKey: "watchBrowserMeetings", default: false)
         consentDeniedApps = defaults.stringArray(forKey: "consentDeniedApps") ?? []
+        askBeforeRecordingApps = defaults.stringArray(forKey: "askBeforeRecordingApps") ?? []
         watchWeChat = defaults.bool(forKey: "watchWeChat", default: false)
         watchTencentMeeting = defaults.bool(forKey: "watchTencentMeeting", default: false)
         watchFaceTime = defaults.bool(forKey: "watchFaceTime", default: false)
@@ -1183,10 +1215,11 @@ package final class AppSettings { // swiftlint:disable:this type_body_length
         watchSlack = defaults.bool(forKey: "watchSlack", default: false)
         watchDiscord = defaults.bool(forKey: "watchDiscord", default: false)
         watchCustomApps = defaults.stringArray(forKey: "watchCustomApps") ?? []
+        watchCustomAppsOff = defaults.stringArray(forKey: "watchCustomAppsOff") ?? []
         autoWatch = defaults.bool(forKey: "autoWatch", default: false)
 
-        pollInterval = defaults.object(forKey: "pollInterval") as? Double ?? Defaults.pollInterval
-        endGrace = defaults.object(forKey: "endGrace") as? Double ?? Defaults.endGrace
+        pollInterval = Self.usableSeconds(defaults.object(forKey: "pollInterval") as? Double, or: Defaults.pollInterval)
+        endGrace = Self.usableSeconds(defaults.object(forKey: "endGrace") as? Double, or: Defaults.endGrace)
         noMic = defaults.bool(forKey: "noMic", default: false)
         recordOnly = defaults.bool(forKey: "recordOnly", default: false)
         micDeviceUID = defaults.object(forKey: "micDeviceUID") as? String ?? ""
@@ -1227,7 +1260,7 @@ package final class AppSettings { // swiftlint:disable:this type_body_length
         whisperKitCustomModelFolderPath = defaults.string(forKey: "whisperKitCustomModelFolderPath") ?? ""
         whisperKitCustomModelFolderBookmark = defaults.data(forKey: "whisperKitCustomModelFolderBookmark")
         whisperKitCustomModelValidation = .notConfigured
-        let storedWhisperLanguage = defaults.object(forKey: "whisperLanguage") as? String ?? "de"
+        let storedWhisperLanguage = Self.whisperLanguage(stored: defaults.object(forKey: "whisperLanguage") as? String)
         whisperLanguage = storedWhisperLanguage
         parakeetLanguage = defaults.object(forKey: "parakeetLanguage") as? String ?? ""
         parakeetModel = defaults.string(forKey: "parakeetModel").flatMap(ParakeetModelSetting.init(rawValue:)) ?? .v3

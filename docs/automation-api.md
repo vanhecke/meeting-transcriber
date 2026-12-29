@@ -31,6 +31,10 @@ The inspection-only `/state` response's `lastJob` also exposes the optional
   loopback and accepts local connections only; it is never reachable off the
   machine.
 
+If the port is taken or the server cannot start, the app tries again four times
+within about a minute and then stops trying. Settings says so below the switch;
+turning it off and on starts over.
+
 ## Authentication
 
 Two layers of defense, both enforced on every request:
@@ -53,10 +57,13 @@ Two layers of defense, both enforced on every request:
    loopback address they connect to, so they pass; a browser page sends an
    `Origin`, so it is kept out.
 
-Read the token into a shell variable for the examples below:
+The examples below use these two lines. `auth` reads the token for each
+request and curl takes the header from stdin (`-H @-`). Written into the
+command as `-H "Authorization: ..."`, the token would show in the process list
+while curl runs. [`mt-cli`](../tools/mt-cli/) reads the token by itself.
 
 ```bash
-TOKEN=$(cat ~/Library/Application\ Support/MeetingTranscriber/.rpc-token)
+auth() { printf 'Authorization: Bearer %s\n' "$(cat ~/Library/Application\ Support/MeetingTranscriber/.rpc-token)"; }
 BASE=http://127.0.0.1:9876
 ```
 
@@ -149,8 +156,8 @@ another host or in a container that cannot hand the app a path. The request
 body is the raw file, not multipart:
 
 ```bash
-curl -sS -X POST "$BASE/v1/upload?filename=standup.m4a" \
-  -H "Authorization: Bearer $TOKEN" \
+auth | curl -sS -X POST "$BASE/v1/upload?filename=standup.m4a" \
+  -H @- \
   -H "Content-Type: application/octet-stream" \
   --data-binary @standup.m4a
 # {"uploadID":"3f0c...e9","bytes":5242880}
@@ -266,8 +273,8 @@ Responses:
   records). A `path` that does not exist stays `400`.
 
 ```bash
-curl -sS -X POST "$BASE/v1/transcribe" \
-  -H "Authorization: Bearer $TOKEN" \
+auth | curl -sS -X POST "$BASE/v1/transcribe" \
+  -H @- \
   -H "Content-Type: application/json" \
   -d '{"path":"/Users/me/Recordings/standup.wav","maxWaitSeconds":900}'
 ```
@@ -280,8 +287,8 @@ cannot read that path. Add `?include=transcript` to fold the transcript text int
 the response as a `transcript` field:
 
 ```bash
-curl -sS -X POST "$BASE/v1/transcribe?include=transcript" \
-  -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+auth | curl -sS -X POST "$BASE/v1/transcribe?include=transcript" \
+  -H @- -H "Content-Type: application/json" \
   -d '{"path":"/Users/me/Recordings/standup.wav"}'
 ```
 
@@ -328,8 +335,8 @@ Responses:
   longer be read; nothing is enqueued then.
 
 ```bash
-curl -sS -X POST "$BASE/v1/jobs" \
-  -H "Authorization: Bearer $TOKEN" \
+auth | curl -sS -X POST "$BASE/v1/jobs" \
+  -H @- \
   -H "Content-Type: application/json" \
   -d '{"paths":["/Users/me/Recordings/standup.wav"]}'
 ```
@@ -351,7 +358,7 @@ An empty list is `{"jobs":[]}`. To retrieve inline transcript text, use the
 individual job's `GET /v1/jobs/<id>?include=transcript`.
 
 ```bash
-curl -sS "$BASE/v1/jobs" -H "Authorization: Bearer $TOKEN"
+auth | curl -sS "$BASE/v1/jobs" -H @-
 ```
 
 ### GET /v1/jobs/&lt;id&gt;
@@ -382,7 +389,7 @@ sees `error` and keeps polling may therefore see the job run again and end in
 earlier error.
 
 ```bash
-curl -sS "$BASE/v1/jobs/<id>" -H "Authorization: Bearer $TOKEN"
+auth | curl -sS "$BASE/v1/jobs/<id>" -H @-
 ```
 
 ### GET /v1/jobs/&lt;id&gt;/naming
@@ -395,7 +402,16 @@ assign names itself).
 Responses:
 
 - `200 OK` with a [NamingStatusDTO](#namingstatusdto).
-- `404 Not Found` if the id is unknown or the job is not awaiting naming.
+- `404 Not Found` if the id is unknown, the job is not awaiting naming, or its
+  speaker data cannot be read (see below).
+
+A job whose speaker data cannot be read stays `speakerNamingPending` with a
+warning that names the drive, and confirm and skip answer `409`. It can be named
+again once the data can be read. That never happens when the output folder was
+deleted or the file itself cannot be read, and no endpoint ends the wait: the
+user finishes the meeting in the menu, with Finish Without Names (the job ends
+`done` with its transcript, and `POST /v1/jobs/<id>/notes/retry` can make the
+notes if a provider is set) or gives it up with Dismiss.
 
 ### POST /v1/jobs/&lt;id&gt;/naming
 
@@ -427,7 +443,8 @@ there is nothing to confirm (`409`) or store.
 Responses:
 
 - `200 OK` on success.
-- `409 Conflict` if the job exists but is not awaiting naming (wrong state).
+- `409 Conflict` if the job exists but is not awaiting naming (wrong state), or
+  its speaker data cannot be read (see the `GET` above).
 - `404 Not Found` if the id is unknown.
 - `400 Bad Request` if the body is undecodable.
 
@@ -438,7 +455,8 @@ Skip naming for a job (accept the auto-assigned names and let it finish).
 Responses:
 
 - `200 OK` on success.
-- `409 Conflict` if the job exists but is not awaiting naming.
+- `409 Conflict` if the job exists but is not awaiting naming, or its speaker
+  data cannot be read (see `GET /v1/jobs/<id>/naming`).
 - `404 Not Found` if the id is unknown.
 
 ### POST /v1/jobs/&lt;id&gt;/notes/retry
@@ -480,7 +498,7 @@ Responses:
 - `404 Not Found` if the id is unknown.
 
 ```bash
-curl -sS -X POST "$BASE/v1/jobs/<id>/notes/retry" -H "Authorization: Bearer $TOKEN"
+auth | curl -sS -X POST "$BASE/v1/jobs/<id>/notes/retry" -H @-
 ```
 
 ### POST /v1/jobs/notes/retry
@@ -494,7 +512,7 @@ Responses:
   there were none.
 
 ```bash
-curl -sS -X POST "$BASE/v1/jobs/notes/retry" -H "Authorization: Bearer $TOKEN"
+auth | curl -sS -X POST "$BASE/v1/jobs/notes/retry" -H @-
 ```
 
 ### POST /v1/jobs/notes/generate
@@ -503,22 +521,35 @@ Generate meeting notes for transcripts already on disk, such as meetings from
 before the notes were set up, or whose notes failed and whose job is gone. The
 counterpart of the menu's **Generate Meeting Notes from Transcript…**. One job
 per file, run in turn with the rest of the queue: notes only, no transcription.
-The notes are saved next to each transcript as `<name>.md`. The transcript
-itself is never moved, renamed or removed. A name that starts with the app's
-`yyyyMMdd_HHmm` stamp gives the notes their meeting date.
+The notes are saved next to each transcript as `<name>.md`, or, for another set
+(`again`), as `<name>_notes_2.md` with the next free number. The transcript
+itself is never moved, renamed or removed. The
+meeting's date and time come from the app's own recording when the
+metadata file is still there: `<name>_recording.json` in the `recordings`
+folder beside the `protocols` folder the transcript is in. Otherwise a `yyyyMMdd_HHmm`
+stamp at the start of the name is given to the model as a date from the file
+name, which for an imported recording is the day of the import; the notes'
+frontmatter and the Notion page then get no date.
 
 Request body:
 
 ```json
-{ "paths": ["/abs/20261030_0900_standup.txt", "/abs/20261031_1400_review.txt"] }
+{ "paths": ["/abs/20261030_0900_standup.txt", "/abs/20261031_1400_review.txt"], "again": false }
 ```
+
+`again` is optional. Without it, or with `false`, a transcript that has notes is
+left out. With `true` it gets another set in a file of its own, made from the
+transcript as it is on disk now; the notes that exist are not touched. That is a
+new job, so it runs hooks and creates a Notion page of its own when those are set
+up. A further request makes one more file once that job is finished; while it
+waits or runs, the transcript is answered as `alreadyQueued`.
 
 Responses:
 
 - `200 OK` with `{ "jobIDs": [...], "notesExist": [...], "unreadable": [...], "alreadyQueued": [...], "inUse": [...] }`:
   the jobs created, in the order given, and the paths left out. `notesExist`
   are transcripts with a `.md` of the same name next to them (never
-  overwritten); `unreadable` are paths that are not a `.txt`, missing, empty or
+  overwritten), and always empty with `again`; `unreadable` are paths that are not a `.txt`, missing, empty or
   larger than 16 MiB; `alreadyQueued` are paths given twice, or already waiting
   in a notes-only job; `inUse` are transcripts of a meeting in the queue that is
   not finished: queued or running, waiting for speaker names, or failed and
@@ -542,8 +573,8 @@ Responses:
   nothing is queued.
 
 ```bash
-curl -sS -X POST "$BASE/v1/jobs/notes/generate" \
-  -H "Authorization: Bearer $TOKEN" \
+auth | curl -sS -X POST "$BASE/v1/jobs/notes/generate" \
+  -H @- \
   -H "Content-Type: application/json" \
   -d '{"paths":["/Users/me/Documents/MeetingTranscriber/protocols/20261030_0900_standup.txt"]}'
 ```
@@ -554,7 +585,7 @@ Read whether the app is currently watching for meetings. Returns a
 [`WatchStatusDTO`](#watchstatusdto).
 
 ```bash
-curl -sS "$BASE/v1/watch" -H "Authorization: Bearer $TOKEN"
+auth | curl -sS "$BASE/v1/watch" -H @-
 ```
 
 Always `200 OK`. Before the app has finished starting up it reports a steady
@@ -567,8 +598,8 @@ Start, stop or toggle meeting watching — the same thing the menu bar's *Start
 Watching* item does.
 
 ```bash
-curl -sS -X POST "$BASE/v1/watch" \
-  -H "Authorization: Bearer $TOKEN" \
+auth | curl -sS -X POST "$BASE/v1/watch" \
+  -H @- \
   -H "Content-Type: application/json" \
   -d '{"action":"toggle"}'
 ```
@@ -592,6 +623,7 @@ Responses:
   and "it was already like that": asking an already-watching app to `start` is a
   satisfied request, not an error. A `stop` while a manual recording owns the
   loop is also `200`: the app is not watching, which is what was asked for.
+  It also keeps watching from coming back when that recording ends.
   Read `manualRecording` in the body if you need to distinguish that case.
 - `409 Conflict` — refused because a manual (app-picker) recording owns the
   watch loop, and starting would clobber it. Stop that recording first. The body
@@ -619,7 +651,7 @@ Read whether a microphone-only recording is running. Returns a
 [`RecordStatusDTO`](#recordstatusdto).
 
 ```bash
-curl -sS "$BASE/v1/record" -H "Authorization: Bearer $TOKEN"
+auth | curl -sS "$BASE/v1/record" -H @-
 ```
 
 Always `200 OK`, on the same terms as `GET /v1/watch`: before the app has
@@ -633,8 +665,8 @@ room rather than in an app. The same thing the menu bar's *Record Microphone*
 item does.
 
 ```bash
-curl -sS -X POST "$BASE/v1/record" \
-  -H "Authorization: Bearer $TOKEN" \
+auth | curl -sS -X POST "$BASE/v1/record" \
+  -H @- \
   -H "Content-Type: application/json" \
   -d '{"action":"start"}'
 ```
@@ -663,23 +695,33 @@ Responses:
 - `412 Precondition Failed` — refused because nothing would be captured. Either
   "No microphone (app audio only)" is set in Settings, or the microphone
   permission is denied or broken, which includes a user who refuses it at the
-  prompt this very request opened. Read `noMic` and `microphoneHealthy` in the
-  body to tell the two apart. **Retrying does not help**: unlike `503` this
-  answer is stable until someone changes a setting, so a retry loop should stop
-  on it.
+  prompt this very request opened, or no microphone is connected. Read `noMic`
+  and `microphoneHealthy` in the body to tell the setting from the microphone.
+  **Retrying does not help**: unlike `503` this answer is stable until someone
+  changes something, so a retry loop should stop on it.
 - `400 Bad Request` — the body is undecodable or `action` is not one of the
   three verbs. Unlike the codes above this one carries an **empty** body, not a
   `RecordStatusDTO`, because nothing was applied and there is no resulting state
   to report.
 - `503 Service Unavailable` — the start was attempted and did not produce a
   recording. Two causes: it did not settle within 20 seconds (in practice an
-  unanswered microphone permission dialog), or the recorder itself refused to
+  unanswered microphone permission dialog), counting the wait for a start that
+  was already under way, or the recorder itself refused to
   start, which a device that is absent or held by another process looks like. A
   `stop` answers `503` when the recording could not be handed to the pipeline,
   i.e. the audio is gone; the job you would poll for does not exist.
 
 Retrying is right for `503` and pointless for `412`. That is the whole reason
 they are separate codes.
+
+**How long to wait.** A `start` is answered within 28 seconds: up to 8 for a
+microphone check that has not run yet, then the 20 above. A `stop` is answered
+once the recording has been mixed and handed over, which has no limit and takes
+longer the longer the recording is. A client that gives up earlier changes
+nothing: the recording is still stopped and processed. A `503` after the 20
+seconds does not cancel the start either: it goes on, and a recording can begin
+once the dialog is answered. In both cases read `GET /v1/record`, or send the
+same `start` or `stop` again, instead of assuming that nothing happened.
 
 **Why a denied microphone is `412` here and `200` on `/v1/watch`.** Watching
 starts fine without the microphone, because app audio still records, so a `200`
@@ -696,7 +738,7 @@ recorded microphone audio. The call, app audio and system microphone settings
 are unchanged.
 
 ```sh
-curl -sS "$BASE/v1/mic-mute" -H "Authorization: Bearer $TOKEN"
+auth | curl -sS "$BASE/v1/mic-mute" -H @-
 ```
 
 Returns `200` with `{"canMute":true,"muted":false}` for an unmuted track.
@@ -719,7 +761,7 @@ Repeating a request leaves the same state in place. Each request applies to
 the recording active when it arrives.
 
 ```sh
-curl -sS -X POST "$BASE/v1/mic-mute" -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" -d '{"muted":true}'
+auth | curl -sS -X POST "$BASE/v1/mic-mute" -H @- -H "Content-Type: application/json" -d '{"muted":true}'
 ```
 
 A successful write returns `200` with the resulting state in the GET format.
@@ -743,7 +785,7 @@ Captions*. While a recording shows captions, the menu item stops and resumes
 that recording's captions instead, which these routes do not do. Returns a [`CaptionsStatusDTO`](#captionsstatusdto). Always `200 OK`.
 
 ```bash
-curl -sS "$BASE/v1/captions" -H "Authorization: Bearer $TOKEN"
+auth | curl -sS "$BASE/v1/captions" -H @-
 ```
 
 ### POST /v1/captions
@@ -753,8 +795,8 @@ Live Captions Source, and use the engine and language set under Settings →
 Transcription. They are runtime state: a relaunch turns them off again.
 
 ```bash
-curl -sS -X POST "$BASE/v1/captions" \
-  -H "Authorization: Bearer $TOKEN" \
+auth | curl -sS -X POST "$BASE/v1/captions" \
+  -H @- \
   -H "Content-Type: application/json" \
   -d '{"action":"start"}'
 ```
@@ -805,8 +847,8 @@ same ID cannot both start a run, unlike two same-key requests below. An explicit
 `Idempotency-Key` is still checked first.
 
 ```bash
-curl -sS -X POST "$BASE/v1/transcribe" \
-  -H "Authorization: Bearer $TOKEN" \
+auth | curl -sS -X POST "$BASE/v1/transcribe" \
+  -H @- \
   -H "Idempotency-Key: standup-2026-06-18" \
   -H "Content-Type: application/json" \
   -d '{"path":"/Users/me/Recordings/standup.wav"}'
@@ -1052,11 +1094,18 @@ as `null` when they have no value. Read them as "absent means none".
   value.
 - `manualRecording`: an app-picker recording owns the loop. Watch control is
   refused (`409`) while this is true.
-- `pendingConsentApp`: the app name awaiting a browser-meeting consent answer.
-  Absent when no prompt is parked. Resolve it with
+- `pendingConsentApp`: the app name awaiting a recording-consent answer: a
+  browser meeting, or a native app set to ask before recording. Absent when no
+  prompt is parked. Resolve it with
   `POST /action/confirmBrowserConsent`.
-- `permissionsHealthy`: false only when a permission probe has actually failed.
-  A check that has not run yet reports `true`.
+- `permissionsHealthy`: false only when a permission probe has actually failed,
+  for a permission the settings make use of. Accessibility does not count while
+  Teams is not watched, nor the microphone with "No microphone" on. A Mac
+  without any input device counts as a problem of the microphone; the debug route
+  `/state` names it `noInputDevice`.
+  `false` does not say that nothing is recorded: a missing Screen Recording
+  grant counts, and without it calls lose their title and may lose the other
+  side. A check that has not run yet reports `true`.
 
 ### RecordStatusDTO
 
@@ -1093,8 +1142,8 @@ as `null`, following the same convention as the other DTOs.
 - `noMic`: the "No microphone (app audio only)" setting is on. A `start` is
   refused with `412` while this is true.
 - `microphoneHealthy`: false only when a microphone probe has actually failed
-  (denied, or allowed but not working). A check that has not run yet reports
-  `true`. Scoped to the one permission this endpoint needs: a denied Screen
+  (denied, allowed but not working, or no input device). A check that has not
+  run yet reports `true`. Scoped to the one permission this endpoint needs: a denied Screen
   Recording grant does not appear here, because a microphone recording opens no
   process tap for it to gate.
 
@@ -1160,7 +1209,8 @@ the other keys its kind has; a key that does not apply is omitted, never
   `progressDeadlineRebuild` (no buffer within the watchdog's deadline),
   `revival` (a stalled microphone started again by an input change), `retry`
   (an attempt that failed is tried again; the restart before it says why the
-  first one ran), `outputDeviceChange`, `silentTrackWatchdogRebuild`,
+  first one ran), `outputDeviceChange` (also for a change found right after a
+  tap was built, whose own event may lie before that build), `silentTrackWatchdogRebuild`,
   `callAudioProcessAppeared` (the system process that carries Phone's or
   FaceTime's calls connected to Core Audio after the tap was built, issue
   #1148), and
@@ -1182,7 +1232,10 @@ the other keys its kind has; a key that does not apply is omitted, never
   within one recording mean the same device; across recordings they mean
   nothing, and a token cannot be turned back into a device (an HMAC under a key
   that is random per recording and never leaves the app). Core Audio UIDs never
-  appear, since a Bluetooth one carries the device's MAC address. `before` is
+  appear in these events, since a Bluetooth one carries the device's MAC address.
+  That holds for the events only: `settings.recording.micDeviceUID` elsewhere in
+  `/state` is the raw UID of the configured microphone. The diagnostic log names
+  a recording's devices by the same tokens. `before` is
   the device seen last, at the recording's start or at the previous change;
   either is absent when it could not be read.
 
@@ -1236,10 +1289,10 @@ The same object is `/state`'s `liveCaptions.standalone`.
 | `400` | Missing/empty required field, undecodable JSON body, or a `path` that does not exist or lies in the uploads folder. `POST /v1/upload`: no usable `filename` or an empty body. |
 | `401` | Missing or wrong bearer token. |
 | `403` | Rejected by the Origin or Host guard. |
-| `404` | Unknown job id, or an unknown `uploadID` (never issued, dropped, or from before a restart) or one whose job can no longer be read, on `POST /v1/transcribe` and `POST /v1/jobs`; a `path` that does not exist is `400` instead. Also `GET /v1/jobs/<id>/naming` when the job is not awaiting naming (the GET folds wrong-state into `404`; the POST naming routes use `409` instead). |
-| `409` | Confirm/skip naming on a job that exists but is not awaiting naming. Also `POST /v1/jobs/<id>/notes/retry` on a job with no failed notes to retry, or whose retry was refused, and `POST /v1/jobs/notes/generate` while the notes provider is None. Also `POST /v1/watch` while a manual recording owns the watch loop, and `POST /v1/record` while any other recording owns it. Also `POST /v1/mic-mute` with no mutable microphone track, and `POST /v1/captions` when a later `start` or `stop` reversed it before it applied. |
+| `404` | Unknown job id, or an unknown `uploadID` (never issued, dropped, or from before a restart) or one whose job can no longer be read, on `POST /v1/transcribe` and `POST /v1/jobs`; a `path` that does not exist is `400` instead. Also `GET /v1/jobs/<id>/naming` when the job is not awaiting naming or its speaker data cannot be read (the GET folds wrong-state into `404`; the POST naming routes use `409` instead). |
+| `409` | Confirm/skip naming on a job that exists but is not awaiting naming, or whose speaker data cannot be read. Also `POST /v1/jobs/<id>/notes/retry` on a job with no failed notes to retry, or whose retry was refused, and `POST /v1/jobs/notes/generate` while the notes provider is None. Also `POST /v1/watch` while a manual recording owns the watch loop, and `POST /v1/record` while any other recording owns it. Also `POST /v1/mic-mute` with no mutable microphone track, and `POST /v1/captions` when a later `start` or `stop` reversed it before it applied. |
 | `411` | The request has a `Transfer-Encoding` (chunked) body; send a `Content-Length` instead. Also `POST /v1/upload` without a `Content-Length`. See [Request size](#request-size). |
-| `412` | `POST /v1/record`: nothing would be captured ("No microphone" is set, or the mic permission is denied/broken). `POST /v1/captions`: captions cannot run until a setting or permission changes or the chosen app runs; `failure` says which. Stable, so do not retry. |
+| `412` | `POST /v1/record`: nothing would be captured ("No microphone" is set, the mic permission is denied/broken, or no microphone is connected). `POST /v1/captions`: captions cannot run until a setting or permission changes or the chosen app runs; `failure` says which. Stable, so do not retry. |
 | `413` | Head and body together exceed 64 KiB; for `POST /v1/upload`, a body over 1 GiB. See [Request size](#request-size). |
 | `415` | `POST /v1/upload` only: the `filename` extension is not a type the import panel accepts. |
 | `429` | `POST /v1/upload` only: two uploads are already being received (retry shortly), or the uploads folder is full of files jobs still read (retry when jobs have finished). |
@@ -1252,8 +1305,8 @@ The same object is `/state`'s `liveCaptions.standalone`.
 **Blocking, one call (simplest):**
 
 ```bash
-curl -sS -X POST "$BASE/v1/transcribe" \
-  -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+auth | curl -sS -X POST "$BASE/v1/transcribe" \
+  -H @- -H "Content-Type: application/json" \
   -d '{"path":"/abs/audio.wav"}'
 # 200 with the finished JobStatusDTO, or 202 if it ran past maxWaitSeconds.
 ```
@@ -1261,12 +1314,12 @@ curl -sS -X POST "$BASE/v1/transcribe" \
 **Non-blocking, then poll:**
 
 ```bash
-ID=$(curl -sS -X POST "$BASE/v1/jobs" \
-  -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+ID=$(auth | curl -sS -X POST "$BASE/v1/jobs" \
+  -H @- -H "Content-Type: application/json" \
   -d '{"paths":["/abs/audio.wav"]}' | python3 -c 'import sys,json;print(json.load(sys.stdin)["jobIDs"][0])')
 
 while :; do
-  STATE=$(curl -sS "$BASE/v1/jobs/$ID" -H "Authorization: Bearer $TOKEN" \
+  STATE=$(auth | curl -sS "$BASE/v1/jobs/$ID" -H @- \
     | python3 -c 'import sys,json;print(json.load(sys.stdin)["state"])')
   case "$STATE" in done|error) break;; esac
   sleep 2
@@ -1276,12 +1329,12 @@ done
 **From another host, without a shared filesystem:**
 
 ```bash
-ID=$(curl -sS -X POST "$BASE/v1/upload?filename=standup.m4a" \
-  -H "Authorization: Bearer $TOKEN" --data-binary @standup.m4a \
+ID=$(auth | curl -sS -X POST "$BASE/v1/upload?filename=standup.m4a" \
+  -H @- --data-binary @standup.m4a \
   | python3 -c 'import sys,json;print(json.load(sys.stdin)["uploadID"])')
 
-curl -sS -X POST "$BASE/v1/transcribe?include=transcript" \
-  -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+auth | curl -sS -X POST "$BASE/v1/transcribe?include=transcript" \
+  -H @- -H "Content-Type: application/json" \
   -d "{\"uploadID\":\"$ID\"}"
 # The upload is deleted once the job no longer reads it.
 ```
@@ -1290,11 +1343,11 @@ curl -sS -X POST "$BASE/v1/transcribe?include=transcript" \
 
 ```bash
 # Read it (safe to poll on an interval — the payload is small and stable).
-curl -sS "$BASE/v1/watch" -H "Authorization: ******"
+auth | curl -sS "$BASE/v1/watch" -H @-
 
 # Ask for a state, don't flip one. See POST /v1/watch for why.
-curl -sS -X POST "$BASE/v1/watch" \
-  -H "Authorization: ******" -H "Content-Type: application/json" \
+auth | curl -sS -X POST "$BASE/v1/watch" \
+  -H @- -H "Content-Type: application/json" \
   -d '{"action":"start"}'
 ```
 
@@ -1331,8 +1384,8 @@ side.
   possibly Screen Recording) access, which surfaces as a macOS dialog. Triggered
   from a button press or a schedule that dialog arrives unannounced, so grant
   the permissions once interactively before relying on remote control. Check
-  `permissionsHealthy` in the response to detect the state where the app cannot
-  actually record.
+  `permissionsHealthy` in the response: `false` means that a permission is
+  missing, and a recording may lack a side or its title.
 - **Only a confirm stores voices.** `POST /v1/transcribe` and
   `POST /v1/jobs/<id>/naming/skip` recognize voices already in the speaker DB
   but add none and change none, so a fleet that uses only those does not improve
@@ -1357,22 +1410,23 @@ side.
 - **A microphone recording has no end signal of its own.** An app recording ends
   when the app quits and a detected meeting ends when the meeting does, but a
   room has no process to watch, so `POST /v1/record` with `stop` is the only way
-  it ends short of the duration cap. A caller that starts one owns stopping it.
-- **A refused start puts watching back, a successful one does not.** Taking the
-  loop for a recording stops meeting detection; when the start is then refused
-  (`412`) or fails (`503`), detection is restored, so a refusal really does
-  leave the machine as it found it. The same holds for a start from the menu bar.
-  A start that succeeds does not, which is the next bullet.
-- **Recording the microphone turns meeting watching off, and stopping does not
-  turn it back on.** A recording takes over the watch loop, so after a
-  `start`/`stop` pair the app is idle even on a machine set to watch
-  automatically. Same for the app-picker recording in the menu bar; it is just
-  easier to miss over the API, where nobody is looking at the menu bar icon.
-  Follow a `stop` with `POST /v1/watch {"action":"start"}` if the app should keep
-  watching.
-- **A crash during a microphone recording loses the track.** Recovery on the
-  next launch keys on artefacts an app-audio tap leaves behind, and a
-  microphone-only recording leaves none. Known limitation, not a regression.
+  it ends short of the duration cap of 4 hours. A caller that starts one owns
+  stopping it. Shortly before the cap a notification and the menu offer to keep
+  the recording going; the API has no call for that.
+- **A recording pauses meeting watching, and its end puts it back.** A manual
+  recording takes over the watch loop, so while it runs `GET /v1/watch` answers
+  `watching: false` with `manualRecording: true`, and a meeting that starts
+  meanwhile is not detected. If the app was watching when the recording started,
+  watching comes back once it has ended, whether by `stop`, by itself or by a
+  failure, and at once when the start is refused (`412`) or fails (`503`). The
+  answer to a `stop` waits for that, up to 20 seconds, so a client sees the
+  state it ends in; a `POST /v1/watch {"action":"start"}` after it is not needed
+  and does no harm. A `POST /v1/watch {"action":"stop"}` during the recording
+  keeps watching off, a `start` is refused (`409`). In the menu the user can
+  ask for watching to start after the recording, so it can be on afterwards
+  although it was off before. A call still running at the `stop` is not
+  recorded again; the next one is. All of this holds for a recording started from the menu bar
+  too.
 - **`mt-cli` covers inspection plus watch and record control.** The bundled
   `tools/mt-cli` client wraps debug endpoints (`state`, `healthz`,
   `screenshot`, `ui-tree`, `ui-press`, `open-settings`, `close-settings`,

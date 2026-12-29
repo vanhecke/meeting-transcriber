@@ -30,6 +30,10 @@ struct SettingsView: View {
     /// Asked before a change deletes recordings. Required: without it the
     /// question could name no number, and nothing else would show that.
     let recordingsDeleted: RecordingRetentionPeriodDraft.Count
+    /// The same for a change of the output folder.
+    let recordingsDeletedByFolder: OutputFolderChange.Count
+    /// See `PipelineController.queueIsOnStandIn`.
+    var queueIsOnStandIn: () -> Bool = { false }
     /// Factory for the voice-enrollment diarizer. nil → enroll button hidden.
     var enrollmentDiarizerFactory: (() -> any DiarizationProvider)?
     /// True when a meeting is currently waiting on a naming dialog. We gate
@@ -53,12 +57,20 @@ struct SettingsView: View {
     #if !APPSTORE
         /// The user's hooks in Integrations; nil leaves them out.
         private(set) var hooksModel: HooksSettingsModel?
+        /// Shown below the Local Automation API switch when it is not running.
+        private(set) var automationServer: RPCServerStatus = .off
 
         /// Apart from the initializer, whose arguments cannot differ by build
         /// variant at the call.
         func hooks(_ model: HooksSettingsModel?) -> Self {
             var view = self
             view.hooksModel = model
+            return view
+        }
+
+        func automationServer(_ status: RPCServerStatus) -> Self {
+            var view = self
+            view.automationServer = status
             return view
         }
     #endif
@@ -111,6 +123,7 @@ struct SettingsView: View {
             GeneralSettingsView(
                 settings: settings,
                 loginItem: loginItem,
+                recordingsDeleted: recordingsDeletedByFolder,
             )
 
         case .meetings:
@@ -150,7 +163,7 @@ struct SettingsView: View {
         case .recordings:
             RecordingsSettingsView(
                 settings: settings, keptRecordingCodec: keptRecordingCodec, compressExisting: compressExistingRecordings,
-                combinedRecordingExport: combinedRecordingExport, recordingsDeleted: recordingsDeleted,
+                combinedRecordingExport: combinedRecordingExport, recordingsDeleted: recordingsDeleted, queueIsOnStandIn: queueIsOnStandIn,
             )
 
         case .meetingNotes:
@@ -160,6 +173,7 @@ struct SettingsView: View {
             IntegrationsSettingsView(settings: settings)
             #if !APPSTORE
                 .hooks(hooksModel)
+                .automationServer(automationServer)
             #endif
 
         case .diagnostics:

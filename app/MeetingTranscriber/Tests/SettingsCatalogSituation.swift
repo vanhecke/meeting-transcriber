@@ -45,7 +45,9 @@ struct SettingsCatalogSituation {
         case .meetingNotes: settings.protocolProvider != .none
         case let .provider(provider): settings.protocolProvider == provider
         case .customAPIKeyHeader: settings.openAIAPIKeyPlacement == .customHeader
-        case .updateChecks: settings.checkForUpdates
+        #if !APPSTORE // swiftlint:disable:this vertical_whitespace_between_cases
+            case .updateChecks: settings.checkForUpdates
+        #endif
         }
     }
 
@@ -69,6 +71,7 @@ struct SettingsCatalogSituation {
             recognitionStatsLog: RecognitionStatsLog(),
             stageTimingLog: StageTimingLog(),
             recordingsDeleted: { _ in nil },
+            recordingsDeletedByFolder: { _ in nil },
             legacyWhisperModels: leftoverModels,
             compressExistingRecordings: CompressExistingRecordingsState(
                 compaction: fixture.makeCompaction(), countCompressible: { 0 }, compress: {},
@@ -109,6 +112,7 @@ struct SettingsCatalogSituation {
             settings.diarizerMode = .offline
             settings.consentDeniedApps = ["App A"]
             settings.watchCustomApps = ["com.example.app"]
+            settings.askBeforeRecordingApps = ["Microsoft Teams"]
             settings.watchBrowserMeetings = true
             settings.notionExportEnabled = true
             settings.notionAPIKey = "test-key"

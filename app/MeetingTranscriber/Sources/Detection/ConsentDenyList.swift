@@ -44,8 +44,9 @@ package struct ConsentDenyList: Equatable {
     }
 }
 
-/// Read/write access to the deny list, injected into `WatchLoop` so its tests
-/// need no defaults suite. `WatchingController` wires the persisting adapter.
+/// The stored consent choices: read/write access to the deny list, and the apps
+/// the user set to ask first. Injected into `WatchLoop` so its tests need no
+/// defaults suite. `WatchingController` wires the persisting adapter.
 ///
 /// Main-actor isolated: both readers are, the consent gate inside `WatchLoop`
 /// and the Settings rows, so the list never needs to cross an actor boundary
@@ -53,9 +54,15 @@ package struct ConsentDenyList: Equatable {
 @MainActor
 package protocol ConsentDenyListStoring: AnyObject {
     var denyList: ConsentDenyList { get set }
+    /// Whether a native app's calls are asked about before they are recorded.
+    func asksFirst(_ app: AppMeetingPattern) -> Bool
 }
 
 package extension ConsentDenyListStoring {
+    func asksFirst(_: AppMeetingPattern) -> Bool {
+        false
+    }
+
     func isDenied(_ app: String) -> Bool {
         denyList.isDenied(app)
     }
@@ -95,5 +102,19 @@ package final class ConsentDenyListStore: ConsentDenyListStoring {
     package var denyList: ConsentDenyList {
         get { ConsentDenyList(denied: settings.consentDeniedApps) }
         set { settings.consentDeniedApps = newValue.denied }
+    }
+
+    package func asksFirst(_ app: AppMeetingPattern) -> Bool {
+        settings.askBeforeRecordingApps.contains { app.isMeant(byAskFirstEntry: $0) }
+    }
+}
+
+package extension AppMeetingPattern {
+    /// Whether an entry of `AppSettings.askBeforeRecordingApps` is about this
+    /// app. In doubt it is, because a miss records without asking: an entry also
+    /// covers an app known by name that carries the added app's present name.
+    func isMeant(byAskFirstEntry entry: String) -> Bool {
+        if entry == identity || entry == appName { return true }
+        return identity == appName && MicInputDetector.appDisplayName(bundleID: entry) == appName
     }
 }

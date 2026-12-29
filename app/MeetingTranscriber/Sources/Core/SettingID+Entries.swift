@@ -5,6 +5,8 @@ package extension SettingID {
 
         case .autoWatch: .init(A11yID.autoWatchToggle, "Start watching when the app opens", .startup)
 
+        case .showWelcomeWindow: .init(A11yID.showWelcomeWindowButton, "Show Welcome Window", .startup)
+
         case .recordOnly: .init(A11yID.recordOnlyToggle, "Record-only mode", .mode)
 
         case .watchTeams: .init(A11yID.watchTeamsToggle, "Microsoft Teams", .appsToWatch)
@@ -25,7 +27,18 @@ package extension SettingID {
 
         case .watchDiscord: .init(A11yID.watchDiscordToggle, "Discord", .appsToWatch)
 
-        case .watchCustomApps: .init(A11yID.watchCustomAppAddButton, "Add App\u{2026}", .appsToWatch, parts: [A11yID.watchCustomAppRemove(0)])
+        case .watchCustomApps: .init(
+                A11yID.watchCustomAppAddButton,
+                "Add App\u{2026}",
+                .appsToWatch,
+                parts: [A11yID.watchCustomAppChoice(0), A11yID.watchCustomAppRemove(0)],
+            )
+
+        case .askBeforeRecordingApps:
+            .init(
+                A11yID.askBeforeRecordingApps, "Ask first or record automatically", .appsToWatch,
+                parts: [A11yID.askBeforeRecordingNotificationSettingsButton],
+            )
 
         case .watchBrowserMeetings:
             .init(
@@ -435,13 +448,13 @@ package extension SettingID {
 
         #if !APPSTORE
             case .automationAPI: .init(A11yID.automationAPIToggle, "Local Automation API", .automation)
+
+            case .checkForUpdates: .init(A11yID.checkForUpdatesToggle, "Check for updates", .updates)
+
+            case .includePreReleases: .init(A11yID.includePreReleasesToggle, "Include pre-releases", .updates, needs: [.updateChecks])
+
+            case .checkNow: .init(A11yID.checkNowButton, "Check Now", .updates, parts: [A11yID.updateDownload, A11yID.updateCopyBrewCommand])
         #endif
-
-        case .checkForUpdates: .init(A11yID.checkForUpdatesToggle, "Check for updates", .updates)
-
-        case .includePreReleases: .init(A11yID.includePreReleasesToggle, "Include pre-releases", .updates, needs: [.updateChecks])
-
-        case .checkNow: .init(A11yID.checkNowButton, "Check Now", .updates, parts: [A11yID.updateDownload, A11yID.updateCopyBrewCommand])
         }
     }
 }

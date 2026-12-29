@@ -27,8 +27,8 @@ private let logger = Logger(subsystem: AppPaths.logSubsystem, category: "MicInpu
 /// call. There is no minimum-duration filter downstream to catch that. What
 /// limits the blast radius today: every one of these apps is off by default,
 /// detection needs N consecutive polls, and a 5 s cooldown follows a reset.
-/// `AppMeetingPattern.requiresRecordingConsent` would be the stronger lever,
-/// as the browser channel uses it, but it is not enabled for these patterns.
+/// The stronger lever is asking before recording, which the user can switch on
+/// per app (`AppSettings.askBeforeRecordingApps`); it is off by default.
 ///
 /// The exceptions are Safari (`safariPatterns`) and Firefox
 /// (`firefoxPatterns`), selected by the Browser Web Meetings toggle rather
@@ -58,6 +58,8 @@ package class MicInputDetector: MeetingDetecting {
         /// `AppMeetingPattern.requiresRecordingConsent`). Only takes effect
         /// with `usesBuiltInMeetingPattern` off; built-ins bring their own.
         var requiresRecordingConsent = false
+        /// `AppMeetingPattern.identity` of an added app; nil goes by the name.
+        var identity: String?
 
         package func matches(bundleID: String) -> Bool {
             bundleIDs.contains { $0 == bundleID || (matchesHelpers && bundleID.hasPrefix($0 + ".")) }
@@ -69,6 +71,7 @@ package class MicInputDetector: MeetingDetecting {
                 ownerNames: [appName],
                 meetingPatterns: [],
                 requiresRecordingConsent: requiresRecordingConsent,
+                identity: identity,
             )
             guard usesBuiltInMeetingPattern else { return synthesized }
             return AppMeetingPattern.forAppName(appName) ?? synthesized
@@ -100,7 +103,8 @@ package class MicInputDetector: MeetingDetecting {
         // placeholder, and ParticipantReader has no window to read. Note also
         // that `avconferenced` serves AV conferencing in general, not FaceTime
         // alone: it holds the microphone during a phone call too (measured on
-        // macOS 27.3), and that call is filed as FaceTime.
+        // macOS 27.3). Both go by the name FaceTime here, and only the
+        // placeholder title says "Phone or FaceTime Call".
         // A FaceTime *link* joined in a browser is owned by
         // `com.apple.WebKit.GPU` instead and is not covered here; in Safari it
         // is a browser meeting (`safariPatterns`).
@@ -219,6 +223,9 @@ package class MicInputDetector: MeetingDetecting {
         let browsers = watched.contains(AppMeetingPattern.browserMeetings.appName) ? browserPatterns : []
         let customs = customBundleIDs
             .filter { id in !builtIns.contains { $0.matches(bundleID: id) } }
+            // The first match claims a process, so the narrower of two added IDs
+            // comes first: `com.example.app` also matches `com.example.app.calls`.
+            .sorted { $0.count > $1.count }
             .map(customPattern(bundleID:))
         return builtIns + browsers + customs
     }
@@ -229,7 +236,15 @@ package class MicInputDetector: MeetingDetecting {
             bundleIDs: [bundleID],
             matchesHelpers: true,
             usesBuiltInMeetingPattern: false,
+            // An added app that is a built-in's own is known by the built-in's
+            // name, so a choice about it holds whichever of the two is watched.
+            identity: defaultPatterns.first { $0.matches(bundleID: bundleID) }?.appName ?? bundleID,
         )
+    }
+
+    /// How a meeting in an added app is carried.
+    package static func meetingPattern(ofAddedApp bundleID: String) -> AppMeetingPattern {
+        customPattern(bundleID: bundleID).meetingPattern
     }
 
     package static func appDisplayName(bundleID: String) -> String {
@@ -247,6 +262,10 @@ package class MicInputDetector: MeetingDetecting {
     private var loggedMissBundles: Set<String> = []
     /// Denied identities already logged, once per session each.
     private var loggedDenied: Set<String> = []
+    private var isHeldBack: (AppMeetingPattern) -> Bool = { _ in false }
+
+    /// The clock of the cooldown after a reset. Override in tests.
+    var nowProvider: () -> Date = { Date() }
 
     /// Injectable process snapshot for tests. Production reads Core Audio.
     var processProvider: () -> [AudioProcessSnapshot] = MicInputDetector.systemAudioProcesses
@@ -309,7 +328,7 @@ package class MicInputDetector: MeetingDetecting {
 
         let processes = processProvider()
         var hitsThisRound: Set<String> = []
-        var firstMatch: [String: (pid: pid_t, pattern: AppMeetingPattern)] = [:]
+        var firstMatch: [String: (pid: pid_t, pattern: AppMeetingPattern, titleName: String)] = [:]
 
         for process in processes where process.isRunningInput {
             guard let claim = claim(process, among: watched) else {
@@ -317,23 +336,28 @@ package class MicInputDetector: MeetingDetecting {
                 continue
             }
             let meetingPattern = claim.pattern.meetingPattern
+            // The deny list and the cooldown are filed by name, for every channel.
             let appName = meetingPattern.appName
             if isIdentityDenied(appName) {
                 logDeniedOnce(appName)
                 continue
             }
-            if let until = cooldownUntil[appName], Date() < until { continue }
-            guard !hitsThisRound.contains(appName) else { continue }
-            hitsThisRound.insert(appName)
-            firstMatch[appName] = (claim.tapRoot, meetingPattern)
-            consecutiveHits[appName, default: 0] += 1
+            if let until = cooldownUntil[appName], nowProvider() < until { continue }
+            let key = meetingPattern.identity
+            guard !hitsThisRound.contains(key) else { continue }
+            hitsThisRound.insert(key)
+            // A daemon that carries the calls of two apps does not say whose
+            // this is, so the title names both.
+            let titleName = CallAudioProcess.appNames(carriedBy: process.bundleID) ?? appName
+            firstMatch[key] = (claim.tapRoot, meetingPattern, titleName)
+            consecutiveHits[key, default: 0] += 1
         }
 
         // Before the pick, not after: a Safari call whose consent prompt is
         // parked is returned on every poll, and a stale single hit of another
         // app would then survive it and later confirm in one poll.
-        for appName in consecutiveHits.keys where !hitsThisRound.contains(appName) {
-            consecutiveHits[appName] = 0
+        for key in consecutiveHits.keys where !hitsThisRound.contains(key) {
+            consecutiveHits[key] = 0
         }
 
         // One meeting per poll, a meeting that records without asking before
@@ -342,26 +366,30 @@ package class MicInputDetector: MeetingDetecting {
         // slot from a WhatsApp call starting during the prompt (as on the
         // assertion channel, issue #814).
         let pick = firstMatch
-            .filter { consecutiveHits[$0.key, default: 0] >= confirmationCount }
+            .filter { consecutiveHits[$0.key, default: 0] >= confirmationCount && !isHeldBack($0.value.pattern) }
             .min { lhs, rhs in
                 (lhs.value.pattern.requiresRecordingConsent ? 1 : 0, lhs.key)
                     < (rhs.value.pattern.requiresRecordingConsent ? 1 : 0, rhs.key)
             }
-        guard let (appName, match) = pick else { return nil }
+        guard let match = pick?.value else { return nil }
         patterns.remember(watched, for: match.pattern)
         return DetectedMeeting(
             pattern: match.pattern,
             selection: MeetingTitleMatcher(pattern: match.pattern).selectWindowTitle(from: windowListProvider()),
-            placeholderAppName: appName,
-            ownerName: appName,
+            placeholderAppName: match.titleName,
+            ownerName: match.pattern.appName,
             windowPID: match.pid,
         )
+    }
+
+    package func holdBack(where isHeldBack: @escaping (AppMeetingPattern) -> Bool) {
+        self.isHeldBack = isHeldBack
     }
 
     package func isMeetingActive(_ meeting: DetectedMeeting) -> Bool {
         let patterns = patterns.judging(meeting)
         return processProvider().contains { process in
-            process.isRunningInput && claim(process, among: patterns)?.pattern.meetingPattern.appName == meeting.pattern.appName
+            process.isRunningInput && claim(process, among: patterns)?.pattern.meetingPattern.isSameApp(as: meeting.pattern) == true
         }
     }
 
@@ -411,7 +439,7 @@ package class MicInputDetector: MeetingDetecting {
     package func reset(appName: String? = nil) {
         consecutiveHits.removeAll()
         if let appName {
-            cooldownUntil[appName] = Date().addingTimeInterval(cooldownDuration)
+            cooldownUntil[appName] = nowProvider().addingTimeInterval(cooldownDuration)
         }
     }
 
@@ -528,7 +556,7 @@ package final class CompositeMeetingDetector: MeetingDetecting {
     /// was open. Polling all also keeps each confirmation count consecutive.
     package func checkOnce() -> DetectedMeeting? {
         let hits = detectors.compactMap { $0.checkOnce() }
-        return hits.first { !$0.pattern.requiresRecordingConsent } ?? hits.first
+        return hits.first { !$0.pattern.alwaysAsks } ?? hits.first
     }
 
     package func isMeetingActive(_ meeting: DetectedMeeting) -> Bool {
@@ -550,6 +578,12 @@ package final class CompositeMeetingDetector: MeetingDetecting {
     package func reset(appName: String?) {
         for detector in detectors {
             detector.reset(appName: appName)
+        }
+    }
+
+    package func holdBack(where isHeldBack: @escaping (AppMeetingPattern) -> Bool) {
+        for detector in detectors {
+            detector.holdBack(where: isHeldBack)
         }
     }
 }

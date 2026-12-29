@@ -58,6 +58,7 @@ final class MenuBarViewTests: XCTestCase {
         noMic: Bool = false,
         manualRecordingPendingOrActive: Bool = false,
         notionExportEnabled: Bool = false,
+        watchingAfterRecording: WatchingAfterRecording? = nil,
     ) throws -> MenuBarView {
         try MenuBarView(
             status: status,
@@ -78,6 +79,7 @@ final class MenuBarViewTests: XCTestCase {
             onDismissJob: { _ in },
             onQuit: onQuit,
             notionExportEnabled: notionExportEnabled,
+            watchingAfterRecording: watchingAfterRecording,
         )
     }
 
@@ -93,6 +95,32 @@ final class MenuBarViewTests: XCTestCase {
         let sut = try makeView(status: makeStatus(state: .watching), isWatching: true)
         let body = try sut.inspect()
         XCTAssertNoThrow(try body.find(text: "Stop Watching"))
+    }
+
+    /// During a manual recording Start Watching would be refused, and Stop
+    /// Watching would claim that it is on. The item says what comes after.
+    func testTheWatchItemDuringAManualRecordingIsAboutTheTimeAfterIt() async throws {
+        let dir = try makeTempDirectory(prefix: "MenuBarViewTests")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let controller = makeWatchingController(logDir: dir)
+        XCTAssertNil(controller.afterRecording, "no recording")
+        _ = try await XCTUnwrap(controller.beginManualRecording(.microphone)).value
+
+        for (item, resumes) in [
+            ("Start Watching After Recording", true), // watching was never on
+            ("Keep Watching Off After Recording", false),
+            ("Start Watching After Recording", true), // it was turned off
+        ] {
+            let view = try makeView(
+                status: makeStatus(state: .recording), watchingAfterRecording: controller.afterRecording,
+            )
+            let body = try view.inspect()
+            XCTAssertThrowsError(try body.find(text: "Start Watching"))
+            XCTAssertThrowsError(try body.find(text: "Stop Watching"))
+            try body.find(button: item).tap()
+            XCTAssertEqual(controller.resumesWatching, resumes, item)
+        }
+        await controller.finishForQuit()
     }
 
     // MARK: - Meeting info
@@ -143,20 +171,57 @@ final class MenuBarViewTests: XCTestCase {
 
     func testPendingConsentItemAnswersThePrompt() throws {
         var answers: [Bool] = []
+        let question = ConsentQuestion(app: "Google Chrome")
         var sut = try makeView(status: makeStatus(state: .watching), isWatching: true)
-        sut.pendingConsentApp = "Google Chrome"
-        sut.onAnswerPendingConsent = { answers.append($0) }
+        sut.pendingConsent = PendingConsentMenuItem(question)
+        sut.onAnswerPendingConsent = { shown, granted in
+            XCTAssertEqual(shown, question.id)
+            answers.append(granted)
+        }
         let body = try sut.inspect()
         XCTAssertNoThrow(try body.find(text: "Meeting detected in Google Chrome"))
+        XCTAssertNoThrow(try body.find(text: "Record This Meeting"))
         try body.find(viewWithAccessibilityIdentifier: A11yID.menuRecordPendingConsent).button().tap()
         try body.find(viewWithAccessibilityIdentifier: A11yID.menuDeclinePendingConsent).button().tap()
         XCTAssertEqual(answers, [true, false])
+    }
+
+    func testPendingConsentItemAsksAboutACallAsTheNotificationDoes() throws {
+        var sut = try makeView(status: makeStatus(state: .watching), isWatching: true)
+        sut.pendingConsent = PendingConsentMenuItem(ConsentQuestion(app: "FaceTime", call: .faceTime))
+        let body = try sut.inspect()
+        XCTAssertNoThrow(try body.find(text: "Call detected in FaceTime and Phone"))
+        XCTAssertNoThrow(try body.find(text: "Record This Call"))
     }
 
     func testPendingConsentItemHiddenWithoutAPrompt() throws {
         let sut = try makeView(status: makeStatus(state: .watching), isWatching: true)
         let body = try sut.inspect()
         XCTAssertThrowsError(try body.find(viewWithAccessibilityIdentifier: A11yID.menuRecordPendingConsent))
+    }
+
+    // MARK: - A disk that fills up
+
+    func testLowDiskSpaceLineIsShownOnlyWhileSet() throws {
+        var sut = try makeView(status: makeStatus(state: .recording))
+        XCTAssertThrowsError(try sut.inspect().find(text: "Disk almost full"))
+        sut.lowDiskSpaceLine = "Disk almost full"
+        XCTAssertNoThrow(try sut.inspect().find(text: "Disk almost full"))
+    }
+
+    // MARK: - A recording about to stop by itself
+
+    func testKeepRecordingItemIsShownOnlyWhileTheRecordingIsAboutToStop() throws {
+        var kept = 0
+        var sut = try makeView(status: makeStatus(state: .recording))
+        sut.onKeepRecording = { kept += 1 }
+        XCTAssertThrowsError(try sut.inspect().find(viewWithAccessibilityIdentifier: A11yID.menuKeepRecording))
+        let end = Date(timeIntervalSince1970: 1_000_000)
+        sut.recordingStopsAt = end
+        let body = try sut.inspect()
+        XCTAssertNoThrow(try body.find(text: "Recording stops at \(end.formatted(date: .omitted, time: .shortened))"))
+        try body.find(viewWithAccessibilityIdentifier: A11yID.menuKeepRecording).button().tap()
+        XCTAssertEqual(kept, 1)
     }
 
     // MARK: - Caption warm-up
@@ -173,6 +238,13 @@ final class MenuBarViewTests: XCTestCase {
         XCTAssertThrowsError(try sut.inspect().find(text: "Live captions paused (overlay hidden)"))
         sut.captionsPaused = true
         XCTAssertNoThrow(try sut.inspect().find(text: "Live captions paused (overlay hidden)"))
+    }
+
+    func testCaptionWaitingLineShownOnlyWhileWaiting() throws {
+        var sut = try makeView(status: makeStatus(state: .recording))
+        XCTAssertThrowsError(try sut.inspect().find(text: StandaloneCaptionsMenuItem.waitingLine))
+        sut.captionsWaiting = true
+        XCTAssertNoThrow(try sut.inspect().find(text: StandaloneCaptionsMenuItem.waitingLine))
     }
 
     // MARK: - Detail text
@@ -1261,7 +1333,7 @@ final class MenuBarViewTests: XCTestCase {
         try "# Meeting Protocol - Sprint".write(to: markdown, atomically: true, encoding: .utf8)
         let exporter = RetryNotionExporter()
         let configuration = NotionExportConfiguration(exporter: exporter, databaseID: "database-1")
-        let configurationProvider: () -> NotionExportResolution = { .ready(configuration) }
+        let configurationProvider: @MainActor () -> NotionExportResolution = { .ready(configuration) }
         let queue = PipelineQueue(
             engine: MockEngine(), diarizationFactory: { MockDiarization() },
             protocolGeneratorFactory: { MockProtocolGen() },

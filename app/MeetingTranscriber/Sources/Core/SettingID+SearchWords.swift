@@ -8,6 +8,8 @@ package extension SettingID {
 
         case .autoWatch: ["automatic recording", "auto record", "detection", "autostart"]
 
+        case .showWelcomeWindow: ["first start", "setup", "onboarding", "test recording", "microphone test", "sound check"]
+
         case .recordOnly: ["no transcription", "audio only"]
 
         case .watchTeams: ["meeting app"]
@@ -29,6 +31,9 @@ package extension SettingID {
         case .watchDiscord: ["meeting app", "voice channel"]
 
         case .watchCustomApps: ["custom app", "other app", "own app"]
+
+        case .askBeforeRecordingApps:
+            ["ask before recording", "automatic recording", "auto record", "without asking", "consent", "confirm", "prompt", "question", "private call"]
 
         #if APPSTORE
             case .watchBrowserMeetings: ["browser web meetings", "Google Meet", "Chrome", "Firefox"]
@@ -242,15 +247,11 @@ package extension SettingID {
 
         #if !APPSTORE
             case .automationAPI: ["RPC", "Stream Deck", "hotkey", "script", "mt-cli", "HTTP"]
-        #endif
 
-        case .checkForUpdates: ["new version", "automatic"]
+            case .checkForUpdates: ["new version", "automatic"]
 
-        case .includePreReleases: ["beta", "update"]
+            case .includePreReleases: ["beta", "update"]
 
-        #if APPSTORE
-            case .checkNow: ["update", "new version", "download"]
-        #else
             case .checkNow: ["update", "new version", "download", "Homebrew"]
         #endif
         }

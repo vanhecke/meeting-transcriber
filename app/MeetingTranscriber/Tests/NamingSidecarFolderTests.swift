@@ -75,11 +75,7 @@ final class NamingSidecarFolderTests: XCTestCase {
     func testALateRerunWhoseSaveFailedRecordsNoFolder() async throws {
         let arrangement = try makeRerunArrangement()
         try writeMixAndSegments(in: arrangement.older)
-        // A non-empty folder where the naming file goes, so the atomic write
-        // cannot replace it.
-        let blocker = sidecar(SpeakerNamingStore.namingJSONSuffix, in: arrangement.older)
-        try FileManager.default.createDirectory(at: blocker, withIntermediateDirectories: true)
-        try Data([0]).write(to: blocker.appendingPathComponent("keep"))
+        try blockNamingFile(in: arrangement.older)
 
         arrangement.session.completeSpeakerNaming(
             jobID: arrangement.job.id, result: .rerun(.exactly(2)), source: .dialog,
@@ -92,6 +88,33 @@ final class NamingSidecarFolderTests: XCTestCase {
             "test premise: the save failed",
         )
         XCTAssertEqual(arrangement.delegate.recordedSidecarDirs, [nil])
+    }
+
+    /// A re-run whose save did not land leaves no naming on disk, in any
+    /// recorded folder. The transcript carries the re-run's labels by then,
+    /// and naming data from before, restored at the next launch, would put
+    /// names on the wrong lines. Without any the job finishes undisturbed.
+    func testALateRerunWhoseSaveFailedLeavesNoNamingFromBefore() async throws {
+        let arrangement = try makeRerunArrangement()
+        try writeMixAndSegments(in: arrangement.older)
+        try SpeakerNamingStore(outputDir: arrangement.newest)
+            .save(NamingSessionFixture.namingData(jobID: arrangement.job.id), slug: slug)
+        try blockNamingFile(in: arrangement.older)
+
+        arrangement.session.completeSpeakerNaming(
+            jobID: arrangement.job.id, result: .rerun(.exactly(2)), source: .dialog,
+        )
+        await waitForRerun(arrangement)
+
+        XCTAssertEqual(arrangement.delegate.renderedSegmentCounts, [1], "test premise: the transcript was rewritten")
+        XCTAssertEqual(arrangement.delegate.recordedSidecarDirs, [nil], "test premise: the save failed")
+        XCTAssertNotEqual(
+            NamingSessionFixture.session(outputDir: nil).restore(
+                jobID: arrangement.job.id, slug: slug, in: [arrangement.newest, arrangement.older],
+            ),
+            .restored,
+            "a launch should find no naming data for this job",
+        )
     }
 
     /// A dual-source re-run opens the two tracks, so it probes for those and
@@ -184,7 +207,9 @@ final class NamingSidecarFolderTests: XCTestCase {
         let current: URL
     }
 
-    private func makeRerunArrangement(isDualSource: Bool = false) throws -> RerunArrangement {
+    private func makeRerunArrangement(
+        isDualSource: Bool = false,
+    ) throws -> RerunArrangement {
         let older = try makeTempDirectory(prefix: "RerunOlder")
         let newest = try makeTempDirectory(prefix: "RerunNewest")
         let current = try makeTempDirectory(prefix: "RerunCurrent")
@@ -211,6 +236,14 @@ final class NamingSidecarFolderTests: XCTestCase {
             session: session, delegate: delegate, diarizer: diarizer, job: job,
             older: older, newest: newest, current: current,
         )
+    }
+
+    /// A non-empty folder where the naming file goes, so the atomic write
+    /// cannot replace it.
+    private func blockNamingFile(in outputDir: URL) throws {
+        let blocker = sidecar(SpeakerNamingStore.namingJSONSuffix, in: outputDir)
+        try FileManager.default.createDirectory(at: blocker, withIntermediateDirectories: true)
+        try Data([0]).write(to: blocker.appendingPathComponent("keep"))
     }
 
     /// Until the re-run's task has finished and handed the job back.

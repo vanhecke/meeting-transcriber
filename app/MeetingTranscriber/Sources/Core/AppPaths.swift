@@ -30,6 +30,13 @@ package enum AppPaths {
         return abbreviated == home ? "~" : abbreviated
     }
 
+    /// The home folder of the account, to shorten a path for the user. In the
+    /// sandbox `homeDirectoryForCurrentUser` is the app's container instead, and
+    /// a `~` standing for that leads nowhere in the Finder.
+    package static let accountHome: URL = getpwuid(getuid())?.pointee.pw_dir
+        .map { URL(fileURLWithPath: String(cString: $0), isDirectory: true) }
+        ?? FileManager.default.homeDirectoryForCurrentUser
+
     /// IPC directory: under `dataDir` for sandbox compatibility.
     package static let ipcDir = dataDir.appendingPathComponent("ipc", isDirectory: true)
 
@@ -77,8 +84,19 @@ package enum AppPaths {
     static let livenessMarker = dataDir
         .appendingPathComponent("\(Bundle.main.bundleIdentifier ?? "MeetingTranscriber").running")
 
+    /// The on-disk mirror of the app's log (`PersistentDiagnosticLog`):
+    /// `~/Library/Logs/MeetingTranscriber/`. Only named here, not created.
+    static let logsDir = FileManager.default
+        .urls(for: .libraryDirectory, in: .userDomainMask)[0]
+        .appendingPathComponent("Logs", isDirectory: true)
+        .appendingPathComponent("MeetingTranscriber", isDirectory: true)
+
+    /// Held by the running copy of this bundle for as long as it lives; see `InstanceLock`.
+    package static let instanceLock = dataDir
+        .appendingPathComponent("\(Bundle.main.bundleIdentifier ?? "MeetingTranscriber").lock")
+
     /// Legacy IPC directory (`~/.meeting-transcriber/`) used before sandbox migration.
-    private static let legacyIpcDir = FileManager.default.homeDirectoryForCurrentUser
+    static let legacyIpcDir = FileManager.default.homeDirectoryForCurrentUser
         .appendingPathComponent(".meeting-transcriber", isDirectory: true)
 
     private static let logger = Logger(subsystem: logSubsystem, category: "AppPaths")

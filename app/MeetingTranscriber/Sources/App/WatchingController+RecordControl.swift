@@ -9,8 +9,8 @@ import Pipeline
 ///
 /// Its own file because that one sits at the line cap; the handful of members it
 /// reaches into (`settings`, `watchLoop`, `manualStartTask`, `joinStarts`,
-/// `joinManualStart`, `beginManualRecording`, `stopManualRecording`,
-/// `startWatching`) are internal rather than private for exactly that.
+/// `joinManualStart`, `beginManualRecording`, `stopManualRecording`) are
+/// internal rather than private for exactly that.
 ///
 /// The whole surface is about one recording shape, `RecordingSource.micOnly`.
 /// Everything else the loop can be doing — an app-picker recording, an
@@ -56,14 +56,14 @@ extension WatchingController {
     /// that is seconds from running, and start a second one.
     @discardableResult
     func applyRecordAction(_ action: RecordAction) async -> RecordControlOutcome {
-        guard await joinStarts() else { return .failed }
+        guard let timeLeft = await joinStarts() else { return .failed }
         switch action {
-        case .start: return await applyRecordStart()
+        case .start: return await applyRecordStart(within: timeLeft)
 
         case .stop: return await applyRecordStop()
 
         case .toggle:
-            return isRecordingMicrophoneOnly ? await applyRecordStop() : await applyRecordStart()
+            return isRecordingMicrophoneOnly ? await applyRecordStop() : await applyRecordStart(within: timeLeft)
         }
     }
 
@@ -71,7 +71,7 @@ extension WatchingController {
     /// construction, the permission gate inside `WatchLoop` — so the caller
     /// reports the settled result rather than a snapshot taken mid-launch, and
     /// so a refusal reaches it as a refusal instead of as a silent no-op.
-    private func applyRecordStart() async -> RecordControlOutcome {
+    private func applyRecordStart(within timeLeft: Duration) async -> RecordControlOutcome {
         if isRecordingMicrophoneOnly { return .unchanged }
         if isRecordingOtherThanMicrophone { return .blocked }
         if settings.noMic { return .refused }
@@ -80,7 +80,7 @@ extension WatchingController {
         // Bound the start we just launched, not only the ones we found running.
         // Without this the endpoint has no deadline at all in the one case the
         // docs name for its 503: an unanswered microphone prompt.
-        guard await joinManualStart() else { return .failed }
+        guard await joinManualStart(within: timeLeft) else { return .failed }
         switch await start.value {
         // Trust the result rather than re-reading the state: a stop that landed
         // between the task finishing and this line would turn a recording that
@@ -90,34 +90,6 @@ extension WatchingController {
         case .permissionRefused: return .refused
         case .failed: return .failed
         }
-    }
-
-    /// Put meeting watching back after a manual start that captured nothing,
-    /// whoever asked for it.
-    ///
-    /// The start stops an active auto loop before it knows whether it can
-    /// record. Left at that, one refused recording switches meeting detection
-    /// off until somebody notices, and the refusal does not mention it. The
-    /// microphone's answer is known by now, so this start reports it no second
-    /// time, and a browser meeting the user has just declined is not asked about
-    /// again.
-    ///
-    /// Called once `manualStartTask` is cleared, since a watch start gives way
-    /// to a manual one, and with no suspension in between, so nothing else can
-    /// start first.
-    func restoreWatching(after result: ManualRecordingStartResult) async {
-        guard result != .started, watchingToRestore != nil, !isQuitting else {
-            watchingToRestore = nil
-            return
-        }
-        await startWatching()
-    }
-
-    /// What a new watch loop starts out knowing about browser prompts: the
-    /// answers of the loop it replaces after a refused recording, once.
-    func takeConsentPolicyToRestore() -> BrowserConsentPolicy {
-        defer { watchingToRestore = nil }
-        return watchingToRestore ?? BrowserConsentPolicy()
     }
 
     /// Idempotent stop, and only of a microphone recording.
@@ -132,6 +104,9 @@ extension WatchingController {
         let loop = watchLoop
         let errorBeforeStop = loop?.lastError
         await stopManualRecording()
+        // Watching the recording had interrupted is on its way back; the caller
+        // reads the state after this. Late or not, the recording is stopped.
+        _ = await joinStart()
         if isRecordingMicrophoneOnly { return .failed }
         // A stop whose recorder threw is not a success, however idle the loop
         // looks afterwards: `WatchLoop.stopManualRecording` skips the enqueue on

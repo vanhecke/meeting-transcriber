@@ -91,9 +91,11 @@ import Core
 
         /// One run, then at most two retries when a remembered flag is
         /// refused. A CLI older than both `--safe-mode` and
-        /// `--no-session-persistence` can refuse each in turn. A flag that
-        /// was refused is not passed again for this protocol. Each retry
-        /// still carries a tool restriction.
+        /// `--no-session-persistence` needs one: the `--help` read after the
+        /// first refusal decides about both. A second one follows only when
+        /// the CLI also refuses a session flag that this help listed and the
+        /// next one does not. A flag that was refused is not passed again for
+        /// this protocol. Each retry still carries a tool restriction.
         private func runRetryingRejectedFlags(prompt: String, launch: LaunchConfiguration) async throws -> String {
             var launch = launch
             var refusedSafeMode = false
@@ -136,15 +138,22 @@ import Core
             process.currentDirectoryURL = workingDirectory
 
             let output = try await runCLI(process, prompt: prompt)
-            if output.exitCode != 0 {
+            // The documentation has a failed run exit with another code than 0; the
+            // result is asked as well, so that a failure never passes as notes.
+            if output.exitCode != 0 || output.resultEvent?.isError == true {
                 throw Self.handleFailure(
                     exitCode: output.exitCode, stderrData: output.stderrData,
-                    text: output.text, resultEvent: output.resultEvent, arguments: launch.arguments,
+                    text: output.answer.text, resultEvent: output.resultEvent, arguments: launch.arguments,
                     helpWasRead: launch.helpWasRead, safeModeListed: launch.safeModeListed,
                 )
             }
 
-            return try Self.validateGeneratedText(output.text)
+            try Self.requireFinishedAnswer(output.resultEvent)
+            guard !output.answer.endsBroken else {
+                logger.error("claude_cli_answer_broken")
+                throw ProtocolError.generationInterrupted
+            }
+            return try Self.validateGeneratedText(output.answer.text)
         }
 
         /// Pair an already-decoded stderr string with `exitCode` as a
@@ -237,6 +246,33 @@ import Core
             return "no diagnostic detail available in the CLI's output"
         }
 
+        /// Throws when the CLI's result says that the notes are only a part, which
+        /// it reports as a success with exit code 0, or when there is no result:
+        /// the session ended before the answer did. No `stop_reason` is no doubt:
+        /// it may be null, and a CLI that does not know the field leaves it out.
+        private static func requireFinishedAnswer(_ resultEvent: ResultEventInfo?) throws {
+            guard let resultEvent else {
+                logger.error("claude_cli_no_result")
+                throw ProtocolError.generationInterrupted
+            }
+            switch resultEvent.stopReason {
+            case "max_tokens":
+                logger.error("claude_cli_truncated")
+                throw ProtocolError.cliAnswerCut
+
+            case "model_context_window_exceeded":
+                logger.error("claude_cli_context_full")
+                throw ProtocolError.cliContextFull
+
+            case "refusal":
+                logger.error("claude_cli_refused")
+                throw ProtocolError.refused
+
+            default:
+                return
+            }
+        }
+
         /// Trim whitespace from CLI output. Throws `.emptyProtocol` when
         /// the subprocess exited successfully but produced no usable text.
         static func validateGeneratedText(_ text: String) throws -> String {
@@ -247,28 +283,31 @@ import Core
 
         // MARK: - Stream JSON
 
-        /// Parse Claude CLI stream-json output, accumulate text, and capture
-        /// the terminal `result` event (if any) for failure diagnostics.
-        /// Reads until `chunks` ends.
+        /// Parse Claude CLI stream-json output, put the answer together, and
+        /// capture the terminal `result` event (if any). Reads until `chunks`
+        /// ends.
         static func readStreamJSON(
             from chunks: AsyncStream<Data>,
-        ) async -> (text: String, resultEvent: ResultEventInfo?) {
-            var parts: [String] = []
+        ) async -> (answer: Answer, resultEvent: ResultEventInfo?) {
+            var messages: [AssistantMessage] = []
             var resultEvent: ResultEventInfo?
 
             // Read line-by-line from stdout
             var buffer = Data()
             for await chunk in chunks {
                 buffer.append(chunk)
-                parts.append(contentsOf: drainStreamJSONLines(buffer: &buffer, resultEvent: &resultEvent))
+                messages.append(contentsOf: drainStreamJSONLines(buffer: &buffer, resultEvent: &resultEvent))
             }
+            // The last line, the result, may come without its line break.
+            buffer.append(0x0A)
+            messages.append(contentsOf: drainStreamJSONLines(buffer: &buffer, resultEvent: &resultEvent))
 
-            return (parts.joined(), resultEvent)
+            return (Answer(messages), resultEvent)
         }
 
         /// Drain every newline-terminated line currently in `buffer`, parsing
-        /// each via `parseStreamJSONLine`. Returns the extracted text
-        /// fragments in order. Lines that are empty after trimming, lines
+        /// each via `parseStreamJSONLine`. Returns the messages
+        /// in order. Lines that are empty after trimming, lines
         /// that don't decode as UTF-8, and lines that `parseStreamJSONLine`
         /// rejects are silently skipped. Also captures the last-seen
         /// terminal `result` event (there is only ever one per run) into
@@ -277,8 +316,8 @@ import Core
         /// Trailing bytes without a terminating newline stay in `buffer`
         /// for the next call to consume — the caller must keep the buffer
         /// across iterations.
-        static func drainStreamJSONLines(buffer: inout Data, resultEvent: inout ResultEventInfo?) -> [String] {
-            var fragments: [String] = []
+        static func drainStreamJSONLines(buffer: inout Data, resultEvent: inout ResultEventInfo?) -> [AssistantMessage] {
+            var messages: [AssistantMessage] = []
             while let newlineIdx = buffer.firstIndex(of: 0x0A) {
                 let lineData = buffer[buffer.startIndex ..< newlineIdx]
                 buffer.removeSubrange(buffer.startIndex ... newlineIdx)
@@ -287,44 +326,14 @@ import Core
                     .trimmingCharacters(in: .whitespacesAndNewlines),
                     !line.isEmpty else { continue }
 
-                if let text = parseStreamJSONLine(line) {
-                    fragments.append(text)
+                if let message = parseStreamJSONLine(line) {
+                    messages.append(message)
                 }
                 if let parsed = parseResultEvent(line) {
                     resultEvent = parsed
                 }
             }
-            return fragments
-        }
-
-        /// Parse a single stream-json line and extract text content.
-        static func parseStreamJSONLine(_ line: String) -> String? {
-            guard let data = line.data(using: .utf8),
-                  let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-                return nil
-            }
-
-            // content_block_delta carries streaming text chunks
-            if obj["type"] as? String == "content_block_delta",
-               let delta = obj["delta"] as? [String: Any],
-               delta["type"] as? String == "text_delta",
-               let text = delta["text"] as? String {
-                return text
-            }
-
-            // assistant message carries the final full text
-            if obj["type"] as? String == "assistant",
-               let message = obj["message"] as? [String: Any],
-               let content = message["content"] as? [[String: Any]] {
-                for block in content {
-                    if block["type"] as? String == "text",
-                       let text = block["text"] as? String {
-                        return text
-                    }
-                }
-            }
-
-            return nil
+            return messages
         }
 
         /// Content-free diagnostic fields read from a stream-json terminal
@@ -351,6 +360,8 @@ import Core
             let errors: [String]
             let result: String?
             let terminalReason: String?
+            /// Why the model stopped writing, in the Messages API's words.
+            var stopReason: String?
         }
 
         /// Parse a stream-json terminal `result` line. Returns nil for every
@@ -377,7 +388,10 @@ import Core
             let errors = (obj["errors"] as? [Any])?.compactMap { $0 as? String } ?? []
             let result = obj["result"] as? String
             let terminalReason = obj["terminal_reason"] as? String
-            return ResultEventInfo(isError: isError, errors: errors, result: result, terminalReason: terminalReason)
+            return ResultEventInfo(
+                isError: isError, errors: errors, result: result, terminalReason: terminalReason,
+                stopReason: obj["stop_reason"] as? String,
+            )
         }
 
         /// The CLI's own diagnostic sentence for a failed run, sourced from
@@ -422,6 +436,14 @@ import Core
 
             names.insert("claude")
             return names.sorted()
+        }
+
+        /// Whether the CLI is where this app looks for it, or at the path given.
+        /// A run also tries the `PATH`, which for an app started by macOS holds
+        /// the system folders alone.
+        package static func isInstalled(_ bin: String) -> Bool {
+            let path = resolveClaudePath(bin)
+            return path != "/usr/bin/env" && FileManager.default.isExecutableFile(atPath: path)
         }
 
         /// Resolve the claude CLI binary path.

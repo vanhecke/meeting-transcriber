@@ -27,8 +27,10 @@ extension WatchLoop {
     }
 
     /// The call a muted recording hands its mute to, nil when the meeting
-    /// ended it. Not for a meeting that asks for consent: its next recording
-    /// waits for a fresh answer, and a browser identity covers every tab.
+    /// ended it. Not for a browser meeting: its next recording waits for a
+    /// fresh answer, and a browser identity covers every tab. A native app set
+    /// to ask first carries it like any other, also while its next call waits
+    /// for an answer, unless another recording starts in between.
     func mutedCallIfItGoesOn(_ meeting: DetectedMeeting, endReason: MeetingEndReason) -> MutedCall? {
         guard endReason != .ended, !meeting.pattern.requiresRecordingConsent else { return nil }
 
@@ -38,7 +40,7 @@ extension WatchLoop {
     /// Whether `meeting` continues the call that ended muted. Only the loop's
     /// very next recording can: the caller clears the carry once it started.
     func continuesMutedCall(_ meeting: DetectedMeeting) -> Bool {
-        mutedCallToContinue?.meeting.pattern.appName == meeting.pattern.appName
+        mutedCallToContinue?.meeting.pattern.isSameApp(as: meeting.pattern) == true
     }
 
     /// Forget the muted call once it is gone between two recordings: none of

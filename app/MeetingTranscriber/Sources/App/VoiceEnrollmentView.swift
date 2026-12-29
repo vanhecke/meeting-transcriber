@@ -94,9 +94,8 @@ struct VoiceEnrollmentView: View {
                 }
             }
             Text(
-                "The file is diarized to find speakers, then you name them. "
-                    + "Embeddings + centroid land in your speaker DB exactly as if "
-                    + "the meeting had just happened.",
+                "The app finds the speakers in the file and you name them. "
+                    + "Their voices are then recognized in later meetings.",
             )
             .font(.caption)
             .foregroundStyle(.secondary)
@@ -117,7 +116,7 @@ struct VoiceEnrollmentView: View {
 
     private func namingBody(payload: NamingPayload) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("Found \(payload.speakerCount) speakers in \(payload.url.lastPathComponent)")
+            Text("Found \(payload.speakerCount) speaker\(payload.speakerCount == 1 ? "" : "s") in \(payload.url.lastPathComponent)")
                 .font(.caption)
                 .foregroundStyle(.secondary)
 
@@ -134,6 +133,7 @@ struct VoiceEnrollmentView: View {
                 // protects the post-meeting dialog) isn't needed here and would just
                 // feel sluggish.
                 gracePeriod: 0,
+                openedByUser: true,
             ) { result in
                 switch VoiceEnrollmentLogic.handleNamingResult(
                     result, payload: payload, matcher: matcher,
@@ -142,7 +142,7 @@ struct VoiceEnrollmentView: View {
                 case let .rerun(url, speakers): startDiarization(url: url, speakers: speakers)
                 }
             }
-            .frame(minHeight: 320)
+            .fittingLimitedHeight()
         }
     }
 
@@ -165,6 +165,12 @@ struct VoiceEnrollmentView: View {
                     .keyboardShortcut(.defaultAction)
             }
         }
+        // The Return that confirmed the names is often still down, and its
+        // repeats would press Done before anybody has read this. The monitor
+        // reports only a new press.
+        .background(NamingInputMonitor { input in
+            if input == .returnKey { onClose() }
+        })
     }
 
     private func errorBody(message: String) -> some View {

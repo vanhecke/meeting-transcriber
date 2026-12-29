@@ -19,7 +19,7 @@ extension PipelineQueue {
     /// Process the first waiting job through the full pipeline:
     /// resample → transcribe → (diarize) → save transcript → generate protocol → save protocol.
     /// Immutable per-job inputs threaded through the pipeline stages.
-    private struct JobContext {
+    struct JobContext {
         let jobID: UUID
         let shortID: String
         let title: String
@@ -255,10 +255,13 @@ extension PipelineQueue {
         }
         if await resumeProtocolOnly(job) { return true }
 
-        guard let engine, let outputDir else {
+        // Read once, so every stage of this run works with the same choices.
+        guard let settings = processingSettings, let outputDir else {
             logger.warning("Processing dependencies not configured — skipping")
             return false
         }
+        runningEngineTag = Self.engineTag(of: settings.engine)
+        defer { runningEngineTag = nil }
         let ctx = Self.makeContext(for: job)
 
         do {
@@ -275,7 +278,7 @@ extension PipelineQueue {
             defer { try? FileManager.default.removeItem(at: workDir) }
 
             let transcription = try await stage(ctx.jobID) {
-                try await transcribe(ctx, engine: engine, workDir: workDir)
+                try await transcribe(ctx, settings: settings, workDir: workDir)
             }
 
             // The transcript WITHOUT its recording-level note. A dropped track
@@ -297,19 +300,21 @@ extension PipelineQueue {
                 return true
             }
 
-            saveTranscriptDraft(transcription.transcript, ctx: ctx, outputDir: outputDir)
+            let destination = RunDestination(folder: outputDir)
+            try await settle(destination, of: ctx.jobID)
+            saveTranscriptDraft(transcription.transcript, ctx: ctx, outputDir: destination.folder)
 
             let diarization = try await stage(ctx.jobID) {
                 try await diarize(
-                    transcription, ctx: ctx, engine: engine,
-                    workDir: workDir, outputDir: outputDir,
+                    transcription, ctx: ctx, settings: settings,
+                    workDir: workDir, destination: destination,
                 )
             }
 
             try await stage(ctx.jobID) {
                 try await generateAndSaveProtocol(
                     diarization: diarization, transcription: transcription,
-                    ctx: ctx, workDir: workDir, outputDir: outputDir,
+                    ctx: ctx, workDir: workDir, destination: destination,
                 )
             }
         } catch {
@@ -403,7 +408,7 @@ extension PipelineQueue {
     /// read.
     private func transcribeTracks(
         viability: DualTrackViability, echoRemoved: Bool, tracks: (app: URL, mic: URL),
-        ctx: JobContext, engine: any TranscribingEngine,
+        ctx: JobContext, settings: JobProcessingSettings,
     ) async throws -> DualTrackTranscription.Kept {
         // Only a `.both` pair has a track to fall back on. With one viable
         // track, or with `.neither`, the first failure is the job's error and
@@ -411,13 +416,13 @@ extension PipelineQueue {
         let canDropTrack = viability == .both
         let appAttempt = viability == .micOnly
             ? nil
-            : try await transcribeTrack(tracks.app, canDrop: canDropTrack, ctx: ctx, engine: engine)
+            : try await transcribeTrack(tracks.app, track: "app-audio track", canDrop: canDropTrack, ctx: ctx, settings: settings)
         // An engine that ignores cancellation still returns; the second track
         // is not transcribed for a job that is gone.
         try ensureStillQueued(ctx.jobID)
         let micAttempt = viability == .appOnly || viability == .appOnlyMicMuted
             ? nil
-            : try await transcribeTrack(tracks.mic, canDrop: canDropTrack, ctx: ctx, engine: engine)
+            : try await transcribeTrack(tracks.mic, track: "microphone track", canDrop: canDropTrack, ctx: ctx, settings: settings)
         let kept = try DualTrackTranscription.resolve(app: appAttempt, mic: micAttempt, viability: viability)
         if kept.viability != viability {
             setTrackViability(id: ctx.jobID, kept.viability)
@@ -442,6 +447,24 @@ extension PipelineQueue {
         return kept
     }
 
+    /// Transcribe one file, with a warning on the job when the engine ran out
+    /// of output length: the transcript itself shows no gap there. Only a "may",
+    /// since an engine caught in a repetition reaches the limit too.
+    private func segments(
+        of url: URL, track: String, ctx: JobContext, settings: JobProcessingSettings,
+    ) async throws -> [TimestampedSegment] {
+        let segments = try await settings.transcribeSegments(of: url)
+        let passages = settings.engine.truncatedPassages
+        if passages > 0 {
+            addWarning(
+                id: ctx.jobID,
+                "Some speech may be missing from the transcript: the engine reached its length limit in "
+                    + (passages == 1 ? "one passage" : "\(passages) passages") + " of the \(track)",
+            )
+        }
+        return segments
+    }
+
     /// Transcribe one track of a dual-source pair. With `canDrop`, a failure
     /// on the track's own file is returned instead of thrown, so
     /// `DualTrackTranscription` can keep the other track. Everything else
@@ -450,10 +473,10 @@ extension PipelineQueue {
     /// only repeat on the other track after loading the same model a second
     /// time.
     private func transcribeTrack(
-        _ url: URL, canDrop: Bool, ctx: JobContext, engine: any TranscribingEngine,
+        _ url: URL, track: String, canDrop: Bool, ctx: JobContext, settings: JobProcessingSettings,
     ) async throws -> DualTrackTranscription.Attempt {
         do {
-            return try await .success(engine.transcribeSegments(audioPath: url))
+            return try await .success(segments(of: url, track: track, ctx: ctx, settings: settings))
         } catch let cancellation as CancellationError {
             throw cancellation
         } catch {
@@ -472,7 +495,7 @@ extension PipelineQueue {
     /// the body-length cap, and because this half now has a shape of its own:
     /// everything here depends on there being two tracks to compare.
     private func transcribeDualSource(
-        _ ctx: JobContext, engine: any TranscribingEngine, workDir: URL,
+        _ ctx: JobContext, settings: JobProcessingSettings, workDir: URL,
         appAudioPath: URL, micAudioPath: URL,
     ) async throws -> [TimestampedSegment] {
         let app16k = workDir.appendingPathComponent("app_16k.wav")
@@ -484,7 +507,9 @@ extension PipelineQueue {
 
         // Which of the two tracks has anything to transcribe, answered before
         // any of the work below.
-        let viability = resolveTrackViability(ctx, engine: engine, app16k: app16k, mic16k: mic16k)
+        let viability = resolveTrackViability(ctx, engine: settings.engine, app16k: app16k, mic16k: mic16k)
+        // A dropped track has its own warning.
+        await warnAboutDigitalSilence(in: viability.carriesAppAudio ? appAudioPath : nil, Self.appTrackSilenceWarning, jobID: ctx.jobID)
 
         // Both tracks now exist at 16 kHz. Measure here, before transcription
         // and before any remedy touches the audio, whether they carry the same
@@ -539,7 +564,7 @@ extension PipelineQueue {
         // `transcribed.viability` says so.
         let transcribed = try await transcribeTracks(
             viability: viability, echoRemoved: echoRemoved,
-            tracks: (app: app16k, mic: mic16k), ctx: ctx, engine: engine,
+            tracks: (app: app16k, mic: mic16k), ctx: ctx, settings: settings,
         )
         let appSegments = transcribed.app
         // Filtered on the mic track's own timeline, before the merge moves it. The
@@ -564,7 +589,7 @@ extension PipelineQueue {
             appSegments: appSegments,
             micSegments: micSegments,
             micDelay: ctx.micDelay,
-            micLabel: micLabel,
+            micLabel: settings.micLabel,
             micEchoVerdicts: micEchoVerdicts,
         )
         let suppressed = segments.count { $0.suppressed }
@@ -593,8 +618,9 @@ extension PipelineQueue {
     /// runs VAD silence-trimming with timestamp remapping. Caches segments for
     /// diarization reuse.
     private func transcribe(
-        _ ctx: JobContext, engine: any TranscribingEngine, workDir: URL,
+        _ ctx: JobContext, settings: JobProcessingSettings, workDir: URL,
     ) async throws -> TranscriptionOutput {
+        let engine = settings.engine
         updateJobState(id: ctx.jobID, to: .transcribing)
         logger.info("[\(ctx.shortID, privacy: .public)] transcription_start title=\(ctx.title, privacy: .private)")
 
@@ -609,7 +635,7 @@ extension PipelineQueue {
         let micMuted = job(withID: ctx.jobID)?.micMuteSpansOnTranscript ?? []
         if let appAudioPath = ctx.appPath, let micAudioPath = ctx.micPath {
             let segments = try await transcribeDualSource(
-                ctx, engine: engine, workDir: workDir,
+                ctx, settings: settings, workDir: workDir,
                 appAudioPath: appAudioPath, micAudioPath: micAudioPath,
             )
             let normalizedSegments = normalizer.normalize(segments)
@@ -622,6 +648,7 @@ extension PipelineQueue {
             }
             let mix16k = workDir.appendingPathComponent("mix_16k.wav")
             try await AudioMixer.resampleFile(from: mixPath, to: mix16k)
+            await warnAboutUnreadTracks(of: mixPath, jobID: ctx.jobID)
 
             // Only a microphone-only recording reaches here with mute times. Every
             // constructor gives them only to a job with a mic track: the recorder
@@ -630,11 +657,15 @@ extension PipelineQueue {
             if !micMuted.isEmpty, AudioMixer.frameCount(of: mix16k) - mutedFrames(ctx.jobID) < engine.minimumAudioFrames {
                 throw PipelineError.micMutedThroughout
             }
+            // With an app track here, it is the only one: "No microphone".
+            let silenceWarning = ctx.appPath == nil ? Self.singleTrackSilenceWarning : Self.appTrackSilenceWarning
+            await warnAboutDigitalSilence(in: mixPath, silenceWarning, jobID: ctx.jobID)
 
             // Optional VAD preprocessing: trim silence before transcription
             var vadMap: VadSegmentMap?
             let transcriptionPath: URL
-            if vadConfig != nil, let vadResult = try await preprocessWithVAD(audioPath: mix16k, workDir: workDir) {
+            if let vadConfig = settings.vadConfig,
+               let vadResult = try await trimmedSpeech(audioPath: mix16k, workDir: workDir, config: vadConfig, ctx: ctx) {
                 transcriptionPath = vadResult.trimmedPath
                 vadMap = vadResult.map
             } else {
@@ -642,14 +673,15 @@ extension PipelineQueue {
             }
 
             // Use transcribeSegments to cache results for diarization
-            let rawSegments = try await engine.transcribeSegments(audioPath: transcriptionPath)
-            var segments = normalizer.normalize(rawSegments)
+            var segments = try await segments(of: transcriptionPath, track: "recording", ctx: ctx, settings: settings)
 
             // Remap timestamps back to original timeline if VAD was used
             if let map = vadMap {
                 segments = map.remapTimestamps(segments)
             }
-            segments = segments.removingMuted(micMuted)
+            // After the remap: with the pauses cut out, a phrase would be looked
+            // for across words said minutes apart.
+            segments = normalizer.normalize(segments.removingMuted(micMuted))
 
             cachedSegments = segments
             // Single-source has one track and no viability verdict, so no note.
@@ -692,15 +724,16 @@ extension PipelineQueue {
     /// refuses any other error escaping past the block.
     private func diarize(
         _ transcription: TranscriptionOutput, ctx: JobContext,
-        engine: any TranscribingEngine, workDir: URL, outputDir: URL,
+        settings: JobProcessingSettings, workDir: URL, destination: RunDestination,
     ) async throws(CancellationError) -> DiarizationOutput {
+        let engine = settings.engine
         // Without diarization a two-track transcript still tells the two sides apart.
         var output = DiarizationOutput(
             transcript: transcription.transcript, speakerNames: [],
             hasSpeakers: transcription.cachedSegments?.hasSpeakerLabels ?? false,
         )
 
-        guard diarizeEnabled, let diarizationFactory else { return output }
+        guard settings.diarizeEnabled, let diarizationFactory else { return output }
         // An engine without per-utterance timestamps (one that emits a single
         // whole-recording segment) can't be diarized — assignSpeakers would
         // collapse the entire meeting onto one speaker. Skip it and tell the
@@ -731,7 +764,7 @@ extension PipelineQueue {
             let mix16k = try await ensureMixAudio(workDir: workDir, ctx: ctx)
             let run = try await runDiarization(
                 diarizeProcess: diarizeProcess, useDualTrack: transcription.isDualSource,
-                speakers: speakerRange, workDir: workDir, ctx: ctx,
+                speakers: settings.speakerRange, workDir: workDir, ctx: ctx,
             )
             // Match against the speaker DB and park the job for the (possibly
             // late) naming dialog. A speaker-count/mode re-run is no longer an
@@ -740,17 +773,18 @@ extension PipelineQueue {
             // interactive UI and the test handler take the same path.
             var autoNames: [String: String] = [:]
             if let currentDiarization = run.combined {
+                try await settle(destination, of: ctx.jobID)
                 autoNames = naming.resolveSpeakerNames(
                     diarization: currentDiarization,
                     job: (jobID: ctx.jobID, title: ctx.title, slug: ctx.slug, participants: ctx.participants),
                     diarizeProcess: diarizeProcess, isDualSource: transcription.isDualSource,
-                    outputDir: outputDir,
+                    outputDir: destination.folder,
                 )
             }
 
             if let labeled = try await labeledTranscript(
                 from: run, autoNames: autoNames, transcription: transcription,
-                engine: engine, mix16k: mix16k,
+                settings: settings, mix16k: mix16k,
             ) {
                 output = DiarizationOutput(transcript: labeled, speakerNames: Array(autoNames.values), hasSpeakers: true)
             }
@@ -762,9 +796,13 @@ extension PipelineQueue {
             // Nothing failed, and the job is gone. Any other error, including a
             // stray `CancellationError` for a job still ours, costs the labels.
             guard isStillQueued(ctx.jobID) else { throw CancellationError() }
-            logger.warning("[\(ctx.shortID, privacy: .public)] diarization_failed error=\(error.logText, privacy: .public)")
-            addWarning(id: ctx.jobID, "Diarization failed — speakers not identified")
-            // Continue with original transcript
+            // Continue with original transcript either way.
+            if DiarizationError.isNoSpeech(error) {
+                logger.info("[\(ctx.shortID, privacy: .public)] diarization_no_speech")
+            } else {
+                logger.warning("[\(ctx.shortID, privacy: .public)] diarization_failed error=\(error.logText, privacy: .public)")
+                addWarning(id: ctx.jobID, "Diarization failed — speakers not identified")
+            }
         }
 
         return output
@@ -898,8 +936,11 @@ extension PipelineQueue {
         case let (app?, nil):
             // Only when it was tried and did not work. A track that held no
             // audio was never offered, and the transcribe stage has already
-            // said so once.
-            if micError != nil {
+            // said so once. Nor for a track without speech: someone who only
+            // listens has a full-length, near-silent one, and nothing failed.
+            if DiarizationError.isNoSpeech(micError) {
+                logger.info("[\(sid, privacy: .public)] mic_diarization_no_speech")
+            } else if micError != nil {
                 logger.warning(
                     "[\(sid, privacy: .public)] mic_diarization_failed error=\(micError?.logText ?? "unknown", privacy: .public) — falling back to app-only diarization",
                 )
@@ -908,8 +949,11 @@ extension PipelineQueue {
             combined = app
 
         case let (nil, mic?):
-            // Mirror of the arm above: silent when the track was never offered.
-            if appError != nil {
+            // Mirror of the arm above: silent when the track was never offered
+            // or holds no speech.
+            if DiarizationError.isNoSpeech(appError) {
+                logger.info("[\(sid, privacy: .public)] app_diarization_no_speech")
+            } else if appError != nil {
                 logger.warning(
                     "[\(sid, privacy: .public)] app_diarization_failed error=\(appError?.logText ?? "unknown", privacy: .public) — falling back to mic-only diarization",
                 )
@@ -918,12 +962,21 @@ extension PipelineQueue {
             combined = mic
 
         case (nil, nil):
-            logger.warning(
-                "[\(sid, privacy: .public)] diarization_failed_both app=\(appError?.logText ?? "unknown", privacy: .public) mic=\(micError?.logText ?? "unknown", privacy: .public)",
-            )
-            throw appError ?? micError ?? DiarizationError.notAvailable
+            throw noTrackDiarized(app: appError, mic: micError, shortID: sid)
         }
         return DiarizationRun(app: appDiarization, mic: micDiarization, combined: combined)
+    }
+
+    /// The error to pass on when neither track gave a result: a failure before
+    /// a track without speech, because the caller warns about failures only.
+    private func noTrackDiarized(app: (any Error)?, mic: (any Error)?, shortID: String) -> any Error {
+        let errors = [app, mic].compactMap(\.self)
+        let failure = errors.first { !DiarizationError.isNoSpeech($0) }
+        if failure == nil, let noSpeech = errors.first { return noSpeech }
+        logger.warning(
+            "[\(shortID, privacy: .public)] diarization_failed_both app=\(app?.logText ?? "unknown", privacy: .public) mic=\(mic?.logText ?? "unknown", privacy: .public)",
+        )
+        return failure ?? DiarizationError.notAvailable
     }
 
     /// Apply speaker names to the transcript for whichever topology the run
@@ -933,7 +986,7 @@ extension PipelineQueue {
     /// unchanged. The topologies share the merge + format tail, applied once here.
     private func labeledTranscript(
         from run: DiarizationRun, autoNames: [String: String],
-        transcription: TranscriptionOutput, engine: any TranscribingEngine, mix16k: URL,
+        transcription: TranscriptionOutput, settings: JobProcessingSettings, mix16k: URL,
     ) async throws -> String? {
         // cachedSegments is set by the transcribe stage in practice; the
         // single-source branch re-transcribes defensively if it's somehow nil.
@@ -943,13 +996,13 @@ extension PipelineQueue {
         } else if transcription.isDualSource {
             return nil
         } else {
-            let rawSegments = try await engine.transcribeSegments(audioPath: mix16k)
+            let rawSegments = try await settings.transcribeSegments(of: mix16k)
             cachedSegments = transcription.terminologyNormalizer.normalize(rawSegments)
         }
         return renderLabeledTranscript(
             run: run, cachedSegments: cachedSegments,
             isDualSource: transcription.isDualSource, autoNames: autoNames,
-            note: transcription.note, micMuted: transcription.micMuted,
+            note: transcription.note, micMuted: transcription.micMuted, micLabel: settings.micLabel,
         )
     }
 
@@ -959,11 +1012,21 @@ extension PipelineQueue {
     /// (`labeledTranscript`) and the late re-diarization rewrite
     /// (the session's `rewriteTranscriptFromLateRun`) so both re-segment
     /// identically. Returns nil when the run carries no usable diarization.
-    /// Internal (not private) because it is a `SpeakerNamingSessionDelegate`
-    /// witness.
+    /// This is the `SpeakerNamingSessionDelegate` witness, with the name of the
+    /// microphone speaker as it is now.
     func renderLabeledTranscript( // swiftlint:disable:this function_parameter_count
         run: DiarizationRun, cachedSegments: [TimestampedSegment],
         isDualSource: Bool, autoNames: [String: String], note: String?, micMuted: [MicMuteInterval],
+    ) -> String? {
+        renderLabeledTranscript(
+            run: run, cachedSegments: cachedSegments, isDualSource: isDualSource,
+            autoNames: autoNames, note: note, micMuted: micMuted, micLabel: micLabel,
+        )
+    }
+
+    private func renderLabeledTranscript( // swiftlint:disable:this function_parameter_count
+        run: DiarizationRun, cachedSegments: [TimestampedSegment],
+        isDualSource: Bool, autoNames: [String: String], note: String?, micMuted: [MicMuteInterval], micLabel: String,
     ) -> String? {
         // Suppressed copies leave before anything gets a speaker. Left in,
         // they would be labeled like real speech and merged into adjacent
@@ -1011,8 +1074,11 @@ extension PipelineQueue {
     /// terminal state.
     private func generateAndSaveProtocol(
         diarization: DiarizationOutput, transcription: TranscriptionOutput,
-        ctx: JobContext, workDir: URL, outputDir: URL,
+        ctx: JobContext, workDir: URL, destination: RunDestination,
     ) async throws {
+        let namingDataFolder = destination.folder
+        try await settle(destination, of: ctx.jobID)
+        let outputDir = destination.folder
         // --- Save Transcript & Audio ---
         // Keep the transcript until the terminal state, even when the user
         // opted out of a separate raw file: late speaker naming still needs to
@@ -1032,38 +1098,23 @@ extension PipelineQueue {
             // rather than overwrites; see `previousSidecarOutputDirs`.
             jobs[idx].recordSidecarOutputDir(outputDir)
         }
+        if outputDir != namingDataFolder {
+            naming.moveNamingData(jobID: ctx.jobID, slug: ctx.slug, to: outputDir)
+        }
 
         let recordingsDir = outputDir.appendingPathComponent("recordings")
-        // Recorded before the transition below, so the snapshot that transition
-        // writes already names the new locations. That ordering is the whole
-        // fix: a quit during the protocol call must leave a snapshot the restore
-        // can still find the audio by.
-        let (relocated, moved) = Self.persistAudioToOutput(ctx: ctx, outputDir: recordingsDir, stagingDir: stagingDir)
-        recordRelocatedAudio(jobID: ctx.jobID, relocated)
-        registerRelocatedAudio(jobID: ctx.jobID, moved: moved, root: outputDir)
-
-        // --- Persist 16kHz audio for re-diarization (move instead of copy to avoid double I/O) ---
-        // Replacing, because a job run a second time keeps its stem and the
-        // first run's copies are already there; a plain move fails on them.
-        // Only when this run has a copy, so a missing one never costs the old.
-        var tracks = [("mix_16k.wav", "_16k.wav")]
-        if transcription.isDualSource { tracks += [("app_16k.wav", "_app_16k.wav"), ("mic_16k.wav", "_mic_16k.wav")] }
-        for (name, suffix) in tracks {
-            let source = workDir.appendingPathComponent(name)
-            guard FileManager.default.fileExists(atPath: source.path) else { continue }
-            do {
-                try Self.moveIntoPlace(source, to: recordingsDir.appendingPathComponent("\(ctx.slug)\(suffix)"))
-            } catch {
-                noteNamingFileNotStored(suffix, error: error, ctx: ctx)
-            }
-        }
+        try await storeRecording(ctx: ctx, outputDir: outputDir)
+        try await storeNamingAudio(ctx: ctx, isDualSource: transcription.isDualSource, workDir: workDir, outputDir: outputDir)
 
         // --- Persist transcript segments for late re-assignment ---
         if let cachedSegments = transcription.cachedSegments {
             let suffix = "_segments.json"
             do {
                 let data = try JSONEncoder().encode(cachedSegments)
-                try data.write(to: recordingsDir.appendingPathComponent("\(ctx.slug)\(suffix)"), options: .atomic)
+                // The words of the meeting, like the transcript.
+                try FileManager.default.writeForOwnerOnly(
+                    data, to: recordingsDir.appendingPathComponent("\(ctx.slug)\(suffix)"),
+                )
             } catch {
                 noteNamingFileNotStored(suffix, error: error, ctx: ctx)
             }
@@ -1150,8 +1201,10 @@ extension PipelineQueue {
         guard let protocolGeneratorFactory, let generator = protocolGeneratorFactory() else {
             // No protocol, so no export, but an export that is switched on and
             // cannot run is still worth a reason on the job.
-            resolveNotionExport(jobID: jobID)
             if transcriptIsTheOutputWithoutAProvider { markOutputWritten(jobID: jobID, output: job.transcriptPath) }
+            await resolveNotionExport(jobID: jobID)
+            // The token's read is a suspension: the job may have been cancelled.
+            try ensureStillQueued(jobID)
             return .noProvider
         }
         let shortID = PipelineJob.shortID(for: jobID)
@@ -1164,7 +1217,9 @@ extension PipelineQueue {
         let meetingStartTime = job.meetingStartTime
         recordNotesSpeakerNames(id: jobID, speakerNames)
         updateJobState(id: jobID, to: .generatingProtocol)
-        let (instructions, template) = await protocolInstructions(for: job)
+        let (resolved, template) = await protocolInstructions(for: job)
+        var instructions = resolved
+        instructions.fileNameDate = Self.fileNameDate(of: job)
         let frontmatter = await notesFrontmatter(for: job, speakerNames: speakerNames)
         // The reads are suspensions: the job may have been cancelled meanwhile.
         try ensureStillQueued(jobID)
@@ -1205,9 +1260,12 @@ extension PipelineQueue {
             // Matched by /v1 clients and persisted jobs; keep the text stable.
             addWarning(id: jobID, Self.protocolGenerationFailedWarning)
             recordNotesFailure(id: jobID, MeetingNotesFailure(error))
-            resolveNotionExport(jobID: jobID)
+            await resolveNotionExport(jobID: jobID)
+            try ensureStillQueued(jobID)
             return .attempted
         }
+
+        let notes = await notesWithCheckedTimes(protocolMD, transcript: transcript, instructions: instructions, job: job)
 
         // A job cancelled or removed during the call gets no protocol file and
         // no renamed artifacts: a generator that ignores cancellation still
@@ -1218,7 +1276,7 @@ extension PipelineQueue {
         let outputOptions = transcriptOutputOptions(forJobID: jobID)
         var basename = initialBasename
         if outputOptions.useAITitleForFilenames,
-           let titleSlug = ProtocolGenerator.extractTitle(from: protocolMD).flatMap(ProtocolGenerator.toSnakeCase) {
+           let titleSlug = ProtocolGenerator.extractTitle(from: notes).flatMap(ProtocolGenerator.toSnakeCase) {
             basename = renameJobArtifacts(
                 jobID: jobID, from: initialBasename, titleSlug: titleSlug, protocolsDir: protocolsDir,
             )
@@ -1226,12 +1284,28 @@ extension PipelineQueue {
         // Checked again after the model call, which can take many minutes.
         if notesAppearedDuringTheCall(of: job, basename: basename, protocolsDir: protocolsDir) { return .attempted }
 
-        saveGeneratedNotes(
-            protocolMD, transcript: outputOptions.includeFullTranscriptInProtocol ? transcript : nil,
+        try await saveGeneratedNotes(
+            notes, transcript: outputOptions.includeFullTranscriptInProtocol ? transcript : nil,
             basename: basename, jobID: jobID, protocolsDir: protocolsDir, speakerNames: speakerNames,
             template: template, frontmatter: frontmatter,
         )
         return .attempted
+    }
+
+    /// The notes without the times the model made up, when the template asked
+    /// for times of the transcript. Off the main actor: a picked transcript can
+    /// be large.
+    private func notesWithCheckedTimes(
+        _ notes: String, transcript: String, instructions: ProtocolInstructions, job: PipelineJob,
+    ) async -> String {
+        let start = job.meetingStartTime
+        guard let checked = await Task.detached(operation: {
+            instructions.checkingTimes(in: notes, transcript: transcript, meetingStartTime: start)
+        }).value else { return notes }
+        logger.info(
+            "[\(job.shortID, privacy: .public)] notes_times kept=\(checked.kept, privacy: .public) removed=\(checked.removed, privacy: .public)",
+        )
+        return checked.notes
     }
 
     /// Saves the notes the model wrote and queues their Notion export when one
@@ -1244,14 +1318,15 @@ extension PipelineQueue {
     private func saveGeneratedNotes( // swiftlint:disable:this function_parameter_count
         _ protocolMD: String, transcript: String?, basename: String, jobID: UUID, protocolsDir: URL,
         speakerNames: [String], template: (id: ProtocolTemplateID, fellBack: Bool), frontmatter: String?,
-    ) {
-        let notes = transcript.map { protocolMD + "\n\n---\n\n## Full Transcript\n\n" + $0 } ?? protocolMD
+    ) async throws(CancellationError) {
+        let notes = transcript.map { protocolMD + "\n\n---\n\n\(MarkdownToNotionBlocks.transcriptHeading)\n\n" + $0 } ?? protocolMD
         let markdown = (frontmatter ?? "") + notes
 
-        let configuration = resolveNotionExport(jobID: jobID).configuration
         // Saved first, even for a Notion-only export: the job reaches `.done` and
         // the queue moves on while the export runs, so this is what a quit or a
         // failed export falls back on. A successful Notion-only export removes it.
+        // Before the export's token is read, too: macOS may ask the user about
+        // that, and a quit meanwhile would lose the notes.
         let savedLocally = saveProtocolLocally(markdown, basename: basename, jobID: jobID, protocolsDir: protocolsDir)
         if savedLocally {
             if let index = jobs.firstIndex(where: { $0.id == jobID }) {
@@ -1259,6 +1334,9 @@ extension PipelineQueue {
             }
             markOutputWritten(jobID: jobID, output: job(withID: jobID)?.protocolPath)
         }
+        let configuration = await resolveNotionExport(jobID: jobID).configuration
+        // Cancelled during the read, the job exports nothing.
+        try ensureStillQueued(jobID)
         let fallback = ProtocolTemplateStore.fallbackWarning(for: template.id)
         if template.fellBack, savedLocally || configuration != nil {
             addWarning(id: jobID, fallback)
@@ -1310,8 +1388,8 @@ extension PipelineQueue {
     /// `generateProtocol` asks, not only the one that produced a protocol,
     /// because the user who switched the export on wants the reason in each.
     @discardableResult
-    private func resolveNotionExport(jobID: UUID) -> NotionExportResolution {
-        let resolution = notionExportConfigurationProvider?() ?? .disabled
+    private func resolveNotionExport(jobID: UUID) async -> NotionExportResolution {
+        let resolution = await notionExportConfigurationProvider?() ?? .disabled
         if case .unconfigured = resolution {
             addWarning(id: jobID, Self.notionExportUnconfiguredWarning)
         }
@@ -1338,6 +1416,12 @@ extension PipelineQueue {
             addWarning(id: jobID, "Protocol was generated but could not be saved; the transcript was saved")
             return false
         }
+    }
+
+    /// Where the audio and the sidecar of a transcript's recording are kept:
+    /// `recordings` and `protocols` lie side by side in the output folder.
+    nonisolated static func recordingsDir(besideProtocols protocolsDir: URL) -> URL {
+        protocolsDir.deletingLastPathComponent().appendingPathComponent("recordings")
     }
 
     /// Gives a job's artifacts the stem built from the AI meeting title
@@ -1367,7 +1451,7 @@ extension PipelineQueue {
         let shortID = PipelineJob.shortID(for: jobID)
         let dirs = ArtifactRenamePlan.Directories(
             protocols: protocolsDir,
-            recordings: protocolsDir.deletingLastPathComponent().appendingPathComponent("recordings"),
+            recordings: Self.recordingsDir(besideProtocols: protocolsDir),
         )
         let exists: (URL) -> Bool = { fm.fileExists(atPath: $0.path) }
 
@@ -1446,20 +1530,46 @@ extension PipelineQueue {
         }
     }
 
+    /// A screen recording can keep the microphone on a track of its own, and
+    /// only the first track of a file is read (`AudioMixer.audioTrackCount`).
+    private func warnAboutUnreadTracks(of url: URL, jobID: UUID) async {
+        guard let count = await AudioMixer.audioTrackCount(of: url), count > 1 else { return }
+        addWarning(id: jobID, "Only the first of \(count) audio tracks was transcribed")
+    }
+
     // MARK: - VAD Preprocessing
+
+    /// `preprocessWithVAD`, or nil with a warning when it fails. It only saves
+    /// the engine the silence, so a model that is missing offline must not cost
+    /// the transcript.
+    private func trimmedSpeech(
+        audioPath: URL, workDir: URL, config: VADConfig, ctx: JobContext,
+    ) async throws -> (trimmedPath: URL, map: VadSegmentMap)? {
+        do {
+            return try await preprocessWithVAD(audioPath: audioPath, workDir: workDir, config: config)
+        } catch {
+            // The error's type does not tell a cancelled job from a failure:
+            // see `runPipeline`.
+            try ensureStillQueued(ctx.jobID)
+            logger.warning("[\(ctx.shortID, privacy: .public)] vad_failed error=\(error.logText, privacy: .public)")
+            addWarning(id: ctx.jobID, "Voice activity detection could not run, so silence was not trimmed")
+            return nil
+        }
+    }
+
+    /// The cached VAD, replaced when the threshold in Settings has changed.
+    func vad(for config: VADConfig) -> FluidVAD {
+        if let vad, vad.threshold == config.threshold { return vad }
+        let replacement = FluidVAD(threshold: config.threshold)
+        vad = replacement
+        return replacement
+    }
 
     /// Run VAD on a 16kHz audio file. Returns trimmed audio path and segment map,
     /// or nil if no speech regions are detected.
-    private func preprocessWithVAD(audioPath: URL, workDir: URL) async throws
+    private func preprocessWithVAD(audioPath: URL, workDir: URL, config: VADConfig) async throws
         -> (trimmedPath: URL, map: VadSegmentMap)? {
-        guard let vadConfig else { return nil }
-
-        let vadInstance = vad ?? {
-            let v = FluidVAD(threshold: vadConfig.threshold)
-            vad = v
-            return v
-        }()
-
+        let vadInstance = vad(for: config)
         let (samples, _) = try await AudioMixer.loadAudioAsFloat32(url: audioPath)
         let map = try await vadInstance.detectSpeech(samples: samples)
 
@@ -1483,49 +1593,153 @@ extension PipelineQueue {
 
     // MARK: - Audio File Copy
 
-    /// Hand a cancelled job's recording to the output folder, and nothing else
+    /// On a job whose recording could not leave the app's own folder in
+    /// stage 3. Fixed text: a warning is shown, saved and sent to clients.
+    static let recordingNotMovedWarning = "The recording could not be moved to the output folder. It is still in the app's own folder"
+
+    /// The files of `paths` that belong to the app and still sit in staging,
+    /// though they should be in `destination`.
+    nonisolated static func leftInStaging(_ paths: [URL], stagingDir: URL, destination: URL) -> [URL] {
+        paths.filter { path in
+            AudioPersistencePolicy.action(source: path, stagingDir: stagingDir, destinationDir: destination) == .move
+                && FileManager.default.fileExists(atPath: path.path)
+        }
+    }
+
+    /// Stage 3: move the job's own recording to the output folder and put the
+    /// new paths on the job. Off the main actor: with the output folder on
+    /// another volume it copies hundreds of MB, and the menu, meeting detection
+    /// and Stop would wait for it.
+    ///
+    /// The move runs to its end also for a job removed meanwhile: that is where
+    /// the removal wants the recording.
+    private func storeRecording(ctx: JobContext, outputDir: URL) async throws {
+        let recordingsDir = outputDir.appendingPathComponent("recordings")
+        let (staging, move) = (stagingDir, moveRecordingFile)
+        jobsMovingTheirRecording.insert(ctx.jobID)
+        let (relocated, moved) = await Task.detached(priority: .userInitiated) {
+            Self.persistAudioToOutput(ctx: ctx, outputDir: recordingsDir, stagingDir: staging, move: move)
+        }.value
+        jobsMovingTheirRecording.remove(ctx.jobID)
+        // Before the job can be found gone: a later move then picks up the rest.
+        let isLeft = noteWhatIsLeftInStaging(of: ctx, destination: recordingsDir)
+        try ensureStillQueued(ctx.jobID)
+        // Recorded before the job's next transition, so the snapshot that
+        // transition writes already names the new locations. That ordering is
+        // the whole fix: a quit during the protocol call must leave a snapshot
+        // the restore can still find the audio by.
+        recordRelocatedAudio(jobID: ctx.jobID, relocated)
+        registerRelocatedAudio(jobID: ctx.jobID, moved: moved, root: outputDir)
+        if isLeft {
+            addWarning(id: ctx.jobID, Self.recordingNotMovedWarning)
+        } else {
+            // A run repeated after a quit may carry it from the run before.
+            removeWarning(id: ctx.jobID, Self.recordingNotMovedWarning)
+        }
+    }
+
+    /// Stage 3: keep the 16 kHz audio for a new diarization, moved instead of
+    /// copied to avoid double I/O, and off the main actor like the recording.
+    ///
+    /// Replacing, because a job run a second time keeps its stem and the first
+    /// run's copies are already there; a plain move fails on them. Only when
+    /// this run has a copy, so a missing one never costs the old.
+    private func storeNamingAudio(ctx: JobContext, isDualSource: Bool, workDir: URL, outputDir: URL) async throws {
+        let recordingsDir = outputDir.appendingPathComponent("recordings")
+        let move = moveRecordingFile
+        var tracks = [("mix_16k.wav", "_16k.wav")]
+        if isDualSource { tracks += [("app_16k.wav", "_app_16k.wav"), ("mic_16k.wav", "_mic_16k.wav")] }
+        let files = tracks.map { name, suffix in (source: workDir.appendingPathComponent(name), suffix: suffix) }
+        let failures = await Task.detached(priority: .userInitiated) {
+            files.compactMap { file -> (suffix: String, error: any Error)? in
+                guard FileManager.default.fileExists(atPath: file.source.path) else { return nil }
+                do {
+                    try move(file.source, recordingsDir.appendingPathComponent("\(ctx.slug)\(file.suffix)"))
+                    return nil
+                } catch {
+                    return (file.suffix, error)
+                }
+            }
+        }.value
+        guard isStillQueued(ctx.jobID) else {
+            // The removal could not see files that were still on their way.
+            naming.removeNamingData(jobID: ctx.jobID, slug: ctx.slug, in: [outputDir])
+            throw CancellationError()
+        }
+        for (suffix, error) in failures {
+            noteNamingFileNotStored(suffix, error: error, ctx: ctx)
+        }
+    }
+
+    /// Hand the recording of a job that left the list (cancelled, dismissed,
+    /// or finished and cleaned up) to the output folder, and nothing else
     /// of it: no transcript, sidecars, protocol or naming data.
     ///
     /// The recording is the user's data, not something derived from it. Left
     /// in the staging folder it would sit where nobody looks, hundreds of MB of
-    /// private audio per cancel, with nothing that ever cleans it up: the ledger
-    /// marks it processed at the cancel. The same ownership rule as a finished job
+    /// private audio per job, with nothing that ever cleans it up: the ledger
+    /// marks it processed. The same ownership rule as a finished job
     /// (`AudioPersistencePolicy`), so a file the user picked for import is
     /// never touched, and a recording stage 3 already moved stays where it is.
     ///
     /// Left alone while another job of this queue points at the same files,
     /// a failed one included: a failed job keeps its recording for Retry, and
-    /// a recovered orphan or a re-import can share the staged file.
+    /// a recovered orphan or a re-import can share the staged file. Left alone
+    /// too while a run claimed elsewhere still reads them: a queue replaced
+    /// while it worked has the job, and this one does not know its state. The
+    /// claim of this queue's own run does not count, because that run is being
+    /// stopped by the removal.
     ///
-    /// Best effort. The ledger does not wait for it: `cancelJob` marks the
+    /// Left to stage 3 while that is moving the same files for the job, so
+    /// no file is copied twice at the same time.
+    ///
+    /// Nothing happens for a recording that has already moved, so the cleanup
+    /// of a finished job usually finds nothing to do. When stage 3 could not
+    /// move it, this is the second attempt.
+    ///
+    /// Best effort. The ledger does not wait for it: `removeJob` marks the
     /// recording processed straight away, because orphan recovery does not
     /// merely offer an unmarked recording, it enqueues and processes it, and a
     /// cancelled meeting must not come back as a transcript and protocol. A
     /// move that fails or is cut short by a quit leaves the recording in
-    /// staging, marked, never deleted and never processed again; a half copy
-    /// never takes a recording's name (`moveIntoPlace`).
+    /// staging, marked, never deleted and never processed again, for
+    /// `moveRecordingsLeftInStaging` to move later; a half copy never takes a
+    /// recording's name (`moveIntoPlace`).
     ///
     /// Off the main actor, because Cancel is a click: with the output folder
     /// on another volume the move is a copy of hundreds of MB. The task holds
     /// the queue, and with it the output folder's security scope, until the
     /// move is done.
-    func relocateRecordingOfCancelledJob(_ job: PipelineJob) {
+    func relocateRecordingOfRemovedJob(_ job: PipelineJob) {
         guard let outputDir else { return }
         let destination = outputDir.appendingPathComponent("recordings")
-        let staged = job.audioPaths.filter { path in
-            AudioPersistencePolicy.action(source: path, stagingDir: stagingDir, destinationDir: destination) == .move
-        }
-        guard !staged.isEmpty, !otherJobHoldsAudio(of: job, in: \.audioPaths, holderCounts: { _ in true }) else {
-            return
-        }
+        let (staging, move) = (stagingDir, moveRecordingFile)
+        guard !Self.leftInStaging(job.audioPaths, stagingDir: staging, destination: destination).isEmpty else { return }
+        let claimedElsewhere = pipelineRuns[job.id] == nil && inFlightRuns.isInFlight(job)
+        guard !claimedElsewhere,
+              !otherJobHoldsAudio(of: job, in: \.audioPaths, holderCounts: { _ in true }) else { return }
+        // Not for a recording somebody else still has: whoever that is lists it
+        // on leaving. Before the move, stage 3's included, so a quit during it
+        // or a failure leaves a recording the next launch still finds.
         let ctx = Self.makeContext(for: job)
-        let staging = stagingDir
-        lastRecordingRelocation = Task.detached(priority: .utility) { [self] in
-            withExtendedLifetime(self) {
-                _ = Self.persistAudioToOutput(ctx: ctx, outputDir: destination, stagingDir: staging)
-                if staged.contains(where: { FileManager.default.fileExists(atPath: $0.path) }) {
-                    logger.warning("[\(ctx.shortID, privacy: .public)] cancelled_recording_left_in_staging")
-                }
+        noteWhatIsLeftInStaging(of: ctx, destination: destination)
+        guard !jobsMovingTheirRecording.contains(job.id) else { return }
+        let output = stagingLeftovers.output(ofStem: ctx.slug)
+        let claim = inFlightRuns.beginMoving(job.audioPaths)
+        lastRecordingRelocation = Task { [self] in
+            // With the folder away it stays on the list for the chosen one:
+            // creating the folder anew would hide the recording under its drive.
+            guard await outputFolderIsThere() else {
+                inFlightRuns.endMoving(claim)
+                return
+            }
+            let moved = await Task.detached(priority: .utility) {
+                Self.persistAudioToOutput(ctx: ctx, outputDir: destination, stagingDir: staging, move: move).moved
+            }.value
+            inFlightRuns.endMoving(claim)
+            if let output { recordingRetention?.registry.registerMovedLate(moved, root: outputDir, output: output, at: Date()) }
+            if noteWhatIsLeftInStaging(of: ctx, destination: destination) {
+                logger.warning("[\(ctx.shortID, privacy: .public)] removed_recording_left_in_staging")
             }
         }
     }
@@ -1578,8 +1792,10 @@ extension PipelineQueue {
     /// the recording sidecar that moved with the mix; the retention registry
     /// records exactly these. Imports, files already in the output folder and
     /// failed moves are never in it.
-    nonisolated private static func persistAudioToOutput(
-        ctx: JobContext, outputDir: URL, stagingDir: URL,
+    ///
+    /// Internal (not private) because `PipelineQueue+StagingLeftovers.swift` calls it.
+    nonisolated static func persistAudioToOutput(
+        ctx: JobContext, outputDir: URL, stagingDir: URL, move: MoveRecordingFile,
     ) -> (paths: RelocatedAudioPaths, moved: [URL]) {
         let (mixPath, appPath, micPath) = (ctx.mixPath, ctx.appPath, ctx.micPath)
         // Each move below renames-in-place — if two of the three URLs point at
@@ -1637,9 +1853,10 @@ extension PipelineQueue {
                 return fm.fileExists(atPath: dst.path) ? dst : src
             }
             do {
-                try moveIntoPlace(src, to: dst)
+                try move(src, dst)
                 logger.info("Audio moved: \(name, privacy: .private)")
-                moved.append(dst)
+                // The mix heads the list, though it moves last.
+                moved.insert(dst, at: suffix == RecordingFileSuffix.mix ? 0 : moved.count)
                 if suffix == RecordingFileSuffix.mix { MicMuteLog.remove(besideMix: src) }
                 return dst
             } catch {
@@ -1651,10 +1868,13 @@ extension PipelineQueue {
             }
         }
 
+        // The mix goes last, and only once no track of its own is left behind:
+        // tracks in staging without their mix look like a recording a crash cut
+        // short, and its sidecar follows the mix.
+        let (app, mic) = (persist(appPath, RecordingFileSuffix.app), persist(micPath, RecordingFileSuffix.mic))
+        let tracksLeft = leftInStaging([appPath, micPath].compactMap(\.self), stagingDir: stagingDir, destination: outputDir)
         let paths = RelocatedAudioPaths(
-            mix: persist(mixPath, RecordingFileSuffix.mix),
-            app: persist(appPath, RecordingFileSuffix.app),
-            mic: persist(micPath, RecordingFileSuffix.mic),
+            mix: tracksLeft.isEmpty ? persist(mixPath, RecordingFileSuffix.mix) : mixPath, app: app, mic: mic,
         )
         // The recording sidecar follows its mix out of staging, so a re-import
         // of the relocated tracks finds it under their stem. Keyed on where the

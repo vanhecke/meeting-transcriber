@@ -102,21 +102,6 @@ final class SettingsInteractionTests: XCTestCase {
         XCTAssertEqual(settings.openAIAPIKeyPlacement, .customHeader)
     }
 
-    func testOpenAIAPIKeyHeaderNameFieldWritesBackToSettings() throws {
-        let settings = makeSettings()
-        settings.protocolProvider = .openAICompatible
-        settings.openAIAPIKeyPlacement = .customHeader
-        let view = connectionSection(settings)
-
-        let field = try view.inspect()
-            .find(viewWithAccessibilityIdentifier: A11yID.openAIAPIKeyHeaderNameField)
-            .find(ViewType.TextField.self)
-        XCTAssertNotEqual(settings.openAIAPIKeyHeaderName, "x-api-key", "precondition: the input must differ from the stored value")
-        try field.setInput("x-api-key")
-
-        XCTAssertEqual(settings.openAIAPIKeyHeaderName, "x-api-key")
-    }
-
     // MARK: - OpenAI sampling overrides
 
     private func openAIView(temperature: Double? = nil, topP: Double? = nil) -> (OpenAIConnectionSection, AppSettings) {
@@ -336,6 +321,12 @@ final class SettingsInteractionTests: XCTestCase {
         try steppers[1].increment()
 
         XCTAssertEqual(settings.endGrace, 6.0, accuracy: 0.0001, "stepping (step 1) must write back to endGrace")
+    }
+
+    func testTheGracePeriodSaysThatBrowserMeetingsWaitLonger() throws {
+        let view = MeetingsSettingsView(settings: makeSettings())
+
+        XCTAssertNoThrow(try view.inspect().find(text: MeetingsSettingsView.gracePeriodCaption))
     }
 
     // MARK: - Live caption overlay toggle

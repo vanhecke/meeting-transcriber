@@ -83,37 +83,6 @@ extension XCTestCase {
     }
 }
 
-@MainActor
-extension XCTestCase {
-    /// Yields repeatedly until `condition()` is true or `timeout` elapses.
-    /// Needed for tests that await operations spawning a `Task { @MainActor in … }`
-    /// (e.g. AppState's `withObservationTracking` re-arm, AVCaptureDevice
-    /// permission prompts) — a single `Task.yield()` isn't always enough to
-    /// drain the runloop before the assertion fires.
-    func waitFor(
-        _ condition: @autoclosure () -> Bool,
-        timeout: Duration = .milliseconds(500),
-    ) async {
-        let deadline = ContinuousClock.now + timeout
-        while !condition(), ContinuousClock.now < deadline {
-            await Task.yield()
-        }
-    }
-
-    /// Async-condition overload for conditions that must `await` (e.g. reading
-    /// actor-isolated test-double state). Polls with a short sleep instead of
-    /// a bare yield so the awaited actor gets real scheduling windows.
-    func waitFor(
-        _ condition: () async -> Bool,
-        timeout: Duration = .seconds(5),
-    ) async {
-        let deadline = ContinuousClock.now + timeout
-        while await !condition(), ContinuousClock.now < deadline {
-            try? await Task.sleep(nanoseconds: 10_000_000)
-        }
-    }
-}
-
 // MARK: - Fixture URL Helper
 
 extension XCTestCase {
@@ -442,7 +411,7 @@ class MockEngine: TranscribingEngine {
         modelState = .loaded
     }
 
-    func transcribeSegments(audioPath: URL) throws -> [TimestampedSegment] {
+    func transcribeSegments(audioPath: URL, choices _: TranscriptionChoices) throws -> [TimestampedSegment] {
         transcribeCallCount += 1
         if throwingPathSuffixes.contains(where: { audioPath.path.hasSuffix($0) }) {
             throw ASRError.invalidAudioData
@@ -462,7 +431,7 @@ class MockEngine: TranscribingEngine {
 
 // MARK: - Test Audio Fixture
 
-/// Create a minimal valid 16kHz Float32 mono WAV (0.5s silence).
+/// Create a minimal valid 16kHz Float32 mono WAV (0.5s of a constant signal).
 /// Uses UUID in filename to avoid collisions across concurrent tests.
 func createTestAudioFile(in dir: URL) throws -> URL {
     let audioPath = dir.appendingPathComponent("test_audio_\(UUID().uuidString).wav")
@@ -482,7 +451,7 @@ func createTestAudioFile(in dir: URL) throws -> URL {
     header[36] = 0x64; header[37] = 0x61; header[38] = 0x74; header[39] = 0x61 // data
     header.replaceSubrange(40 ..< 44, with: withUnsafeBytes(of: UInt32(32000).littleEndian) { Data($0) })
     var data = header
-    data.append(Data(repeating: 0, count: 32000))
+    data.append(Data(repeating: 0x3C, count: 32000)) // 0.01, because zeros would be reported as digital silence
     try data.write(to: audioPath)
     return audioPath
 }

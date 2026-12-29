@@ -40,12 +40,18 @@ struct MenuBarView: View {
     let onProcessFiles: () -> Void
     let onDismissJob: (UUID) -> Void
     let onQuit: () -> Void
-    /// The browser whose recording-consent prompt is open, nil when none is.
+    /// The open recording-consent prompt, nil when none is.
     /// Mirrors the notification in the menu so a prompt hidden by Focus, screen
     /// sharing or a notification style of None can still be answered (issue #814).
-    var pendingConsentApp: String?
-    /// Answers the open prompt: true records, false declines.
-    var onAnswerPendingConsent: (Bool) -> Void = { _ in }
+    var pendingConsent: PendingConsentMenuItem?
+    /// Answers the prompt shown, by its question: true records, false declines.
+    var onAnswerPendingConsent: (ConsentQuestion.ID, Bool) -> Void = { _, _ in }
+    /// Set while a disk is too short for much more of the running recording.
+    var lowDiskSpaceLine: String?
+    /// When the running recording stops by itself, set only shortly before.
+    /// Mirrors the notification that offers to keep it going.
+    var recordingStopsAt: Date?
+    var onKeepRecording: () -> Void = {}
     /// Whether Notion export is on. A job that has a page URL but was exported
     /// before the setting was turned off still falls back to it when no local
     /// file exists; `JobOpenTarget` owns that rule.
@@ -56,12 +62,16 @@ struct MenuBarView: View {
     var captionsPreparing: Bool = false
     /// Whether the active recording's captions are paused (bar hidden, no transcript file).
     var captionsPaused: Bool = false
+    /// Whether the active recording's captions wait for the last ones to finish decoding.
+    var captionsWaiting: Bool = false
     /// The live captions item: the current recording's captions, else captions without a recording.
     var standaloneCaptions = StandaloneCaptionsMenuItem()
     var onToggleLiveCaptions: () -> Void = {}
     /// The selected engine, for the rows about its model.
     var speechEngine: (any TranscribingEngine)?
     var onRetrySpeechModel: () -> Void = {}
+    /// Non-nil while a manual recording has the place of watching.
+    var watchingAfterRecording: WatchingAfterRecording?
 
     private var state: TranscriberState {
         status?.state ?? .idle
@@ -94,6 +104,7 @@ struct MenuBarView: View {
         meetingInfo
         errorInfo
         consentPrompt
+        keepRecordingOffer
 
         Divider()
 
@@ -127,6 +138,8 @@ struct MenuBarView: View {
                     .foregroundStyle(.secondary)
             }
 
+            lowDiskSpace
+
             if captionsPreparing {
                 Text(LiveCaptionsWarmup.preparingMenuText)
                     .font(.caption)
@@ -139,6 +152,12 @@ struct MenuBarView: View {
                     .foregroundStyle(.secondary)
             }
 
+            if captionsWaiting {
+                Text(StandaloneCaptionsMenuItem.waitingLine)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
             if let line = standaloneCaptions.statusLine {
                 Text(line)
                     .font(.caption)
@@ -147,6 +166,14 @@ struct MenuBarView: View {
             }
         }
         .padding(.horizontal, 4)
+    }
+
+    @ViewBuilder private var lowDiskSpace: some View {
+        if let lowDiskSpaceLine {
+            Text(lowDiskSpaceLine)
+                .font(.caption)
+                .foregroundStyle(Color.red)
+        }
     }
 
     @ViewBuilder private var speechModel: some View {
@@ -183,20 +210,20 @@ struct MenuBarView: View {
     }
 
     @ViewBuilder private var consentPrompt: some View {
-        if let app = pendingConsentApp {
+        if let pendingConsent {
             Divider()
-            Text("Meeting detected in \(app)")
+            Text(pendingConsent.headline)
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .padding(.horizontal, 4)
             Button {
-                onAnswerPendingConsent(true)
+                onAnswerPendingConsent(pendingConsent.question, true)
             } label: {
-                Label("Record This Meeting", systemImage: "record.circle.fill")
+                Label(pendingConsent.recordTitle, systemImage: "record.circle.fill")
             }
             .accessibilityIdentifier(A11yID.menuRecordPendingConsent)
             Button {
-                onAnswerPendingConsent(false)
+                onAnswerPendingConsent(pendingConsent.question, false)
             } label: {
                 Label("Don't Record", systemImage: "xmark.circle")
             }
@@ -204,17 +231,24 @@ struct MenuBarView: View {
         }
     }
 
-    @ViewBuilder private var watchControls: some View {
-        Button {
-            onStartStop()
-        } label: {
-            if isWatching {
-                Label("Stop Watching", systemImage: "stop.fill")
-            } else {
-                Label("Start Watching", systemImage: "play.fill")
+    @ViewBuilder private var keepRecordingOffer: some View {
+        if let recordingStopsAt {
+            Divider()
+            Text("Recording stops at \(recordingStopsAt.formatted(date: .omitted, time: .shortened))")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 4)
+            Button {
+                onKeepRecording()
+            } label: {
+                Label("Keep Recording", systemImage: "record.circle.fill")
             }
+            .accessibilityIdentifier(A11yID.menuKeepRecording)
         }
-        .keyboardShortcut("s")
+    }
+
+    @ViewBuilder private var watchControls: some View {
+        WatchButton(isWatching: isWatching, onStartStop: onStartStop, afterRecording: watchingAfterRecording)
 
         if let onToggleMicMute {
             Button {
@@ -397,7 +431,10 @@ struct MenuBarView: View {
            let target = JobOpenTarget.resolve(for: job, preferNotion: notionExportEnabled) {
             Button(target.jobActionLabel) { onOpenProtocol(target) }
         }
-        if job.state == .speakerNamingPending {
+        if pipelineQueue.namingDataOutOfReach.contains(job.id) {
+            Button("Finish Without Names") { pipelineQueue.finishWithoutSpeakerNames(id: job.id) }
+                .accessibilityIdentifier(A11yID.jobFinishWithoutNamesButton(index))
+        } else if job.state == .speakerNamingPending {
             Button("Name Speakers") { onNameSpeakers?() }
         }
         if job.state == .waiting || job.state == .transcribing
@@ -463,6 +500,8 @@ struct MenuBarView: View {
             Text(msg)
         } else if job.state == .done, job.notionExportStatus == .inProgress {
             Text("Exporting to Notion…")
+        } else if pipelineQueue.namingDataOutOfReach.contains(job.id) {
+            Text(PipelineQueue.namingDataOutOfReachWarning)
         } else if job.state == .done, !job.warnings.isEmpty {
             Text(job.warnings.joined(separator: "; "))
         } else {
@@ -482,5 +521,44 @@ private struct MenuStageProgressLabel: View {
 
     var body: some View {
         Text(text)
+    }
+}
+
+private struct WatchButton: View {
+    let isWatching: Bool
+    let onStartStop: () -> Void
+    let afterRecording: WatchingAfterRecording?
+
+    var body: some View {
+        if let afterRecording {
+            // A manual recording has the place of watching, and starting would
+            // be refused.
+            Button {
+                afterRecording.onChoose()
+            } label: {
+                if afterRecording.isOn {
+                    Label("Keep Watching Off After Recording", systemImage: "eye.slash")
+                } else {
+                    Label("Start Watching After Recording", systemImage: "eye")
+                }
+            }
+            .keyboardShortcut("s")
+            .help(
+                afterRecording.isOn
+                    ? "Watching for meetings starts when this recording ends. Choose this to keep it off."
+                    : "Watching for meetings is off. Choose this to start it when this recording ends.",
+            )
+        } else {
+            Button {
+                onStartStop()
+            } label: {
+                if isWatching {
+                    Label("Stop Watching", systemImage: "stop.fill")
+                } else {
+                    Label("Start Watching", systemImage: "play.fill")
+                }
+            }
+            .keyboardShortcut("s")
+        }
     }
 }

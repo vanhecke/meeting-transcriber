@@ -46,6 +46,45 @@ final class ParakeetTokenGroupingTests: XCTestCase {
         XCTAssertEqual(segments[1].text, "Really?")
     }
 
+    /// Without a period, "Yes, so I" and what follows 40 s later would be one
+    /// segment, sorted before the speech of the other side in between.
+    func testAPauseOfASecondEndsASegment() {
+        let segments = ParakeetTokenGrouping.groupIntoSegments([
+            timing(" so", start: 1, end: 1.2), timing(" I", start: 2.1, end: 2.3),
+            timing(" exactly", start: 3.3, end: 3.6), timing(" that.", start: 3.6, end: 4),
+        ])
+        XCTAssertEqual(segments.map(\.text), ["so I", "exactly that."])
+        XCTAssertEqual(segments.map(\.start), [1, 3.3])
+        XCTAssertEqual(segments.map(\.end), [2.3, 4])
+    }
+
+    /// The pause runs to the next word, not to the space token before it.
+    func testAPauseAroundASpaceTokenEndsASegment() {
+        let segments = ParakeetTokenGrouping.groupIntoSegments([
+            timing(" at", start: 1, end: 1.2), timing(" ", start: 1.8, end: 1.9), timing("3", start: 2.4, end: 2.5),
+        ])
+        XCTAssertEqual(segments.map(\.text), ["at", "3"])
+    }
+
+    /// After a silence the model can time the punctuation of the last words
+    /// right before the next ones.
+    func testPunctuationTimedAfterAPauseDoesNotStretchTheSegment() {
+        for mark in [".", ","] {
+            let segments = ParakeetTokenGrouping.groupIntoSegments([
+                timing(" one", start: 1, end: 1.3), timing(mark, start: 9, end: 9.1), timing(" two", start: 9.1, end: 9.4),
+            ])
+            XCTAssertEqual(segments.map(\.text), ["one" + mark, "two"])
+            XCTAssertEqual(segments.map(\.end), [1.3, 9.4])
+        }
+    }
+
+    func testAPauseInsideAWordDoesNotSplitIt() {
+        let segments = ParakeetTokenGrouping.groupIntoSegments([
+            timing(" norm", start: 1, end: 1.2), timing("ally", start: 4, end: 4.2), timing(" yes", start: 4.2, end: 4.4),
+        ])
+        XCTAssertEqual(segments.map(\.text), ["normally yes"])
+    }
+
     func testGroupIntoSegmentsForcesSplitAt20TokenCap() {
         // 25 complete-word tokens with no punctuation — should split at the
         // 20-token target because every token ends at a safe word boundary.
@@ -114,9 +153,9 @@ final class ParakeetTokenGroupingTests: XCTestCase {
         // own leading space, still separates the words with a single space.
         let segments = ParakeetTokenGrouping.groupIntoSegments([
             timing("Hello", start: 0, end: 1),
-            timing("   ", start: 1, end: 1.5),
-            timing("\t", start: 1.5, end: 2),
-            timing(" world.", start: 2, end: 3),
+            timing("   ", start: 1, end: 1.1),
+            timing("\t", start: 1.1, end: 1.2),
+            timing(" world.", start: 1.2, end: 2),
         ])
         XCTAssertEqual(segments.count, 1)
         XCTAssertEqual(segments[0].text, "Hello world.")
@@ -127,7 +166,7 @@ final class ParakeetTokenGroupingTests: XCTestCase {
     func testGroupIntoSegmentsKeepsTheSpaceOfAStandaloneSpaceToken() {
         let tokens = [" Wir", " treffen", " uns", " um", " ", "1", "0", " Uhr", " in", " ", "Ö", "sterreich", "."]
         let segments = ParakeetTokenGrouping.groupIntoSegments(tokens.enumerated().map { index, token in
-            timing(token, start: Double(index), end: Double(index + 1))
+            timing(token, start: Double(index) / 10, end: Double(index + 1) / 10)
         })
         XCTAssertEqual(segments.map(\.text), ["Wir treffen uns um 10 Uhr in Österreich."])
     }
@@ -154,6 +193,41 @@ final class ParakeetTokenGroupingTests: XCTestCase {
         XCTAssertEqual(segments.map(\.text), ["Ja.", "10"])
         XCTAssertEqual(segments.map(\.start), [0, 5])
         XCTAssertEqual(segments.map(\.end), [1, 6])
+    }
+
+    // MARK: - Periods that end no sentence
+
+    /// Token streams the v3 model writes for spoken German.
+    func testAPeriodInsideANumberOrADateDoesNotSplit() {
+        XCTAssertEqual(
+            sentences([" Um", " ", "1", "4", ".", "3", "0", " Uhr", " am", " ", "2", "4", ".", " De", "zem", "ber", ".", " Der"]),
+            ["Um 14.30 Uhr am 24. Dezember.", "Der"],
+        )
+        XCTAssertEqual(
+            sentences([" Am", " ", "2", "4", ".", "1", "2", ".", ",", " also", " bald", "."]), ["Am 24.12., also bald."],
+        )
+        XCTAssertEqual(sentences([" Version", " ", "3", ".", "5", " am", " ", "3", ".", " um", " acht", "."]), ["Version 3.5 am 3. um acht."])
+        XCTAssertEqual(sentences([" Auf", " example", ".", "com", ".", " Gut", "."]), ["Auf example.com.", "Gut."])
+    }
+
+    func testAPeriodAfterAnAbbreviationDoesNotSplit() {
+        XCTAssertEqual(
+            sentences([" D", "r", ".", " M", "ül", "ler", " kom", "mt", " ca", ".", " ", "9", " Uhr", "."]), ["Dr. Müller kommt ca. 9 Uhr."],
+        )
+        XCTAssertEqual(sentences([" Obst", ",", " z", ".", " B", ".", " Äpfel", "."]), ["Obst, z. B. Äpfel."])
+        XCTAssertEqual(sentences([" Obst", ",", " z", ".", "B", ".", " Äpfel", "."]), ["Obst, z.B. Äpfel."])
+        XCTAssertEqual(sentences([" J", ".", " R", ".", " Smith", " kommt", "."]), ["J. R. Smith kommt."])
+    }
+
+    func testASentenceEndAfterANumberOrALetterStillSplits() {
+        XCTAssertEqual(sentences([" Es", " waren", " ", "3", "0", ".", " Dann", " Ruhe", "."]), ["Es waren 30.", "Dann Ruhe."])
+        XCTAssertEqual(sentences([" Seit", " ", "2", "0", "2", "4", ".", " Januar", " war", " gut", "."]), ["Seit 2024.", "Januar war gut."])
+        XCTAssertEqual(sentences([" Am", " ", "2", "4", ".", "1", "2", ".", " Passt", " das", "?"]), ["Am 24.12.", "Passt das?"])
+        XCTAssertEqual(sentences([" Plan", " B", ".", " Dann", " weiter", "."]), ["Plan B.", "Dann weiter."])
+        XCTAssertEqual(sentences([" Variante", " a", ".", " Dann", " weiter", "."]), ["Variante a.", "Dann weiter."])
+        XCTAssertEqual(sentences([" In", " ", "3", "0", " ms", ".", " Dann", " Ruhe", "."]), ["In 30 ms.", "Dann Ruhe."])
+        XCTAssertEqual(sentences([" Ja", ".", " und", " dann"]), ["Ja.", "und dann"])
+        XCTAssertEqual(sentences([" Es", " sind", " ", "3", "0", "."]), ["Es sind 30."])
     }
 
     func testGroupIntoSegmentsPreservesFirstAndLastTimestamps() {
@@ -217,6 +291,12 @@ final class ParakeetTokenGroupingTests: XCTestCase {
     }
 
     // MARK: - Helpers
+
+    private func sentences(_ tokens: [String]) -> [String] {
+        ParakeetTokenGrouping.groupIntoSegments(tokens.enumerated().map { index, token in
+            timing(token, start: Double(index) / 10, end: Double(index + 1) / 10)
+        }).map(\.text)
+    }
 
     private func timing(_ token: String, start: TimeInterval, end: TimeInterval) -> TokenTiming {
         TokenTiming(token: token, tokenId: 0, startTime: start, endTime: end, confidence: 1.0)

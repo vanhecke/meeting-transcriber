@@ -57,6 +57,18 @@ final class AppSettingsOutputDirectoryTests: XCTestCase {
         XCTAssertEqual(settings.effectiveOutputDir.resolvingSymlinksInPath().path, chosen.resolvingSymlinksInPath().path)
     }
 
+    /// What tells a folder left behind at a mount point from the chosen one
+    /// (`isLeftover`): without it every such folder would count as chosen.
+    func testTheBookmarkOfAChosenFolderNamesItsVolume() throws {
+        let chosen = try makeTempDirectory(prefix: "ChosenOutputDir")
+        settings.setCustomOutputDir(chosen)
+
+        let bookmark = try XCTUnwrap(settings.customOutputDirBookmark)
+        let named = URL.resourceValues(forKeys: [.volumeURLKey], fromBookmarkData: bookmark)?.volume
+
+        XCTAssertEqual(try XCTUnwrap(named).path, try chosen.resourceValues(forKeys: [.volumeURLKey]).volume?.path)
+    }
+
     /// The reachable case. A deleted folder and an unmounted volume both make
     /// the scoped bookmark throw `NSFileNoSuchFileError`, so deleting the
     /// folder stands in for the unplugged drive an in-process test cannot
@@ -81,6 +93,19 @@ final class AppSettingsOutputDirectoryTests: XCTestCase {
         XCTAssertNotNil(settings.customOutputDirBookmark)
     }
 
+    /// A drive that was pulled can leave its mount point behind as a folder of
+    /// the startup volume, and the bookmark resolves to it.
+    func testAFolderOnTheStartupVolumeIsNoStandInForOneChosenOnAnother() {
+        let drive = URL(fileURLWithPath: "/Volumes/Drive")
+        let startup = URL(fileURLWithPath: "/")
+
+        XCTAssertTrue(AppSettings.isLeftover(chosenVolume: drive, isOnStartupVolume: true))
+        XCTAssertFalse(AppSettings.isLeftover(chosenVolume: drive, isOnStartupVolume: false))
+        XCTAssertFalse(AppSettings.isLeftover(chosenVolume: startup, isOnStartupVolume: true))
+        XCTAssertFalse(AppSettings.isLeftover(chosenVolume: startup, isOnStartupVolume: false))
+        XCTAssertFalse(AppSettings.isLeftover(chosenVolume: nil, isOnStartupVolume: true))
+    }
+
     /// A pick whose bookmark cannot be made leaves the previous choice in place.
     /// Reachable: `bookmarkData(.withSecurityScope)` throws for a path that no
     /// longer exists, and the folder can go between the panel closing and the
@@ -94,9 +119,8 @@ final class AppSettingsOutputDirectoryTests: XCTestCase {
     /// branch, since the previous shape returned early from a `guard let` and
     /// so kept the choice too. This test therefore stays green against the code
     /// before the change, and guards a future regression rather than proving
-    /// the change. The change's own delta is the log line, which is not
-    /// asserted: reading it back needs an `OSLogStore` query whose delivery is
-    /// asynchronous, which would buy a flaky test for a diagnostic.
+    /// the change. The change's own delta is the log line, which this
+    /// test does not read.
     func testAChoiceThatCannotBeBookmarkedLeavesThePreviousChoiceInPlace() throws {
         let previous = try makeTempDirectory(prefix: "ChosenOutputDir")
         settings.setCustomOutputDir(previous)

@@ -34,7 +34,8 @@ final class AppState {
 
     // MARK: - State
 
-    var updateChecker: UpdateChecker
+    /// Nil in the App Store build; see `makeUpdateChecker`.
+    var updateChecker: UpdateChecker?
     var selectedNamingJobID: UUID?
 
     /// Pin the naming selection to the job the naming window shows. Unpinned,
@@ -102,8 +103,8 @@ final class AppState {
 
     /// In-process writer that mirrors our subsystems to
     /// `~/Library/Logs/MeetingTranscriber/diagnostics-YYYY-MM-DD.log`.
-    /// Survives longer than OSLogStore retention (~1h for `.info`), and
-    /// works for a standard user who cannot run `log stream`.
+    /// Those files are what Export Diagnostics reads. They need no right to
+    /// read the unified log, which a standard user does not have.
     private(set) var persistentLogStreamer: PersistentDiagnosticLog.Streamer?
 
     // MARK: - Dependency factories
@@ -128,11 +129,16 @@ final class AppState {
         return settings
     }
 
-    private static func makeUpdateChecker() -> UpdateChecker {
-        // The sandboxed App Store build is never a cask install, so it must
-        // never be offered a brew command.
+    private static func makePermissionsController(notifier: any AppNotifying, settings: AppSettings) -> PermissionsController {
+        let needs = { PermissionNeeds(settings) }
+        return PermissionsController(notifier: notifier, needs: needs, appAudioHeard: settings.appAudioHeardStore)
+    }
+
+    private static func makeUpdateChecker() -> UpdateChecker? {
+        // The App Store updates what it installed, and the releases on GitHub
+        // are the other variant.
         #if APPSTORE
-            UpdateChecker()
+            nil
         #else
             UpdateChecker(installedCask: UpdateInstallRoute.installedCask())
         #endif
@@ -149,7 +155,7 @@ final class AppState {
         notifier: any AppNotifying = SilentNotifier(), updateChecker: UpdateChecker? = nil,
         liveTranscriptDirectory: URL = AppPaths.liveTranscriptsDir,
         liveControllerFactory: @escaping LiveTranscriptionCoordinator.ControllerFactory = LiveTranscriptionCoordinator.makeDefaultController,
-        standaloneCapture: StandaloneCaptureHooks = .production,
+        standaloneCapture: StandaloneCaptureHooks = .production, permissions: PermissionsController? = nil,
         recorderStarted: @escaping @MainActor (DualSourceRecorder) -> Bool = LiveTranscriptionCoordinator.isRunning,
     ) {
         // Dependency defaults are resolved through explicitly-typed factory
@@ -168,7 +174,7 @@ final class AppState {
         // simultaneous ANE / compiler peak that starves the system on a join).
         let warmupQueue = ModelWarmupQueue()
         self.engines = EngineController(settings: settings, warmupQueue: warmupQueue)
-        self.permissions = PermissionsController(notifier: notifier)
+        self.permissions = permissions ?? Self.makePermissionsController(notifier: notifier, settings: settings)
         self.updateChecker = updateChecker ?? Self.makeUpdateChecker()
         self.pipeline = PipelineController(
             settings: settings, notifier: notifier, queueEnvironment: pipelineEnvironment,
@@ -194,7 +200,7 @@ final class AppState {
             notifier: notifier,
             pipeline: pipeline,
             channelHealth: channelHealth,
-            permissions: permissions,
+            permissions: self.permissions,
             liveTranscription: liveTranscription,
         )
         self.standaloneCaptions = Self.makeStandaloneCaptions(
@@ -407,8 +413,8 @@ final class AppState {
             watchLoopState: loop?.state ?? .idle,
             transcriberState: loop?.transcriberState ?? .idle,
             activeJobState: pipeline.queue.activeJobs.first?.state,
-            updateAvailable: updateChecker.availableUpdate != nil,
-            permissionProblem: permissions.health?.isHealthy == false,
+            updateAvailable: updateChecker?.availableUpdate != nil,
+            permissionProblem: permissions.reportedHealth?.isHealthy == false,
             consentPending: loop?.pendingConsentApp != nil,
             standaloneCaptions: standaloneCaptions.isCapturing,
         )
@@ -423,11 +429,11 @@ final class AppState {
 
     /// Whether the live permission health check currently reports a problem.
     /// Hoisted out of the SwiftUI menu-bar body: resolving the
-    /// `permissions.health?.isHealthy == false` chain inline pushed that body's
+    /// `permissions.reportedHealth?.isHealthy == false` chain inline pushed that body's
     /// type-check over the 300 ms budget on slower CI runners. Reading it as a
     /// named `Bool` property keeps the body cheap.
     var hasPermissionProblem: Bool {
-        permissions.health?.isHealthy == false
+        permissions.reportedHealth?.isHealthy == false
     }
 
     /// Single-member accessors that keep the menu-bar body's type-check cheap.
@@ -459,16 +465,30 @@ final class AppState {
         watching.watchLoop?.isManualRecording == true
     }
 
-    /// The browser whose consent prompt is open, for the menu-bar item that
-    /// mirrors it. Hoisted for the same type-check-budget reason as
-    /// `isManualRecording`.
-    var pendingConsentApp: String? {
-        watching.watchLoop?.pendingConsentApp
+    /// The open consent prompt, for the menu-bar item that mirrors it. Hoisted
+    /// for the same type-check-budget reason as `isManualRecording`.
+    var pendingConsent: PendingConsentMenuItem? {
+        watching.watchLoop?.pendingQuestion.map(PendingConsentMenuItem.init)
     }
 
-    /// Answer the open consent prompt from the menu bar.
-    func answerPendingConsent(granted: Bool) {
-        watching.watchLoop?.answerParkedConsent(granted: granted)
+    /// Answer the consent prompt the menu bar showed, if it is still open.
+    func answerPendingConsent(_ question: ConsentQuestion.ID, granted: Bool) {
+        watching.watchLoop?.answerParkedConsent(granted: granted, to: question)
+    }
+
+    /// What the menu says while a disk is too short for the running recording.
+    var lowDiskSpaceLine: String? {
+        watching.recordingSpace.menuLine
+    }
+
+    /// When the manual recording stops by itself, while the menu offers to keep
+    /// it going.
+    var recordingStopsAt: Date? {
+        watching.watchLoop?.manualRecordingLimit?.endsAt
+    }
+
+    func keepRecording() {
+        watching.watchLoop?.manualRecordingLimit?.keepRecording()
     }
 
     /// Menu-bar **top-half** red tint: mic channel silent, OR both channels
