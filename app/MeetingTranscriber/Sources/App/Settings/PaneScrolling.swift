@@ -36,10 +36,7 @@ enum PaneScrolling {
         let y = document.isFlipped ? newTop : -newTop - visible.height
         let target = clip.constrainBoundsRect(NSRect(origin: NSPoint(x: visible.minX, y: y), size: visible.size)).origin
         guard target != visible.origin else { return }
-        // Animator-driven bounds changes only advance while the window is
-        // on screen. A locked or asleep display leaves the clip at its
-        // start origin, and Reduce Motion asks for the same jump.
-        guard animated, !shouldJumpScroll(in: row.window) else {
+        guard animated else {
             clip.setBoundsOrigin(target)
             scrollView.reflectScrolledClipView(clip)
             return
@@ -50,14 +47,6 @@ enum PaneScrolling {
             clip.animator().setBoundsOrigin(target)
             scrollView.reflectScrolledClipView(clip)
         }
-    }
-
-    /// True when the 0.3 s glide cannot run: no window, a hidden or occluded
-    /// window, or Reduce Motion.
-    private static func shouldJumpScroll(in window: NSWindow?) -> Bool {
-        guard let window else { return true }
-        if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion { return true }
-        return !window.isVisible || !window.occlusionState.contains(.visible)
     }
 }
 

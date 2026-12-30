@@ -13,7 +13,8 @@ final class SettingsSidebarTests: XCTestCase {
     private func makeView(_ settings: AppSettings) -> SettingsView {
         SettingsView(
             settings: settings, navigator: SettingsNavigator(), whisperKitEngine: WhisperKitEngine(), parakeetEngine: ParakeetEngine(),
-            cohereEngine: CohereEngine(), recognitionStatsLog: RecognitionStatsLog(), stageTimingLog: StageTimingLog(),
+            cohereEngine: CohereEngine(), readPermissions: { PermissionsStatus() },
+            recognitionStatsLog: RecognitionStatsLog(), stageTimingLog: StageTimingLog(),
             recordingsDeleted: { _ in nil },
             recordingsDeletedByFolder: { _ in nil },
         )
@@ -221,10 +222,8 @@ final class SettingsSidebarTests: XCTestCase {
 
     /// A value this build does not know, as a later version may leave behind,
     /// opens General and is not an empty window.
-    func testThePaneSurvivesARestartAndAnUnknownOneIsGeneral() throws {
-        let name = "settings-pane-\(UUID().uuidString)"
-        addTeardownBlock { DefaultsSuite.remove(name) }
-        let defaults = try XCTUnwrap(DefaultsSuite.open(name))
+    func testThePaneSurvivesARestartAndAnUnknownOneIsGeneral() {
+        let defaults = InMemoryDefaults()
         XCTAssertEqual(AppSettings(defaults: defaults).settingsPane, .general)
 
         AppSettings(defaults: defaults).settingsPane = .recordings

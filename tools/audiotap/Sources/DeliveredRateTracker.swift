@@ -46,7 +46,7 @@ import Foundation
 /// (`MicDeliveryTracker`), against the rate it was started for, and a departure
 /// rebuilds the engine rather than retuning a converter in place.
 ///
-/// Two small values of state, no allocation, no HAL call. Driven from the write
+/// A few small values of state, no allocation, no HAL call. Driven from the write
 /// queue, one buffer at a time.
 struct DeliveredRateTracker: Equatable {
     /// Non-overlapping measurement windows. 0.5 s is about 47 callbacks at
@@ -104,6 +104,17 @@ struct DeliveredRateTracker: Equatable {
     private var window: Window?
     /// A rate that one closed window already proposed, waiting for a second.
     private var pendingCandidate: Int?
+
+    /// Buffers right before the next one were lost on our side of the device:
+    /// nothing is measured across that place. Lost at a steady pace they leave
+    /// even gaps, which `maxGapRatio` cannot tell from a lower rate: a writer
+    /// half as fast as the audio would look like 24 kHz. What lies between two
+    /// losses is whole and measured as ever, so a rate that changed behind a
+    /// full ring is found where the change is.
+    mutating func noteLoss() {
+        window = nil
+        pendingCandidate = nil
+    }
 
     /// What one buffer did to the measurement. The app channel reads only the
     /// confirmed rate (`observe`); the microphone's delivery watch also reads

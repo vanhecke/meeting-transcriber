@@ -78,7 +78,11 @@ extension MicCaptureHandler {
         } else {
             noteWritten(frames: frames)
         }
-        forwardToLiveSink(buffer: buffer)
+        // The stop can have given up during the write: the live captions may
+        // belong to the next recording by now. What is noted above stays in
+        // this one.
+        guard !bridgeGate.isAbandoned else { return }
+        forwardToLiveSink(buffer: buffer, capturedSince: start)
     }
 
     static func zeroSamples(_ frames: Range<Int>, of buffer: AVAudioPCMBuffer) {

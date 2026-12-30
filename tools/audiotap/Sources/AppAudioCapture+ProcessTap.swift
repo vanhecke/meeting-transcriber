@@ -1,3 +1,4 @@
+import CMicInput
 import CoreAudio
 import Foundation
 import os.log
@@ -13,18 +14,28 @@ struct AppTapBuildHAL: Sendable {
     var translate: @Sendable (pid_t) -> AudioObjectID?
     var createTap: @Sendable (CATapDescription, UnsafeMutablePointer<AudioObjectID>) -> OSStatus
     var createAggregate: @Sendable (CFDictionary, UnsafeMutablePointer<AudioObjectID>) -> OSStatus
+    /// Register `MicInputGateIOProc` with the given gate as its client data.
     var createIOProc: @Sendable (
-        UnsafeMutablePointer<AudioDeviceIOProcID?>, AudioObjectID, DispatchQueue, @escaping AudioDeviceIOBlock,
+        UnsafeMutablePointer<AudioDeviceIOProcID?>, AudioObjectID, MicInputGateReference,
     ) -> OSStatus
     var startDevice: @Sendable (AudioObjectID, AudioDeviceIOProcID) -> OSStatus
+    /// What the rate is resolved from before the device runs, and what the
+    /// running one measures, 0 for no answer.
+    var rateQueries: @Sendable (AudioObjectID) -> DeviceRateQueries
+    var measuredRate: @Sendable (AudioObjectID) -> Int
+    /// Reads and logs the aggregate's streams, given the output's UID.
+    var logLayout: @Sendable (AudioObjectID, String) -> Void
     var release: AppTapSessionHAL
 
     static let real = Self(
         translate: { AppAudioCapture.translatePID($0) },
         createTap: { AudioHardwareCreateProcessTap($0, $1) },
         createAggregate: { AudioHardwareCreateAggregateDevice($0, $1) },
-        createIOProc: { AudioDeviceCreateIOProcIDWithBlock($0, $1, $2, $3) },
+        createIOProc: { AudioDeviceCreateIOProcID($1, MicInputGateIOProc, UnsafeMutableRawPointer($2.gate), $0) },
         startDevice: { AudioDeviceStart($0, $1) },
+        rateQueries: { .real(deviceID: $0) },
+        measuredRate: { AppAudioCapture.queryActualSampleRate(deviceID: $0) },
+        logLayout: { AppAudioCapture.logTapLayout(aggregateID: $0, anchorUID: $1) },
         release: .real,
     )
 }
