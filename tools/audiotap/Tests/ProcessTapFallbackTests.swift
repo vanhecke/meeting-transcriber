@@ -84,13 +84,16 @@ final class ProcessTapFallbackTests: XCTestCase {
                     aggregateID.pointee = 200 + attempt
                     return noErr
                 },
-                createIOProc: { [self] procID, _, _, _ in
+                createIOProc: { [self] procID, _, _ in
                     let status = status(at: .ioProc)
                     guard status == noErr else { return status }
                     procID.pointee = Self.ioProc
                     return noErr
                 },
                 startDevice: { [self] _, _ in status(at: .start) },
+                rateQueries: { _ in DeviceRateQueries(nominal: { 0 }, stream: { 0 }) },
+                measuredRate: { _ in 0 },
+                logLayout: { _, _ in },
                 release: AppTapSessionHAL(
                     stopDevice: { [self] id, _ in release("stop \(id)") },
                     destroyIOProc: { [self] id, _ in release("ioProc \(id)") },

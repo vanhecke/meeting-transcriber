@@ -229,7 +229,8 @@ belongs lower, or the part that needs it belongs higher.
 | `Settings/OpenAIConnectionSection.swift` | Connection Settings section: selected connection's endpoint and API key, and the group Authentication and Sampling (key placement, sampling overrides) |
 | `Settings/OpenAIConnectionControls.swift` | Saved OpenAI-compatible connection picker with Add/Delete/Rename buttons |
 | `Settings/OpenAIConnectionPrompts.swift` | State of the Add and Rename (name prompt) and Delete confirmation dialogs |
-| `Settings/SystemSettingsPane.swift` | The panes of System Settings the app opens, for the permission rows and the welcome window |
+| `Settings/SystemSettingsPane.swift` | The panes of System Settings the app opens, for the permission rows, the welcome window and the Focus hint |
+| `Settings/PermissionPageOpener.swift` | The way from a permission row to its page in System Settings: asks macOS first, and leaves the page closed while macOS shows its own dialog |
 | `Settings/PermissionsSection.swift` | Permissions rows in General (Screen Recording, Microphone, Accessibility) over `PermissionsStatus` |
 | `Settings/DiagnosticsSettingsView.swift` | Logging (verbose logging, export, logs folder) · Recognition Stats · Processing Stats · Tools (ffmpeg) |
 | `Settings/DiagnosticExportStatus.swift` | What Settings → Diagnostics reports after Export Diagnostics, including the "found nothing recent" case |
@@ -247,6 +248,7 @@ belongs lower, or the part that needs it belongs higher.
 | `Settings/View+RowDisabled.swift` | `rowDisabled(_:)`: disables a settings row and dims it with its label |
 | `Settings/AppsToWatchSection.swift` | Apps to Watch in the Meetings pane: one row per app with its choice (Off, Ask first, Record automatically), and the warning when a question may not be seen |
 | `Settings/ConsentWarningBox.swift` | The box saying that a recording prompt may not be seen, for browser meetings and for apps that ask first |
+| `Settings/FocusHint.swift` | The caption saying that a Focus can hide the question before a recording, with the link to the Focus settings, and in which section of the Meetings pane it stands |
 | `Settings/NeverRecordedAppsSection.swift` | Never Record These Apps in the Meetings pane: the apps answered with "Never for this app", with name and icon where installed, and Remove |
 | `Settings/RecordOnlyHint.swift` | Row at the top of every pane that says what record-only mode leaves out there, with a button to General; it disables nothing |
 | `Settings/DraftTextField.swift` | Text field that commits its value on Return or focus loss (`leave`, when the two differ) rather than every keystroke, for settings an observer syncs immediately (custom WhisperKit model fields, API keys) |
@@ -277,7 +279,7 @@ belongs lower, or the part that needs it belongs higher.
 | `AppSettings+OpenAIConnections.swift` | Add, select, rename and delete saved OpenAI-compatible connections |
 | `AppSettings+TerminologyRules.swift` | Optional terminology-rules file: selection, bookmark, per-job read and the Settings status; the text area remains the default source |
 | `LegacyDefaultsMigration.swift` | One-shot carry-over of settings from the pre-rename bundle identifier, since `UserDefaults` is scoped per identifier |
-| `InstallTraces.swift` | Whether earlier runs left preferences or folders, which tells an existing user from a new install |
+| `InstallTraces.swift` | Whether earlier runs left preferences, under today's or, until carried over, the previous bundle identifier, which tells an existing user from a new install |
 | `LoginItemController.swift` | Launch at login via `SMAppService.mainApp`, behind `LoginItemRegistering` so tests use a fake; the status is read from macOS and never stored in `AppSettings` |
 | `UpdateChecker.swift` | Checks GitHub releases for newer versions, drives the menu bar update badge |
 | `UpdateInstallRoute.swift` | Routes an available update to the right install path: a Homebrew cask (stable or beta from our tap, or one from the official homebrew/cask, told apart by the tap in Homebrew's install receipt) vs. a manually dragged `.app` |
@@ -351,7 +353,7 @@ belongs lower, or the part that needs it belongs higher.
 | `DualTrackViability.swift` | Which tracks of a dual-source recording carry enough audio to transcribe, so an empty mic/app track doesn't take the other one's job down with it |
 | `DualTrackTranscription.swift` | What a dual-source job keeps from its two transcription passes, including a track dropped after its own decode failure |
 | `TranscriptionFailureScope.swift` | Whether a transcription failure belongs to the file being transcribed or to the engine itself |
-| `WhisperKitEngine.swift` | WhisperKit transcription engine (99+ languages, ~1 GB model) |
+| `WhisperKitEngine.swift` | WhisperKit transcription engine (99 languages, ~1.6 GB default model) |
 | `WhisperKitEngine+ModelLoad.swift` | The model load's retry loop, split out of `WhisperKitEngine` (line cap) |
 | `WhisperKitEngine+Segments.swift` | Turns WhisperKit's output into transcript segments; pure, so the failure rules and hallucination filter are tested without a model |
 | `WhisperDecodingClient.swift` | Narrow decode boundary used by `WhisperKitEngine` — production forwards to WhisperKit, tests capture the exact options passed |
@@ -585,10 +587,10 @@ belongs lower, or the part that needs it belongs higher.
 | `FluidVAD.swift` | VAD preprocessing via FluidAudio Silero v6 — silence trimming + `VadSegmentMap` timeline remapping |
 | `LiveAudioResampler.swift` | Streams live `LiveAudioBuffer` through `AVAudioConverter` → 16 kHz mono Float32 (feeds `StreamingTranscriber`) |
 | `SampleRateDriftDetector.swift` | Watches actual vs declared CATap sample rate (catches USB hot-plug + HFP↔A2DP renegotiation drift) |
-| `tools/audiotap/Sources/AppAudioCapture.swift` | CATapDescription + IOProc → FileHandle |
+| `tools/audiotap/Sources/AppAudioCapture.swift` | CATapDescription + IOProc → ring → FileHandle |
 | `tools/audiotap/Sources/AppAudioCapture+PIDTranslation.swift` | Translates PIDs to CoreAudio `AudioObjectID`s (multi-process tap for Electron apps like Teams 2.x) |
 | `tools/audiotap/Sources/AppAudioCapture+DebugLogging.swift` | Per-buffer dBFS/RMS logging helpers extracted from `AppAudioCapture` (line-cap split) |
-| `tools/audiotap/Sources/AppAudioCapture+LiveSink.swift` | Live-buffer forwarding from CATap IOProc into `LiveAudioBuffer` sinks (line-cap split) |
+| `tools/audiotap/Sources/AppAudioCapture+LiveSink.swift` | Live-buffer forwarding of the app track into `LiveAudioBuffer` sinks (line-cap split) |
 | `tools/audiotap/Sources/AppAudioCapture+AggregateDescription.swift` | The CFDictionary describing the private aggregate device wrapping a process tap (line-cap split from `AppAudioCapture`) |
 | `tools/audiotap/Sources/AppAudioCapture+Restart.swift` | Output-device-change restart path: off-main-queue, generation-tagged, deadline-bounded attempts (issue #588; line-cap split) |
 | `tools/audiotap/Sources/AppAudioCapture+MissedOutputChange.swift` | Reads the default output again once a tap is in use and rebuilds it if the output changed while it was being built |
@@ -615,7 +617,7 @@ belongs lower, or the part that needs it belongs higher.
 | `tools/audiotap/Sources/TappedProcess.swift` | One process the tap was built from, kept so its state can be read again later |
 | `tools/audiotap/Sources/AggregateRunState.swift` | What the aggregate device says about itself and which output device it is bound to (issue #693), since `AudioDeviceStart` returning `noErr` says the object exists, not that IO is running |
 | `tools/audiotap/Sources/DeliveredRateTracker.swift` | Measures the rate the tap is actually delivering, so a device that renegotiates its nominal rate in place (without a default-device change) is still followed (issue #673) |
-| `tools/audiotap/Sources/TapIOTiming.swift` | How much of the app track was filled with silence and how long the IO callbacks took or came late, for the `App audio IO` log lines |
+| `tools/audiotap/Sources/TapIOTiming.swift` | How much of the app track was filled with silence and how long the IO callbacks took, came late, or waited for the writer, for the `App audio IO` log lines |
 | `tools/audiotap/Sources/AppTapSession.swift` | Owns one tap attempt's HAL resources (tap, aggregate device, IOProc) and their release ordering, injectable for testing without hardware |
 | `tools/audiotap/Sources/MicCaptureHandler.swift` | Microphone → WAV |
 | `tools/audiotap/Sources/MicCaptureHandler+Restart.swift` | Mic-side device-change restart path: off-main-queue, generation-tagged, deadline-bounded attempts (issue #588; same pattern as `AppAudioCapture+Restart`) |
@@ -630,7 +632,8 @@ belongs lower, or the part that needs it belongs higher.
 | `tools/audiotap/Sources/MicMuteTimeline.swift` | When the microphone was muted, in seconds of the written track; saved at each toggle so recovery can close a mute left open by a crash |
 | `tools/audiotap/Sources/MicMuteSchedule.swift` | Which captured samples a mute covers, by capture time, for a track written later than it is captured |
 | `tools/audiotap/Sources/MicInputSession.swift` | The microphone read by an IO proc on its device: bring-up, device changes and the teardown order; one session = one opened input, discarded and rebuilt on restart |
-| `tools/audiotap/Sources/CMicInput/` | C module with the realtime side: the IO proc, the sample ring, and the gate that proves its callbacks are over |
+| `tools/audiotap/Sources/AppTapIntake.swift` | The ring between the app tap's IO proc and the write queue, and the thread that empties it |
+| `tools/audiotap/Sources/CMicInput/` | C module with the realtime side of both captures: the IO proc, the sample ring, and the gate that proves its callbacks are over |
 | `tools/audiotap/Sources/MicInputWorker.swift` | The thread between the ring and the tap block |
 | `tools/audiotap/Sources/MicInputAssembler.swift` | Joins IO proc callbacks into blocks of about 100 ms without a gap in them |
 | `tools/audiotap/Sources/MicInputFormat.swift` | The `AVAudioFormat` a device's input streams are handed on as |
@@ -649,7 +652,7 @@ belongs lower, or the part that needs it belongs higher.
 | `tools/audiotap/Sources/AudioCaptureConfiguration.swift` | What one capture records and how — the single list a new capture option is added to |
 | `tools/audiotap/Sources/LiveOnlyChannels.swift` | The channels a caption-only capture opens for its live sinks, writing no file |
 | `tools/audiotap/Sources/AudioCaptureResult.swift` | Result struct |
-| `tools/audiotap/Sources/LiveAudioBuffer.swift` | Real-time audio sample snapshot yielded from capture callbacks (CATap IOProc + microphone tap block) |
+| `tools/audiotap/Sources/LiveAudioBuffer.swift` | Real-time audio sample snapshot yielded from capture callbacks (app track's write queue + microphone tap block) |
 | `tools/audiotap/Sources/CurrentLevel.swift` | Pure function: dBFS level read with staleness decay (stale tap → silence) |
 | `tools/audiotap/Sources/LevelPublisher.swift` | Cross-thread dBFS slot: audio callback writes, UI thread reads |
 | `tools/audiotap/Sources/AppNoiseFloorSensor.swift` | Rolling 120 s share of app-tap samples in buffers below one 16-bit step; raises a flag at 90%, clears at 50% (issue #699). Warning only: feeds `ChannelFaultMonitor`'s `noiseFloor` fault, never the shared energy definition or the tap itself |
@@ -704,7 +707,7 @@ belongs lower, or the part that needs it belongs higher.
 | `KeychainHelper.swift` | `KeychainAccess`, the Keychain calls `AppSettings` is given (tests pass a stand-in), and their implementation over the Security framework |
 | `RecognitionStats.swift` | Recognition event model + `recognition_log.jsonl` reader/writer — backs `RecognitionStatsView` |
 | `Permissions.swift` | Mic/accessibility permissions, project root detection |
-| `PermissionRow.swift` | Permission status row UI component (icon, detail, help popover) |
+| `PermissionRow.swift` | Permission status row UI component (icon, detail, help popover, link to its page in System Settings while it is missing) |
 | `PermissionHealthCheck.swift` | TCC verdict + live probe → `PermissionStatus`; drives exclamation badge overlay |
 | `PermissionNeeds.swift` | Which permissions the settings make use of; the rest are not reported as problems |
 | `PermissionHealthCheck+MicProbeDeadline.swift` | The microphone permission probe: opens the default input through `MicInputProbe`, waits for audio, and bounds the opening, which can wait for good on a stuck audio server (issue #778) |
@@ -866,7 +869,7 @@ AudioTapLib (CATapDescription)
 ### Processing (DualSourceRecorder.stop())
 
 ```
-App temp: already 16kHz mono float32 (resampled in-IOProc at capture time)
+App temp: already 16kHz mono float32 (resampled at capture time)
   → Save app.wav (16kHz mono)
   → Load mic.wav (already 16kHz from MicCaptureHandler)
   → Echo suppression (RMS-based gate, 20ms windows)
@@ -898,8 +901,8 @@ Full design rationale (why the two remedies can't compose, the model provisionin
 
 | | WhisperKit | Parakeet TDT v3 / Ultra | Cohere Transcribe 2.0 (Beta) |
 |---|---|---|---|
-| **Languages** | 99+ | 25 European | 14 |
-| **Model size** | ~800 MB–1.5 GB | v3 ~480 MB, Ultra ~630 MB | Nano ~0.51 GB, full ~4.3 GB |
+| **Languages** | 99 | 25 European | 14 |
+| **Model size** | ~1.6 GB (default) | v3 ~480 MB, Ultra ~630 MB | Nano ~0.51 GB, full ~4.3 GB |
 | **Speed** | ~10–20× RTF (M4 Pro) | v3 ~110× RTF (M4 Pro) | Nano ~55×, full ~21× RTF (M3 Max, one run) |
 | **Language selection** | Manual or auto-detect | Auto-detect only | Manual (14) or auto-detect |
 | **Timestamps** | Per-segment | Per-token | Per-word (alignment heads) |

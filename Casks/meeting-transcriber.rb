@@ -7,14 +7,37 @@ cask "meeting-transcriber" do
   desc "Auto-transcribe and summarize meetings"
   homepage "https://github.com/pasrom/meeting-transcriber"
 
-  depends_on macos: :sonoma
-
   conflicts_with cask: "meeting-transcriber@beta"
+  depends_on arch: :arm64
+  depends_on macos: :sonoma
 
   app "MeetingTranscriber.app"
 
-  zap trash: [
-    "~/Library/Application Support/MeetingTranscriber",
-    "~/.meeting-transcriber",
-  ]
+  uninstall login_item: "MeetingTranscriber"
+
+  # Not here, because they are the user's own: recordings, live transcripts, voice
+  # profiles, templates and the queue of unfinished jobs in Application Support.
+  # The settings stay with the queue: without them the app starts like a new install,
+  # and makes no notes until the user chooses a provider again.
+  # Nor ~/Library/Application Support/FluidAudio, the speech and speaker models:
+  # every app built on FluidAudio shares that folder.
+  zap quit:  "app.meetingtranscriber",
+      trash: [
+        "~/.meeting-transcriber",
+        "~/Library/Application Support/MeetingTranscriber/.rpc-token",
+        "~/Library/Application Support/MeetingTranscriber/.secrets",
+        "~/Library/Application Support/MeetingTranscriber/app.meetingtranscriber.lock",
+        "~/Library/Application Support/MeetingTranscriber/app.meetingtranscriber.running",
+        "~/Library/Application Support/MeetingTranscriber/huggingface",
+        "~/Library/Application Support/MeetingTranscriber/ipc/pipeline_log.jsonl",
+        "~/Library/Application Support/MeetingTranscriber/Protocol Templates/.legacy-prompt-migrated",
+        "~/Library/Application Support/MeetingTranscriber/recognition_log.jsonl",
+        "~/Library/Application Support/MeetingTranscriber/stage_timing.jsonl",
+        "~/Library/Caches/app.meetingtranscriber",
+        "~/Library/Caches/com.meetingtranscriber.app",
+        "~/Library/HTTPStorages/app.meetingtranscriber",
+        "~/Library/HTTPStorages/com.meetingtranscriber.app",
+        "~/Library/Logs/MeetingTranscriber",
+      ],
+      rmdir: "~/Library/Application Support/MeetingTranscriber"
 end
