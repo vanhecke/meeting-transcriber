@@ -3,6 +3,9 @@ import FluidAudio
 import Foundation
 import os
 
+/// The part of `Nemotron3Diarizer` that `FluidDiarizer` streams audio
+/// through. A protocol so tests can drive the streaming loop without the
+/// ~200 MB model: `Nemotron3Diarizer` cannot be built without one.
 package protocol NemotronStreamingDiarizing: AnyObject {
     func reset()
     func appendAudio(_ samples: [Float])
