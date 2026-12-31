@@ -165,9 +165,15 @@ test_the_release_checks_for_hooks() {
     [ "$step" = "$want" ] || { echo "  the step reads:"; echo "$step"; return 1; }
 }
 test_the_workflow_checks_for_hooks() {
-    local step want
+    local wf="$REPO_ROOT/.github/workflows/appstore.yml" step want
+    # This fork does not run the App Store smoke workflow, so the file is absent.
+    # The release workflow still checks that the App Store DMG carries no hooks.
+    if [ ! -f "$wf" ]; then
+        echo "  appstore.yml is not on this fork ... SKIP"
+        return 0
+    fi
     step="$(awk '$0 == "      - name: Check that it carries no hooks" { f = 1; next } f && /^$/ { exit } f' \
-        "$REPO_ROOT/.github/workflows/appstore.yml")"
+        "$wf")"
     want="        run: |
           ./scripts/appstore-bundle-check.sh hooks \\
             \"\$GITHUB_WORKSPACE/.build/release/MeetingTranscriber.app\""

@@ -316,9 +316,11 @@ test_a_homebrew_build_verifies_the_pin_before_the_signing_key_is_there() {
     [ "$(line "$name")" -lt "$(line 'Install Developer ID certificate')" ] \
         && [ "$(line "$name")" -lt "$(line 'Build .app and DMG')" ]
 }
-# That build has to run for a pull request that changes nothing but the copy, one
-# from a fork included, and on main. Its job condition is pinned by
-# test_required_checks_fail_closed.sh; here are the two filters before it.
+# That build has to run on main, a version tag, and a manual dispatch. This
+# fork does not start release.yml on pull requests: a DMG build on every PR
+# push would occupy the self-hosted runner without publishing anything. Its
+# job condition is pinned by test_required_checks_fail_closed.sh; here are
+# the remaining trigger and the path filter, which still has to take the copy.
 test_a_change_of_the_copy_starts_that_build() {
     local on want path pattern patterns
     on="$(awk '$0 == "on:" { f = 1 } f && /^$/ { exit } f' "$WORKFLOWS/release.yml")"
@@ -328,9 +330,6 @@ test_a_change_of_the_copy_starts_that_build() {
       - main
     tags:
       - "v*"
-  pull_request:
-    branches:
-      - main
   workflow_dispatch:'
     [ "$on" = "$want" ] || { echo "  release.yml starts for:"; echo "$on"; return 1; }
     grep -qxF "  - '**'" "$REPO_ROOT/.github/filters.yml" || { echo "  the filter no longer takes every file"; return 1; }
