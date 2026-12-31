@@ -133,6 +133,9 @@ final class PipelineController {
             var runHook = HookDispatcher.runProgram
             /// At launch, off the main actor, with the user's temporary folder.
             var removeAbandonedHookFolders: @Sendable (URL) -> Void = HookRunner.removeAbandonedFolders(in:)
+            /// Removes what a ready-made hook remembers under an instance that is
+            /// no longer used. Off the main actor.
+            var removeHookState: @Sendable (UUID) -> Void = { BuiltInHookState.remove($0) }
             /// How long `recording.finished` waits for the job list to reach
             /// the disk. Any healthy write takes milliseconds.
             var hookJobListWait: Duration = .seconds(2)
@@ -205,7 +208,7 @@ final class PipelineController {
             )
         #if !APPSTORE
             hookJobListWait = queueEnvironment.hookJobListWait
-            hooks = Self.makeHooks(settings: settings, notifier: notifier, run: queueEnvironment.runHook)
+            hooks = Self.makeHooks(settings: settings, notifier: notifier, environment: queueEnvironment)
         #endif
         recordingRetention = Self.makeRecordingRetention(
             logDir: queueEnvironment.logDir, settings: settings, notifier: notifier,
@@ -454,6 +457,7 @@ final class PipelineController {
     // routing) that is unit-tested directly, same altitude as the other wiring
     // methods above.
     func makeProtocolGenerator() -> (any ProtocolGenerating)? {
+        if settings.isNotesProviderUnavailable { return UnavailableProviderGenerator() }
         let language = settings.protocolLanguage
         switch settings.protocolProvider {
         #if !APPSTORE
@@ -465,16 +469,7 @@ final class PipelineController {
         #endif
 
         case .openAICompatible:
-            let (endpoint, model) = (settings.usedOpenAIEndpoint, settings.openAIModel)
-            let (placement, headerName) = (settings.openAIAPIKeyPlacement, settings.openAIAPIKeyHeaderName)
-            let (temperature, topP) = (settings.openAITemperature, settings.openAITopP)
-            return StoredKeyProtocolGenerator(key: settings.storedOpenAIKey) { key in
-                OpenAIProtocolGenerator(
-                    endpoint: endpoint, model: model, language: language,
-                    apiKey: key, apiKeyPlacement: placement, apiKeyHeaderName: headerName,
-                    temperature: temperature, topP: topP,
-                )
-            }
+            return makeOpenAIProtocolGenerator(language: language)
 
         case .none:
             return nil
@@ -766,6 +761,23 @@ private extension PipelineController {
     /// one it was given.
     var queueWasBuiltHere: Bool {
         queue === builtQueue
+    }
+
+    func makeOpenAIProtocolGenerator(language: String) -> any ProtocolGenerating {
+        guard let endpoint = settings.usedOpenAIEndpoint else { return UnusableEndpointGenerator() }
+        let (model, connection) = (settings.openAIModel, settings.activeOpenAIConnectionID)
+        let (placement, headerName) = (settings.openAIAPIKeyPlacement, settings.openAIAPIKeyHeaderName)
+        let (temperature, topP) = (settings.openAITemperature, settings.openAITopP)
+        let isCurrent: @MainActor @Sendable () -> Bool = { [settings] in
+            settings.usedOpenAIEndpoint == endpoint && settings.activeOpenAIConnectionID == connection
+        }
+        return StoredKeyProtocolGenerator(key: settings.storedOpenAIKey, isCurrent: isCurrent) { key in
+            OpenAIProtocolGenerator(
+                endpoint: endpoint, model: model, language: language,
+                apiKey: key, apiKeyPlacement: placement, apiKeyHeaderName: headerName,
+                temperature: temperature, topP: topP,
+            )
+        }
     }
 
     /// What each newly installed queue catches up on.

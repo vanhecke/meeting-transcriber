@@ -407,6 +407,10 @@ belongs lower, or the part that needs it belongs higher.
 | `JobOpenTarget.swift` | Decides what a finished job's Open action opens: the Notion page or a local file |
 | `Settings/HooksSettingsSection.swift`, `Settings/HooksSettingsModel.swift` | The Hooks section of Integrations: add after a file picker and a confirmation, switch, events, failures (`#if !APPSTORE`) |
 | `Settings/HookConsentText.swift`, `Settings/HookStatusText.swift` | What the user reads before a program is added, and a hook's status line |
+| `Settings/BuiltInHookForm.swift`, `Settings/BuiltInHookFormView.swift` | The form of a ready-made hook: settings, consent, test, and the wait for the Keychain (`#if !APPSTORE`) |
+| `Settings/BuiltInHookDraft.swift`, `Settings/HookFolderFinding.swift` | What is in the form's fields and whether it sends more than was agreed to; what is known about the folder |
+| `Settings/BuiltInHookRows.swift` | A ready-made hook in the list, and an entry this version cannot read |
+| `Settings/BuiltInHookText.swift`, `Settings/BuiltInHookConsentText.swift`, `Settings/HookFailureReason.swift` | The words for the ready-made hooks: row, notes, consent, and why a run failed |
 | `Settings/NotionExportSettingsView.swift`, `Settings/NotionExportSettingsModel.swift` | Notion settings UI and its connection and schema state |
 | `PipelineQueue+Recovery.swift` | Snapshot restore for `PipelineQueue` |
 | `PipelineSnapshotStore.swift` | The one writer of a pipeline snapshot file per directory, so a replaced queue's late write can't race a new queue's and put older state back on disk |
@@ -498,7 +502,7 @@ belongs lower, or the part that needs it belongs higher.
 | `PipelineController+Notion.swift` | Builds the first queue at launch when no saved job would start working by itself (meetings waiting for names, failed jobs, a Notion export or meeting notes to retry), so they show without a user action |
 | `PipelineController+MeetingNotes.swift` | Generate Meeting Notes from Transcript: refuses without a notes provider, asks before it makes another set for a transcript that has notes, notifies about skipped files |
 | `ExistingNotesQuestion.swift` | That question as an alert: names the transcripts and says that existing notes stay |
-| `MissingNotesProviderAlert.swift` | The answer to that menu item while the notes provider is None, with a button to the setting |
+| `MissingNotesProviderAlert.swift` | The answer to that menu item while the notes provider is None or cannot be asked, with a button to the setting |
 | `TranscriptPanelDelegate.swift` | Enables only `.txt` files in the Generate Meeting Notes from Transcript panel |
 | `OutputDirectoryResolver.swift` | Decides a recording's output folder at the two seams that capture it (queue build, record-only write); notifies once per episode when the chosen folder cannot be reached and the default stands in |
 | `WatchingController.swift` | `@Observable` controller owning `WatchLoop` lifecycle (wired by `AppState`) |
@@ -550,6 +554,7 @@ belongs lower, or the part that needs it belongs higher.
 | `CrossOriginRedirectRefuser.swift` | Keeps a custom API key header, and the transcript with it, from following a redirect to another origin |
 | `PromptTokenFloor.swift` | The fewest tokens a text can take, to tell from a server's count that it cut the prompt to its context window |
 | `StoredKeyProtocolGenerator.swift` | Writes notes with a provider whose API key it reads from the Keychain first, in the background and once per run |
+| `UnavailableProviderGenerator.swift` | Stands in for a stored provider this build does not have, or a selected connection that cannot be read: sends nothing and fails |
 | `OpenAIConnection.swift` | One saved OpenAI-compatible connection (key in the Keychain) |
 | `RecordingSidecar.swift` | Metadata sidecar written next to recordings in record-only mode |
 | `RecordingFileSuffix.swift` | Filename suffix constants for dual-source recordings (`_app.wav`, `_mic.wav`, `_mix.wav`) |
@@ -594,6 +599,8 @@ belongs lower, or the part that needs it belongs higher.
 | `tools/audiotap/Sources/AppAudioCapture+AggregateDescription.swift` | The CFDictionary describing the private aggregate device wrapping a process tap (line-cap split from `AppAudioCapture`) |
 | `tools/audiotap/Sources/AppAudioCapture+Restart.swift` | Output-device-change restart path: off-main-queue, generation-tagged, deadline-bounded attempts (issue #588; line-cap split) |
 | `tools/audiotap/Sources/AppAudioCapture+MissedOutputChange.swift` | Reads the default output again once a tap is in use and rebuilds it if the output changed while it was being built |
+| `tools/audiotap/Sources/AppAudioCapture+Stop.swift` | The end of the app capture: waits a bounded time for the track's file, whose writer then finishes and closes it |
+| `tools/audiotap/Sources/UnfinishedTrack.swift` | A track of a stopped recording whose last audio is not in its file yet, for whoever has to wait for it |
 | `tools/audiotap/Sources/AppAudioCapture+SettledStart.swift` | First tap start beside a Bluetooth microphone: waits off the main thread for the output to settle (issue #693) |
 | `tools/audiotap/Sources/OutputRouteSettle.swift` | When a Bluetooth output counts as settled: pure rule over its device, transport and rates |
 | `tools/audiotap/Sources/AppAudioCapture+RateQueries.swift` | The sample-rate property queries and the priority ladder between them, split out of `AppAudioCapture` (line cap) |
@@ -679,6 +686,7 @@ belongs lower, or the part that needs it belongs higher.
 | `tools/audiotap/Sources/Error+LogText.swift` | What a public log line may say about an error: the text of the package's own, domain and code of any other |
 | `tools/audiotap/Sources/CExceptionCatcher/` | Obj-C module catching AVFoundation `NSException` from `installTapOnBus` |
 | `tools/audiotap/Sources/DebugTapFault.swift` | Fault-injection config for mic device-change E2E to verify NSException recovery |
+| `tools/audiotap/Sources/MicCaptureHandler+Stop.swift` | The end of the microphone track: waits a bounded time for the file, which is otherwise finished and closed when the disk answers |
 | `tools/audiotap/Sources/MicCaptureHandler+Timeline.swift` | Timeline tracking for `MicCaptureHandler` across device-change restarts |
 | `tools/audiotap/Sources/MicCaptureHandler+SumOfSquares.swift` | Per-buffer sums of squares for the microphone's debug RMS line (line-cap split from `MicCaptureHandler`) |
 | `tools/audiotap/Sources/MicCaptureHandler+Events.swift` | What the microphone's decision points record in the capture event log |
@@ -1250,7 +1258,7 @@ The overlay lives over the *currently active* animation (idle, recording, transc
 | **Speakers** | Diarization with the group Diarization Tuning (Experimental) · Speaker Naming · Speaker Identity · Known Voices | `settings`, `enrollmentDiarizerFactory` | `knownVoicesSheet` |
 | **Recordings** | Recording Storage (FLAC toggle, Keep combined recording, Export Combined Recording) · Recording Retention · Older Recordings (Compress Existing Recordings) | `settings` | combined-recording export and compaction state are handed in |
 | **Meeting Notes** | AI Provider · Connection Settings (endpoint, key, Authentication and Sampling) · Meeting Notes (language, output toggles) · Meeting Notes Templates | `settings`, `templateStore` | `claudeBinaries` (#if !APPSTORE), connection-test state, `availableModels`; the templates section keeps its state in `ProtocolTemplatesModel` |
-| **Integrations** | Notion Database Export · Hooks and Automation (both `#if !APPSTORE`) | `settings`, `hooksModel?` (#if !APPSTORE) | connection state in `NotionExportSettingsModel`, a picked program in `HooksSettingsModel` |
+| **Integrations** | Notion Database Export · Hooks and Automation (both `#if !APPSTORE`) | `settings`, `hooksModel?` (#if !APPSTORE) | connection state in `NotionExportSettingsModel`, a picked program and the open form in `HooksSettingsModel` |
 | **Diagnostics** | Logging · Recognition Stats · Processing Stats · Tools (ffmpeg) | `settings`, `recognitionStatsLog`, `stageTimingLog` | export status |
 | **About** | Build identity · Updates | `settings`, `updateChecker?` | — |
 

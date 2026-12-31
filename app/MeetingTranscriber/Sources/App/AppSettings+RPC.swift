@@ -106,9 +106,9 @@ import Core
 
         private func rpcProtocolSettings() -> RPCStateSnapshot.Settings.ProtocolGeneration {
             RPCStateSnapshot.Settings.ProtocolGeneration(
-                provider: protocolProvider.rawValue,
+                provider: protocolProviderReport,
                 language: protocolLanguage,
-                openAIEndpoint: openAIEndpoint,
+                openAIEndpoint: activeOpenAIConnection == nil ? "" : openAIEndpoint,
                 openAIModel: openAIModel,
                 openAITemperature: openAITemperature,
                 openAITopP: openAITopP,

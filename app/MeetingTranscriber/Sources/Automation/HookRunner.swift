@@ -1,7 +1,7 @@
 #if !APPSTORE
     import Core
     import Foundation
-    import os.log
+    import os
 
     private let logger = Logger(subsystem: AppPaths.logSubsystem, category: "Hooks")
 
@@ -12,8 +12,9 @@
     /// The program is started directly, without a shell and without arguments,
     /// so nothing in the input can become part of a command, and without the
     /// permissions of the app (`DisclaimedProcess`). A run is stopped
-    /// at the limit and when the calling task is cancelled, never because the
-    /// app quits: a program still running then finishes by itself.
+    /// at the limit and when the calling task is cancelled. A quit alone stops
+    /// none: a program still running then finishes by itself, unless
+    /// `HookDispatcher.stopBuiltIns` has cancelled it before.
     package struct HookRunner: Sendable {
         /// For the program, and before it for copying the files. Time asleep
         /// does not count.
@@ -22,12 +23,14 @@
         /// How often standard error is looked at, see `HookWorkspace.trimErrorOutput`.
         private static let trimInterval = Duration.seconds(1)
 
-        let timeout: TimeInterval
+        var timeout: TimeInterval
         private let temporaryFolder: URL
         private let clock: any Clock<Duration>
         private let calls: DisclaimedProcess.Calls
         private let check: @Sendable (String) -> HookFileProblem?
         private let copy: HookCopying.Copy
+        private let scripts: URL?
+        private let home: String
 
         init(
             timeout: TimeInterval = defaultTimeout,
@@ -36,6 +39,8 @@
             calls: DisclaimedProcess.Calls = .system,
             check: @escaping @Sendable (String) -> HookFileProblem? = { HookFileProblem.check($0) },
             copy: @escaping HookCopying.Copy = { try $0.add($1, isAbandoned: $2) },
+            scripts: URL? = Self.bundledScripts,
+            home: String = NSHomeDirectory(),
         ) {
             self.timeout = timeout
             self.temporaryFolder = temporaryFolder
@@ -43,6 +48,13 @@
             self.calls = calls
             self.check = check
             self.copy = copy
+            self.scripts = scripts
+            self.home = home
+        }
+
+        /// The scripts of the ready-made hooks, in the app itself.
+        static var bundledScripts: URL? {
+            Bundle.main.resourceURL?.appendingPathComponent("hooks", isDirectory: true)
         }
 
         /// For the launch of the app: see `HookWorkspace.removeAbandoned`.
@@ -54,7 +66,34 @@
         /// Never throws: whatever goes wrong is a result to show. `onStart` runs
         /// when the program has been started, and not when it cannot be.
         package func run(
+            _ program: HookProgram, input: Data, copies: [HookFileCopy] = [], onStart: @Sendable () -> Void = {},
+        ) async -> HookRun {
+            switch program {
+            case let .file(path):
+                return await run(path, input: input, copies: copies, onStart: onStart)
+
+            case let .builtIn(hook):
+                let kind = hook.settings.kind.rawValue
+                let path = scripts?.appendingPathComponent("\(kind)/\(kind).sh").path ?? ""
+                let needed = hook.isTest ? [] : hook.settings.neededCopies
+                return await start(
+                    path, input: input, copies: copies.filter { needed.contains($0.name) }, settings: hook.lines,
+                    check: { HookFileProblem.checkBuiltIn($0) }, onStart: onStart,
+                )
+            }
+        }
+
+        package func run(
             _ path: String, input: Data, copies: [HookFileCopy] = [], onStart: @Sendable () -> Void = {},
+        ) async -> HookRun {
+            await start(path, input: input, copies: copies, settings: nil, check: check, onStart: onStart)
+        }
+
+        /// `settings` is asked as late as possible, and nil for a program of the
+        /// user's own: that one gets neither the descriptor nor the variable.
+        private func start( // swiftlint:disable:this function_parameter_count
+            _ path: String, input: Data, copies: [HookFileCopy], settings: (@Sendable () -> Data?)?,
+            check: @Sendable (String) -> HookFileProblem?, onStart: @Sendable () -> Void,
         ) async -> HookRun {
             let start = SuspendingClock.now
             // Also here, so that copies an earlier run of the app left behind do
@@ -64,32 +103,50 @@
             if let problem = check(path) { return HookRun(outcome: .refused(problem)) }
             let workspace: HookWorkspace
             do {
-                workspace = try HookWorkspace(in: temporaryFolder, input: input)
+                workspace = try HookWorkspace(in: temporaryFolder, input: input, hasSettings: settings != nil)
             } catch {
                 return HookRun(outcome: Self.notStarted(error))
             }
             defer { workspace.remove() }
+            let isCopied = OSAllocatedUnfairLock(initialState: false)
             do {
-                try await HookCopying(copies, into: workspace, copy: copy).run(timeout: timeout, clock: clock)
+                if let settings {
+                    let copying = HookCopying(copies, into: workspace) { [copy] workspace, copies, isAbandoned in
+                        try copy(workspace, copies, isAbandoned)
+                        isCopied.withLock { $0 = true }
+                        guard let lines = settings() else { throw NoAddressError() }
+                        try workspace.handOver(lines)
+                    }
+                    try await copying.run(timeout: timeout, clock: clock)
+                } else if !copies.isEmpty {
+                    try await HookCopying(copies, into: workspace, copy: copy).run(timeout: timeout, clock: clock)
+                }
             } catch let error as HookWorkspace.CopyError {
                 return HookRun(outcome: .notCopied(error.label))
             } catch is HookCopying.TimeoutError {
-                return HookRun(outcome: .copyingTimedOut)
-            } catch {
+                return HookRun(outcome: isCopied.withLock(\.self) ? .keychainTimedOut : .copyingTimedOut)
+            } catch is NoAddressError {
+                return HookRun(outcome: .noAddress)
+            } catch is CancellationError {
                 return HookRun(outcome: .stopped)
+            } catch {
+                return HookRun(outcome: Self.notStarted(error))
             }
-            let outcome = await outcome(of: path, in: workspace, onStart: onStart)
+            let outcome = await outcome(of: path, in: workspace, check: check, onStart: onStart)
             let duration = (SuspendingClock.now - start) / .seconds(1)
             return HookRun(outcome: outcome, duration: duration, errorOutput: workspace.errorText)
         }
 
+        private struct NoAddressError: Error {}
+
         private func outcome(
-            of path: String, in workspace: HookWorkspace, onStart: @Sendable () -> Void,
+            of path: String, in workspace: HookWorkspace,
+            check: (String) -> HookFileProblem?, onStart: @Sendable () -> Void,
         ) async -> HookRun.Outcome {
             // Its standard output is discarded: reserved for hooks that answer.
             let process = DisclaimedProcess(
-                path: path, environment: environment, folder: workspace.folder,
-                input: workspace.input, errorOutput: workspace.errorOutput, calls: calls,
+                path: path, environment: environment(hasSettings: workspace.settings != nil), folder: workspace.folder,
+                input: workspace.input, errorOutput: workspace.errorOutput, settings: workspace.settings?.fileHandleForReading, calls: calls,
                 beforeItRuns: workspace.belongs,
             )
 
@@ -133,9 +190,9 @@
 
         /// A fixed list, never the app's own environment, which can hold
         /// secrets when it was started from a terminal.
-        private var environment: [String: String] {
-            [
-                "HOME": NSHomeDirectory(),
+        private func environment(hasSettings: Bool) -> [String: String] {
+            var environment = [
+                "HOME": home,
                 "USER": NSUserName(),
                 "LOGNAME": NSUserName(),
                 "SHELL": Self.loginShell,
@@ -143,6 +200,9 @@
                 "LANG": "en_US.UTF-8",
                 "PATH": "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin",
             ]
+            // Said and not left to be guessed from an open descriptor.
+            if hasSettings { environment["MEETING_TRANSCRIBER_HOOK_SETTINGS_FD"] = "\(DisclaimedProcess.settingsDescriptor)" }
+            return environment
         }
 
         private static let loginShell = getpwuid(getuid()).map { String(cString: $0.pointee.pw_shell) } ?? "/bin/zsh"
