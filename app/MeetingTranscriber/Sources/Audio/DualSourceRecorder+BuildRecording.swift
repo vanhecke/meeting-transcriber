@@ -319,6 +319,20 @@ extension DualSourceRecorder {
         return recording
     }
 
+    /// When this stem's audio was last written, across whichever tracks exist,
+    /// or nil when it has none (nothing to recover, and nothing to wait for).
+    nonisolated static func lastTrackWrite(stem: String, in dir: URL) -> Date? {
+        let fm = FileManager.default
+        return tracks(stem: stem, in: dir)
+            .compactMap { (try? fm.attributesOfItem(atPath: $0.path)[.modificationDate]) as? Date }
+            .max()
+    }
+
+    /// Where a recording's tracks can be while it is captured.
+    nonisolated static func tracks(stem: String, in dir: URL) -> [URL] {
+        (RecordingFileSuffix.appRawAny + [RecordingFileSuffix.mic]).map { dir.appendingPathComponent(stem + $0) }
+    }
+
     /// Delete mix staging files a write cut off by the process exit left
     /// behind. Runs after crash recovery, which re-mixes a rescuable stem
     /// under a staging name of its own, so what is left is litter whether or
@@ -358,7 +372,7 @@ extension DualSourceRecorder {
 
     /// What `finish` needs from a recording whose capture has stopped.
     struct StoppedCapture {
-        let captureResult: AudioCaptureResult
+        var captureResult: AudioCaptureResult
         let recordingsDir: URL
         let timestamp: String
         let recordingStartDate: Date
@@ -366,6 +380,29 @@ extension DualSourceRecorder {
         /// What the recording is about, nil when the recorder was not told.
         let context: RecordingContext?
         let format: CaptureFormat
+        let writeMarker: @Sendable (InProgressRecording, URL) -> Void
+
+        /// This once its tracks are complete.
+        func whenWritten() async -> Self {
+            guard !captureResult.unfinishedTracks.isEmpty else { return self }
+            var written = self
+            written.captureResult = await captureResult.whenWritten()
+            // The offset may be known only now.
+            written.saveMarker()
+            return written
+        }
+
+        /// The last write of the marker, for a quit during the file work: the
+        /// offset may be newer than the last time the recorder asked. Zero is
+        /// also what a recording with one track reports. `stopOffMain` calls it off
+        /// the main thread: it is on the disk the tracks are on, which may not answer.
+        func saveMarker() {
+            guard captureResult.micDelay != 0 else { return }
+            writeMarker(
+                InProgressRecording(startedAt: recordingStartDate, context: context, micDelaySeconds: captureResult.micDelay),
+                DualSourceRecorder.inProgressMarker(stem: timestamp, in: recordingsDir),
+            )
+        }
     }
 
     /// The file half of a stop: build the tracks and the mix, then drop the

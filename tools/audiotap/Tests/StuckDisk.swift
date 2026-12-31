@@ -1,5 +1,5 @@
+@preconcurrency import AVFoundation
 import Darwin
-import Foundation
 import XCTest
 
 /// `write()` that does not come back before it is told to, as on a volume
@@ -12,6 +12,11 @@ final class StuckDisk: @unchecked Sendable {
     private var arrived = false
 
     func write(_ fd: Int32, _ data: UnsafeRawPointer, _ count: Int) -> Int {
+        waitForTheRelease()
+        return Darwin.write(fd, data, count)
+    }
+
+    func waitForTheRelease() {
         condition.lock()
         arrived = true
         condition.broadcast()
@@ -24,7 +29,6 @@ final class StuckDisk: @unchecked Sendable {
             }
         }
         condition.unlock()
-        return Darwin.write(fd, data, count)
     }
 
     /// Until the writer is inside the call.
@@ -43,5 +47,22 @@ final class StuckDisk: @unchecked Sendable {
         stuck = false
         condition.broadcast()
         condition.unlock()
+    }
+}
+
+/// The same for the microphone's track.
+final class StuckAudioFile: AVAudioFile, @unchecked Sendable {
+    let disk = StuckDisk()
+    /// The writes work, and the one that brings the header up to date does not
+    /// return. It comes when the file is let go of.
+    var isStuckOnlyAtItsEnd = false
+
+    override func write(from buffer: AVAudioPCMBuffer) throws {
+        if !isStuckOnlyAtItsEnd { disk.waitForTheRelease() }
+        try super.write(from: buffer)
+    }
+
+    deinit {
+        if isStuckOnlyAtItsEnd { disk.waitForTheRelease() }
     }
 }

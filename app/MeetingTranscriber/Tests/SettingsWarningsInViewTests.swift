@@ -29,29 +29,47 @@ final class SettingsWarningsInViewTests: XCTestCase {
             ("http://LOCALHOST:1234/v1", "Meeting transcripts are sent to LOCALHOST, a server on this Mac."),
             ("http://127.0.0.1:1234/v1", "Meeting transcripts are sent to 127.0.0.1, a server on this Mac."),
             ("http://[::1]:1234/v1", "Meeting transcripts are sent to ::1, a server on this Mac."),
-            ("http://key@/v1", "Meeting transcripts are sent to the server set as Endpoint."),
-            ("api.example.com/v1", "Meeting transcripts are sent to the server set as Endpoint."),
         ] {
             settings.openAIEndpoint = endpoint
             XCTAssertEqual(destination(settings), expected, endpoint)
         }
     }
 
-    /// With no usable endpoint the notes go to the default one.
-    func testMeetingNotesNamesTheServerTheNotesReallyGoTo() throws {
-        let controller = try makeIsolatedPipelineController()
-        let settings = controller.settings
+    func testMeetingNotesSaysNothingAboutSendingWithoutAUsableEndpoint() throws {
+        let settings = try makeIsolatedSettings()
         settings.protocolProvider = .openAICompatible
-        settings.openAIEndpoint = ""
-        let stored = try XCTUnwrap(controller.makeProtocolGenerator() as? StoredKeyProtocolGenerator)
-        let generator = try XCTUnwrap(stored.generator(nil) as? OpenAIProtocolGenerator)
-        XCTAssertEqual(generator.endpoint.host(), "localhost")
-        XCTAssertEqual(destination(settings), "Meeting transcripts are sent to localhost, a server on this Mac.")
+        for endpoint in ["", "http://key@/v1", "api.example.com/v1"] {
+            settings.openAIEndpoint = endpoint
+            XCTAssertNil(destination(settings), endpoint)
+        }
     }
 
     func testMeetingNotesSaysNothingAboutSendingWithoutAProvider() throws {
         let settings = try makeIsolatedSettings()
         settings.protocolProvider = .none
+        XCTAssertNil(destination(settings))
+    }
+
+    /// Clicking None has to count as a choice, so the picker has no choice selected until then.
+    func testNoneCanBeChosenWhileTheChosenProviderIsMissing() throws {
+        let defaults = InMemoryDefaults()
+        defaults.set("providerOfALaterVersion", forKey: "protocolProvider")
+        let settings = AppSettings(defaults: defaults, keychain: StandInKeychain().access)
+        let view = MeetingNotesSettingsView(settings: settings)
+        let picker = { try view.inspect().find(viewWithAccessibilityIdentifier: SettingID.notesProvider.id).picker() }
+        XCTAssertEqual(
+            note(A11yID.unknownNotesProviderNote, in: view),
+            "The provider chosen before is not available in this version of the app. No meeting notes are made until you choose another.",
+        )
+        XCTAssertNil(settings.chosenProtocolProvider)
+        XCTAssertNoThrow(try picker().find(text: "Not Available"))
+
+        try picker().select(value: ProtocolProvider?.some(.none))
+
+        XCTAssertEqual(defaults.string(forKey: "protocolProvider"), "none")
+        XCTAssertEqual(settings.chosenProtocolProvider, ProtocolProvider?.some(.none))
+        XCTAssertNil(note(A11yID.unknownNotesProviderNote, in: view))
+        XCTAssertThrowsError(try picker().find(text: "Not Available"))
         XCTAssertNil(destination(settings))
     }
 

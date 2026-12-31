@@ -84,7 +84,12 @@ public class AppAudioCapture: @unchecked Sendable {
     /// How long the first tap may stay out after its deadline (`RestartArbiter.mayBeLate`).
     /// Time to answer a question, chosen and not measured.
     var lateFirstTapWindow: TimeInterval = 60
-    private let writeQueue = DispatchQueue(label: "audiotap.writer", qos: .userInteractive)
+    /// How long a restart holds the main thread for the writer. Chosen, not
+    /// measured: it only decides which of the two ways a restart takes.
+    var writerRestartWait: TimeInterval = 0.25
+    let writeQueue = DispatchQueue(label: "audiotap.writer", qos: .userInteractive)
+    /// Whether the stop went on without the writer (`+Stop`).
+    let stoppedWithoutWriter = OSAllocatedUnfairLock(initialState: false)
 
     /// `internal` (not `private`) so the cross-file `+DebugLogging` extension
     /// can drive the per-buffer RMS accumulator + dBFS report cadence.
@@ -319,9 +324,9 @@ public class AppAudioCapture: @unchecked Sendable {
             actualChannels = Int(slice.channels)
 
             // The rate the running device measures: the tap's own device, not
-            // whichever is installed by now. Not asked once a teardown has begun,
-            // which waits for this queue; one that begins during the question
-            // still waits for its answer.
+            // whichever is installed by now. Not asked once a teardown has begun.
+            // One that begins during the question waits for the answer only as
+            // long as it waits for this queue.
             let measuredRate = isRunning ? buildHAL.measuredRate(session.aggregateID) : 0
             if measuredRate > 0, measuredRate != actualSampleRate {
                 logger.warning(
@@ -468,7 +473,7 @@ public class AppAudioCapture: @unchecked Sendable {
         let session = AppTapSession(
             tapID: tap.id, tappedProcesses: processes, refusedProcesses: refused, outputUID: outputUID,
             hal: buildHAL.release, intake: intake,
-        ) { intake.close() }
+        )
 
         let desc = Self.aggregateDescription(
             nameTag: pids.first.map(String.init) ?? "0",
@@ -543,57 +548,31 @@ public class AppAudioCapture: @unchecked Sendable {
         return session
     }
 
-    func stopCapture() {
+    /// Returns whether all the tap captured was handed to the file within
+    /// `limit`. If not, a new tap has to wait until the write queue got to it.
+    @discardableResult
+    func stopCapture(within limit: WriterLimit? = nil) -> Bool {
         isRunning = false
         // Before the teardown below, so no deadline can read an aggregate that
         // `destroy()` is about to remove. A restart calls this too, and
         // `startCapture()` re-arms.
         silentTrackDiagnostics.cancelNoBufferProbes()
 
-        // The session owns the release order, including the write-queue drain
-        // that keeps a late buffer from writing into a descriptor the caller is
-        // about to close.
-        tapSession?.destroy()
-        if debugLogging { // after the drain: the write queue adds to the count until then
-            logger.info(
-                "[debug] App audio capture stopping: totalBytes=\(self.debugTotalBytes, privacy: .public)",
-            )
-        }
-
+        // The session owns the release order, including the write-queue drain.
+        let inTime = tapSession?.destroy(within: limit) ?? true
         tapSession = nil
-        didLogFormat = false
         noteTapRemovedForWatchdog()
-    }
-
-    public func stop() {
-        outputRouteWait?.cancel()
-        outputRouteWait = nil
-        // Before the summary, so a check still in flight cannot move a counter
-        // or write a line after it.
-        silentTrackDiagnostics.stopWatchdog()
-        // Not in stopCapture, which a restart also calls. See the extension.
-        logSilentTrackSummary()
-        // Ask first: an attempt may be stuck inside the same coreaudiod, and every
-        // HAL call below would block behind it. Safe to skip in that case because
-        // an attempt is only ever launched after the coordinator already ran
-        // stopCapture(), so no IOProc is live while one is outstanding.
-        let decision = restartArbiter.withLock { $0.handle(.stopRequested) }
-        switch decision {
-        case .teardown:
-            stopCapture()
-
-        case .sealAndSkipEngine:
-            logger.warning("App audio: stopping while a restart attempt is outstanding — leaving its resources alone")
-            markStoppedAfterGiveUp()
-
-        default:
-            break
+        // Behind the last buffer, and there also when no tap was left: a stop can
+        // follow a restart whose audio is still being written.
+        writeQueue.async { [weak self] in
+            guard let self else { return }
+            if debugLogging {
+                logger.info(
+                    "[debug] App audio capture stopping: totalBytes=\(self.debugTotalBytes, privacy: .public)",
+                )
+            }
+            didLogFormat = false
         }
-        logIOTimingSummary()
-        trackWriter.finish(outputFileDescriptor)
-        removeOutputDeviceChangeListener?()
-        removeOutputDeviceChangeListener = nil
-        callAudio.stop()
-        logger.info("Audio capture stopped")
+        return inTime
     }
 }

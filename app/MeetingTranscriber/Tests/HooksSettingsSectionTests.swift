@@ -72,7 +72,7 @@
             let path = try makeExecutableScript(in: makeTempDirectory(prefix: "hook_add"), name: "archive", body: "true")
             let model = makeModel(picking: path)
 
-            try control(A11yID.hookAddButton, model).button().tap()
+            try control(A11yID.hookAddOwnItem, model).button().tap()
             await waitFor { model.candidate != nil }
 
             XCTAssertEqual(settings.hooks, [], "added before the user was asked")
@@ -88,7 +88,7 @@
         /// SwiftUI reports an identifier of a section on every control in it,
         /// instead of the control's own.
         func testTheSectionDoesNotHideTheIdentifiersOfItsControls() throws {
-            XCTAssertNoThrow(try control(A11yID.hookAddButton).button())
+            XCTAssertNoThrow(try control(A11yID.hookAddButton).menu())
             let section = try HooksSettingsSection(model: makeModel()).inspect().find(ViewType.Section.self)
             XCTAssertThrowsError(try section.accessibilityIdentifier())
         }
@@ -146,6 +146,7 @@
             final class Panel: HookPanelSettings {
                 var canChooseFiles = false
                 var canChooseDirectories = true
+                var canCreateDirectories = false
                 var allowsMultipleSelection = true
                 var resolvesAliases = true
             }
@@ -155,6 +156,11 @@
             XCTAssertFalse(panel.canChooseDirectories)
             XCTAssertFalse(panel.allowsMultipleSelection)
             XCTAssertFalse(panel.resolvesAliases)
+            HookFilePanel.configureForFolder(panel)
+            XCTAssertFalse(panel.canChooseFiles)
+            XCTAssertTrue(panel.canChooseDirectories)
+            XCTAssertTrue(panel.canCreateDirectories)
+            XCTAssertFalse(panel.allowsMultipleSelection)
         }
 
         // MARK: - One hook
@@ -220,7 +226,7 @@
         func testTheStatusLine() {
             let hook = HookConfiguration(path: "/hooks/a", isEnabled: true, events: [event])
             let failure = HookDispatcher.Failure(
-                event: .init(name: event, input: Data(), copies: [], job: "-"), endedAt: Date(), run: HookRun(outcome: .exited(1)),
+                event: .init(name: event, input: Data(), copies: [], job: "-", program: .file("/hooks/a")), endedAt: Date(), run: HookRun(outcome: .exited(1)),
             )
             func line(_ hook: HookConfiguration, _ status: HookDispatcher.Status) -> String? {
                 HookStatusText.line(hook, status) { _ in "10:52" }
@@ -265,6 +271,18 @@
                 .filter { !$0.pathToRoot.contains("help()") }.map { try $0.string() }
             XCTAssertTrue(texts.contains("archive"), "test premise: \(texts)")
             XCTAssertEqual(texts.filter { $0.contains("/hooks/") || $0.contains("a secret") }, [])
+        }
+
+        /// The name of the program, and not where it is.
+        func testTheControlsSayWhichProgramTheyAreFor() async throws {
+            _ = try await addFailedHook(output: "")
+            let section = try HooksSettingsSection(model: makeModel()).inspect()
+            for (identifier, name) in [
+                (A11yID.hookRunAgainButton(0), "Run Again, archive"), (A11yID.hookDetailsButton(0), "Show Details, archive"),
+                (A11yID.hookClearButton(0), "Clear, archive"), (A11yID.hookRemoveButton(0), "Remove, archive"), (A11yID.hookToggle(0), "archive"),
+            ] {
+                XCTAssertEqual(try section.find(viewWithAccessibilityIdentifier: identifier).accessibilityLabel().string(), name)
+            }
         }
 
         /// The path has to be readable in full before the user agrees.
@@ -316,6 +334,20 @@
             XCTAssertFalse(note(), "a hook that gets no notes keeps no file")
             try settings.setHook(XCTUnwrap(settings.hooks.first?.id), gets: event, true)
             XCTAssertTrue(note())
+        }
+
+        /// A ready-made hook is told about it like any other.
+        func testTheNotionSettingKnowsTheReadyMadeHooks() async throws {
+            settings.notionExportEnabled = true
+            func note() -> Bool {
+                (try? NotionExportSettingsView(settings: settings).inspect()
+                    .find(viewWithAccessibilityIdentifier: A11yID.hookNotionNote)) != nil
+            }
+            XCTAssertFalse(note())
+            let id = try await settings.addBuiltInHook(.obsidian(folder: "/a"), events: [event])
+            XCTAssertTrue(note())
+            settings.setBuiltInHook(id, enabled: false)
+            XCTAssertFalse(note())
         }
 
         /// A leaked token must not become a program that runs: the debug routes

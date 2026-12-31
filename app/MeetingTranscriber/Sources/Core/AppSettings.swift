@@ -681,9 +681,22 @@ package final class AppSettings { // swiftlint:disable:this type_body_length
 
     /// How long a meeting may wait for its speaker names before the next
     /// launch accepts the automatic names for it. One day by default, which is
-    /// what the cleanup has always used, so an existing install keeps it.
+    /// what the cleanup has always used, so an existing install keeps it. A stored
+    /// value this build does not know counts as `.never` and stays stored: the
+    /// cleanup deletes speaker data, and the wait chosen may be a longer one.
     package var staleNamingTimeout: StaleNamingTimeout {
-        didSet { defaults.set(staleNamingTimeout.rawValue, forKey: "staleNamingTimeout") }
+        didSet {
+            defaults.set(staleNamingTimeout.rawValue, forKey: "staleNamingTimeout")
+            isStoredNamingTimeoutUnknown = false
+        }
+    }
+
+    package private(set) var isStoredNamingTimeoutUnknown: Bool
+
+    /// What the picker selects, nil for the reason `chosenProtocolProvider` has.
+    package var chosenStaleNamingTimeout: StaleNamingTimeout? {
+        get { isStoredNamingTimeoutUnknown ? nil : staleNamingTimeout }
+        set { if let newValue { staleNamingTimeout = newValue } }
     }
 
     /// When the first launch of a new install was. An install from before this was
@@ -859,8 +872,34 @@ package final class AppSettings { // swiftlint:disable:this type_body_length
 
     // MARK: - Protocol Generation
 
+    /// `.none` while the stored value is one this build does not know
+    /// (`isStoredProviderUnknown`).
     package var protocolProvider: ProtocolProvider {
-        didSet { defaults.set(protocolProvider.rawValue, forKey: "protocolProvider") }
+        didSet {
+            defaults.set(protocolProvider.rawValue, forKey: "protocolProvider")
+            isStoredProviderUnknown = false
+        }
+    }
+
+    /// Whether a provider is stored that this build does not have: chosen in a
+    /// newer version, or in the other build variant. No notes are made then, since
+    /// any other provider could send transcripts to a service the user never picked.
+    /// The stored value stays until another provider is chosen, so that the version
+    /// that knows it finds it again.
+    package private(set) var isStoredProviderUnknown: Bool
+
+    /// What the picker selects: nothing while the stored provider is unknown. With None
+    /// selected then, a click on None would change nothing, and nobody could choose it.
+    package var chosenProtocolProvider: ProtocolProvider? {
+        get { isStoredProviderUnknown ? nil : protocolProvider }
+        set { if let newValue { protocolProvider = newValue } }
+    }
+
+    /// For `/state` and the diagnostics export. Never the stored text of an unknown
+    /// provider, which can be anything.
+    package var protocolProviderReport: String {
+        if isStoredProviderUnknown { return "unknown" }
+        return protocolProvider.rawValue + (isNotesProviderUnavailable ? ", no connection selected" : "")
     }
 
     package var protocolLanguage: String {
@@ -925,7 +964,21 @@ package final class AppSettings { // swiftlint:disable:this type_body_length
             }
         }
 
+        /// The hooks that come with the app and the user set up, under a key of
+        /// their own, so that a version without them leaves them alone.
+        package internal(set) var builtInHooks: BuiltInHookList {
+            didSet {
+                builtInHooks.store(in: defaults)
+                onHooksChanged?()
+            }
+        }
+
         @ObservationIgnored package var onHooksChanged: (() -> Void)?
+        /// Called after the list has changed, when a `BuiltInHook.instance` is no
+        /// longer used.
+        @ObservationIgnored package var onHookInstanceRetired: ((_ instance: UUID) -> Void)?
+        /// The last change of each hook that is under way.
+        @ObservationIgnored var builtInHookChanges: [UUID: Task<Result<Void, BuiltInHookProblem>, Never>] = [:]
     #endif
 
     /// Write YAML frontmatter with what the app knows about the meeting above the notes in the local file.
@@ -1017,11 +1070,17 @@ package final class AppSettings { // swiftlint:disable:this type_body_length
     package static let defaultOpenAIModel = "llama3.1"
 
     package var openAIEndpoint: String {
-        didSet { defaults.set(openAIEndpoint, forKey: "openAIEndpoint") }
+        didSet {
+            defaults.set(openAIEndpoint, forKey: "openAIEndpoint")
+            storeLiveValuesInActiveConnection()
+        }
     }
 
     package var openAIModel: String {
-        didSet { defaults.set(openAIModel, forKey: "openAIModel") }
+        didSet {
+            defaults.set(openAIModel, forKey: "openAIModel")
+            storeLiveValuesInActiveConnection()
+        }
     }
 
     /// Sampling overrides for the OpenAI-compatible provider. Nil (the
@@ -1046,6 +1105,7 @@ package final class AppSettings { // swiftlint:disable:this type_body_length
         let normalized = self[keyPath: keyPath].flatMap(parameter.normalized)
         if normalized != self[keyPath: keyPath] { self[keyPath: keyPath] = normalized }
         defaults.set(normalized, forKey: parameter.defaultsKey)
+        storeLiveValuesInActiveConnection()
     }
 
     private static func loadSamplingOverride(
@@ -1055,11 +1115,17 @@ package final class AppSettings { // swiftlint:disable:this type_body_length
     }
 
     package var openAIAPIKeyPlacement: OpenAIAPIKeyPlacement {
-        didSet { defaults.set(openAIAPIKeyPlacement.rawValue, forKey: "openAIAPIKeyPlacement") }
+        didSet {
+            defaults.set(openAIAPIKeyPlacement.rawValue, forKey: "openAIAPIKeyPlacement")
+            storeLiveValuesInActiveConnection()
+        }
     }
 
     package var openAIAPIKeyHeaderName: String {
-        didSet { defaults.set(openAIAPIKeyHeaderName, forKey: "openAIAPIKeyHeaderName") }
+        didSet {
+            defaults.set(openAIAPIKeyHeaderName, forKey: "openAIAPIKeyHeaderName")
+            storeLiveValuesInActiveConnection()
+        }
     }
 
     /// API key of the selected connection. Waits for the Keychain, both ways;
@@ -1089,10 +1155,11 @@ package final class AppSettings { // swiftlint:disable:this type_body_length
         apiKeys.finishSavesBeforeQuit(reserve: reserve)
     }
 
-    /// Saved OpenAI-compatible connections; never empty. The selected one's
-    /// entry is refreshed from the live `openAI*` values only when the selection
-    /// changes (see `AppSettings+OpenAIConnections.swift`), so between switches
-    /// the live values are the truth for it.
+    /// Saved OpenAI-compatible connections; empty only when what is stored has
+    /// none this build can read. The selected one's entry is written with every
+    /// change of a live `openAI*` value, so that choosing it again does not pair its
+    /// key with an older address. An entry that was behind when the selection became
+    /// unreadable still has the older one (see `AppSettings+OpenAIConnections.swift`).
     package var openAIConnections: [OpenAIConnection] {
         didSet {
             defaults.set(try? JSONEncoder().encode(openAIConnections), forKey: "openAIConnections")
@@ -1103,6 +1170,11 @@ package final class AppSettings { // swiftlint:disable:this type_body_length
         didSet { defaults.set(activeOpenAIConnectionID.uuidString, forKey: "activeOpenAIConnectionID") }
     }
 
+    /// Whether a connection was chosen in place of an unreadable one since the
+    /// launch. Its entry can hold an address the user has not seen for long, so
+    /// Settings does not send its key there by itself.
+    package internal(set) var replacedUnreadableConnection = false
+
     /// Keychain account holding a connection's API key. Derived from the
     /// injected `apiKeyAccount`, so tests never reach the production items.
     func openAIKeyAccount(for connection: OpenAIConnection) -> String {
@@ -1110,7 +1182,8 @@ package final class AppSettings { // swiftlint:disable:this type_body_length
     }
 
     private var activeOpenAIKeyAccount: String {
-        activeOpenAIConnection.map(openAIKeyAccount(for:)) ?? apiKeyAccount
+        // With none selected an account that holds nothing, not another connection's.
+        activeOpenAIConnection.map(openAIKeyAccount(for:)) ?? "\(apiKeyAccount).\(activeOpenAIConnectionID.uuidString)"
     }
 
     #if !APPSTORE
@@ -1315,8 +1388,11 @@ package final class AppSettings { // swiftlint:disable:this type_body_length
         terminologyRulesFileContents = ""
         customVocabularyValidation = .notConfigured
         diarize = defaults.bool(forKey: "diarize", default: true)
-        staleNamingTimeout = defaults.string(forKey: "staleNamingTimeout")
-            .flatMap(StaleNamingTimeout.init(rawValue:)) ?? .oneDay
+        let storedNamingTimeout = defaults.string(forKey: "staleNamingTimeout").flatMap(StaleNamingTimeout.init(rawValue:))
+        let isNamingTimeoutUnknown = storedNamingTimeout == nil && defaults.object(forKey: "staleNamingTimeout") != nil
+        isStoredNamingTimeoutUnknown = isNamingTimeoutUnknown
+        staleNamingTimeout = storedNamingTimeout
+            ?? (isNamingTimeoutUnknown ? .never : .oneDay)
         vadEnabled = defaults.bool(forKey: "vadEnabled", default: false)
         vadThreshold = defaults.object(forKey: "vadThreshold") as? Float ?? Defaults.vadThreshold
         echoCancellationEnabled = defaults.bool(forKey: "echoCancellationEnabled", default: false)
@@ -1332,10 +1408,12 @@ package final class AppSettings { // swiftlint:disable:this type_body_length
 
         let storedProvider = defaults.string(forKey: "protocolProvider")
             .flatMap(ProtocolProvider.init(rawValue:))
+        let isProviderUnknown = storedProvider == nil && defaults.object(forKey: "protocolProvider") != nil
+        isStoredProviderUnknown = isProviderUnknown
         #if APPSTORE
-            protocolProvider = storedProvider ?? .openAICompatible
+            protocolProvider = storedProvider ?? (isProviderUnknown ? .none : .openAICompatible)
         #else
-            protocolProvider = storedProvider ?? .claudeCLI
+            protocolProvider = storedProvider ?? (isProviderUnknown ? .none : .claudeCLI)
             claudeBin = defaults.object(forKey: "claudeBin") as? String ?? "claude"
         #endif
         protocolLanguage = defaults.string(forKey: "protocolLanguage") ?? "German"
@@ -1361,17 +1439,22 @@ package final class AppSettings { // swiftlint:disable:this type_body_length
         openAIAPIKeyPlacement = defaults.string(forKey: "openAIAPIKeyPlacement")
             .flatMap(OpenAIAPIKeyPlacement.init(rawValue:)) ?? .bearerToken
         openAIAPIKeyHeaderName = defaults.string(forKey: "openAIAPIKeyHeaderName") ?? OpenAIAPIKeyPlacement.defaultHeaderName
-        let storedConnectionData = defaults.data(forKey: "openAIConnections")
-        let decodedConnections = storedConnectionData.map(OpenAIConnection.decodeList)
-        let storedConnections = decodedConnections?.connections ?? []
+        let storedList = defaults.object(forKey: "openAIConnections")
+        let decodedList = (storedList as? Data).map(OpenAIConnection.decodeList)
         // The next write drops what this build cannot read; keep the first such list.
-        if decodedConnections?.complete == false, defaults.data(forKey: "openAIConnectionsUnreadable") == nil {
-            defaults.set(storedConnectionData, forKey: "openAIConnectionsUnreadable")
+        if let storedList, decodedList?.complete != true, defaults.object(forKey: "openAIConnectionsUnreadable") == nil {
+            defaults.set(storedList, forKey: "openAIConnectionsUnreadable")
         }
-        let storedActive = defaults.string(forKey: "activeOpenAIConnectionID").flatMap(UUID.init(uuidString:))
+        let storedConnections = decodedList?.connections ?? []
         openAIConnections = storedConnections
-        activeOpenAIConnectionID = storedConnections.first { $0.id == storedActive }?.id
-            ?? storedConnections.first?.id ?? UUID()
+        let storedSelection = defaults.object(forKey: "activeOpenAIConnectionID")
+        let selected = (storedSelection as? String).flatMap(UUID.init(uuidString:))
+        let connection = storedConnections.first { $0.id == selected }
+        // Missing means the default server, unless the connection has another.
+        let canReadEndpoint = defaults.object(forKey: "openAIEndpoint").map { $0 is String }
+            ?? (connection == nil || connection?.endpoint == Self.defaultOpenAIEndpoint)
+        // Otherwise an ID that no connection has, so none is selected.
+        activeOpenAIConnectionID = connection.flatMap { canReadEndpoint ? $0.id : nil } ?? UUID()
         customOutputDirBookmark = defaults.data(forKey: "customOutputDirBookmark")
         notionExportEnabled = defaults.object(forKey: "notionExportEnabled") as? Bool ?? false
         notionDatabaseID = defaults.string(forKey: "notionDatabaseID") ?? ""
@@ -1397,21 +1480,31 @@ package final class AppSettings { // swiftlint:disable:this type_body_length
         #if !APPSTORE
             debugRPCEnabled = defaults.bool(forKey: "debugRPCEnabled", default: false)
             hooks = HookConfiguration.load(from: defaults)
+            builtInHooks = BuiltInHookList(from: defaults)
         #endif
         checkForUpdates = defaults.bool(forKey: "checkForUpdates", default: true)
         includePreReleases = defaults.bool(forKey: "includePreReleases", default: false)
         refreshCustomVocabularyValidation()
         refreshTerminologyRulesValidation()
         refreshWhisperKitCustomModelValidation()
-        if defaults.object(forKey: "openAIConnections") == nil {
-            migrateToOpenAIConnections()
-        } else if openAIConnections.isEmpty {
-            startFreshOpenAIConnection()
-        } else if let first = storedConnections.first, !storedConnections.contains(where: { $0.id == storedActive }) {
-            // The live values belong to a selection that is gone; load the
-            // connection that takes its place so its key goes to its endpoint.
-            applyOpenAIConnection(first)
+        if storedList == nil, storedSelection == nil, canReadEndpoint { migrateToOpenAIConnections() }
+        // Earlier versions wrote the entry only when another was selected. Not
+        // over a list that would lose what this build cannot read, and not with a
+        // default that stands in for a live value it cannot read.
+        if decodedList?.complete == true, Self.canReadLiveConnection(in: defaults) { storeLiveValuesInActiveConnection() }
+    }
+
+    /// Whether each stored value of the live connection is missing or readable.
+    private static func canReadLiveConnection(in defaults: UserDefaults) -> Bool {
+        func isFine(_ key: String, _ isReadable: (Any) -> Bool) -> Bool {
+            defaults.object(forKey: key).map(isReadable) ?? true
         }
+        return isFine("openAIEndpoint") { ($0 as? String).flatMap(usableEndpoint) != nil }
+            && isFine("openAIModel") { $0 is String }
+            && isFine(OpenAISamplingParameter.temperature.defaultsKey) { $0 is Double }
+            && isFine(OpenAISamplingParameter.topP.defaultsKey) { $0 is Double }
+            && isFine("openAIAPIKeyPlacement") { ($0 as? String).flatMap(OpenAIAPIKeyPlacement.init(rawValue:)) != nil }
+            && isFine("openAIAPIKeyHeaderName") { $0 is String }
     }
 
     /// Before connections existed: the one configured connection becomes
@@ -1425,19 +1518,6 @@ package final class AppSettings { // swiftlint:disable:this type_body_length
         )
         openAIConnections = [migrated]
         activeOpenAIConnectionID = migrated.id
-    }
-
-    /// Stored connections exist but none is readable. The live values belong to
-    /// whichever was selected, so the replacement gets its own empty Keychain
-    /// item: the original key must not go to that connection's endpoint.
-    private func startFreshOpenAIConnection() {
-        let fresh = OpenAIConnection(
-            id: UUID(), name: "Connection 1", endpoint: openAIEndpoint, model: openAIModel,
-            temperature: openAITemperature, topP: openAITopP,
-            apiKeyPlacement: openAIAPIKeyPlacement, apiKeyHeaderName: openAIAPIKeyHeaderName,
-        )
-        openAIConnections = [fresh]
-        activeOpenAIConnectionID = fresh.id
     }
 
     /// Bag of values used during init to read all 5 tuning knobs in one go.

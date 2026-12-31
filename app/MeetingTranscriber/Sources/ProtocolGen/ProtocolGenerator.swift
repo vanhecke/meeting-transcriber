@@ -477,6 +477,12 @@ package enum ProtocolError {
     case refused
     /// The model did not get the whole prompt; the value is the server's count of what it read.
     case promptCut(Int)
+    /// The provider the user chose is one this build does not have.
+    case providerUnavailable
+    /// The address set for the provider is no http or https URL.
+    case unusableEndpoint
+    /// Another address or connection was set while the job waited for the key.
+    case connectionChanged
 
     package var errorDescription: String? {
         switch self {
@@ -508,6 +514,12 @@ package enum ProtocolError {
         case .generationInterrupted: "The server stopped before the meeting notes were finished."
 
         case .refused: "The model declined to write the meeting notes."
+
+        case .providerUnavailable: "The meeting notes provider chosen is not available in this version of the app."
+
+        case .unusableEndpoint: "The endpoint is not a usable http or https URL."
+
+        case .connectionChanged: "The connection was changed while its API key was being read, so nothing was sent."
 
         case let .promptCut(tokens): "The model's context window is too small for the transcript and the notes together (\(tokens) tokens read), so part of the transcript was lost. Give the model a larger context window (for Ollama, OLLAMA_CONTEXT_LENGTH)."
         }
