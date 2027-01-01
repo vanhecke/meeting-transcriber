@@ -58,6 +58,25 @@
             XCTAssertEqual(form.draft.destination.secret, "s3cret")
         }
 
+        /// With a prompt of its own and outside a `Form`, a text field leaves its
+        /// title out of the accessibility tree.
+        func testTheTextFieldsHaveAName() throws {
+            let form = form(.webhook)
+            XCTAssertEqual(try control(A11yID.hookFormAddressField, form).accessibilityLabel().string(), "Address")
+            XCTAssertEqual(try control(A11yID.hookFormSecretField, form).accessibilityLabel().string(), "Secret")
+        }
+
+        /// The value too: a label alone would stand in the place of the path.
+        func testTheFolderHasANameAndItsPathAsTheValue() throws {
+            for (folder, value) in ["": "None chosen", "/a/Notes": "/a/Notes"] {
+                let form = form(.obsidian)
+                form.draft.folder = folder
+                let path = try control(A11yID.hookFormFolder, form)
+                XCTAssertEqual(try path.accessibilityLabel().string(), "Folder")
+                XCTAssertEqual(try path.accessibilityValue().string(), value)
+            }
+        }
+
         func testTheSwitchesOfTheWebhook() throws {
             let form = form(.webhook)
             try control(A11yID.hookFormNotesToggle, form).toggle().tap()
@@ -104,6 +123,28 @@
             form.draft.includesNotes = true
             XCTAssertTrue(shows(A11yID.hookFormConsentAgain, form))
             XCTAssertEqual(try control(A11yID.hookFormSaveButton, form).button().labelView().text().string(), "Agree and Save")
+        }
+
+        func testTheTestButtonSaysWhatItDoes() throws {
+            let names: [BuiltInHookKind: String] = [
+                .copyNotes: "Write a Test File", .obsidian: "Write a Test File", .webhook: "Send a Test",
+            ]
+            for kind in BuiltInHookKind.allCases {
+                let button = try control(A11yID.hookFormTestButton, form(kind)).button()
+                XCTAssertEqual(try button.labelView().text().string(), names[kind])
+            }
+        }
+
+        func testANoteAboutTheFolderNamesTheTestAsTheButtonDoes() async throws {
+            for finding in [HookFolderFinding.iCloudDrive, .unknown] {
+                let form = form(.copyNotes)
+                actions.finding = finding
+                form.draft.folder = "/a"
+                await waitFor { form.folderFinding == finding }
+                let note = try control(A11yID.hookFormFolderNote, form).label().title().text().string()
+                let button = try control(A11yID.hookFormTestButton, form).button().labelView().text().string()
+                XCTAssertTrue(note.localizedCaseInsensitiveContains(button), note)
+            }
         }
 
         func testTheTestButtonAndItsResult() async throws {
